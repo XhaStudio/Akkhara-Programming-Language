@@ -16,6 +16,12 @@ pub(crate) struct Platform {
     pub(crate) handle: Option<u32>,
     pub(crate) write: Option<u32>,
     pub(crate) exit: Option<u32>,
+    /// The heap's `VirtualAlloc`, which `heap.rs` calls when a chunk is full.
+    pub(crate) virtual_alloc: Option<u32>,
+    /// `Sleep`, which `time.rs` calls for `စောင့်`.
+    pub(crate) sleep: Option<u32>,
+    /// `GetSystemTimeAsFileTime`, which `time.rs` calls for `ယခု`.
+    pub(crate) now: Option<u32>,
 }
 
 /// Reserve the slots the Windows shims call through. They are reserved first
@@ -47,10 +53,31 @@ pub(crate) fn declare_imports(
                 name: "ExitProcess",
                 slot: exit,
             });
+            let virtual_alloc = data.reserve_slot();
+            imports.push(Import {
+                dll: "kernel32.dll",
+                name: "VirtualAlloc",
+                slot: virtual_alloc,
+            });
+            let sleep = data.reserve_slot();
+            imports.push(Import {
+                dll: "kernel32.dll",
+                name: "Sleep",
+                slot: sleep,
+            });
+            let now = data.reserve_slot();
+            imports.push(Import {
+                dll: "kernel32.dll",
+                name: "GetSystemTimeAsFileTime",
+                slot: now,
+            });
             Platform {
                 handle: Some(handle),
                 write: Some(write),
                 exit: Some(exit),
+                virtual_alloc: Some(virtual_alloc),
+                sleep: Some(sleep),
+                now: Some(now),
             }
         }
     }
@@ -120,7 +147,9 @@ fn emit_write(code: &mut Code, platform: &Platform, label: &str, stream: (u32, u
     }
 }
 
-fn call_import(code: &mut Code, slot: u32) {
+/// `call` through an import slot: the loader left the routine's address in
+/// the `.data` word, so the call is an indirect one through it.
+pub(crate) fn call_import(code: &mut Code, slot: u32) {
     code.mov_data_address(RAX, slot);
     code.load_ptr(RAX, RAX);
     code.call_rax();

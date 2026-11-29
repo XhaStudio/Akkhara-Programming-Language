@@ -29,6 +29,10 @@ pub(crate) struct MirProgram {
     /// list, so a lambda at `HirProgram::functions[i]` is `functions[i + 1]`
     /// here.
     pub(crate) functions: Vec<MirFn>,
+    /// Every library the program imported, with the alias its `use` gave it.
+    /// A compiled library is pure computation, so nothing here runs; the list
+    /// is what a library call's name is resolved through.
+    pub(crate) libraries: Vec<(String, Option<String>)>,
 }
 
 #[derive(Debug)]
@@ -152,6 +156,14 @@ pub(crate) enum MirInst {
         name: String,
         args: Vec<Operand>,
     },
+    /// `dest = callee(args)`: a call through a function value. The callee is
+    /// the address of a routine, or the address of a closure descriptor whose
+    /// first word is that address when the routine captures.
+    CallValue {
+        dest: Temp,
+        callee: Operand,
+        args: Vec<Operand>,
+    },
     LibCall {
         dest: Temp,
         lib: String,
@@ -230,6 +242,15 @@ pub(crate) enum MirInst {
         base: Operand,
         field: String,
         value: Operand,
+    },
+    /// `[a, b] = value`: the value's items, in order, into the named
+    /// bindings. The runtime checks the count, so a list whose length is only
+    /// known when the program runs reports the interpreter's `E155` with the
+    /// statement's line.
+    Destructure {
+        names: Vec<VarId>,
+        value: Operand,
+        line: usize,
     },
     Print(Operand),
     Eval(Operand),

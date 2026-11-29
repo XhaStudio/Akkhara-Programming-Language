@@ -108,6 +108,59 @@ const CASES: &[Case] = &[
             "[ကျန်ရှိ]",
         ],
     },
+    // `upper`: every scalar replaced by its Unicode uppercase mapping -- ASCII,
+    // a German `ß` that becomes two letters, ligatures, Greek with a mapping
+    // that grows, Cyrillic, Myanmar unchanged, an empty text, a binding, a
+    // parameter and joins.
+    Case {
+        name: "upper",
+        stdout: &[
+            "AKKHARA",
+            "AKK",
+            "STRASSE",
+            "FF FI FFI",
+            "ΪΪ́",
+            "ПРИВЕТ",
+            "မြန်မာ",
+            "[]",
+            "AA ẞ",
+            "ENG",
+            "HELLO",
+            "TWO",
+            "ABCDEF",
+        ],
+    },
+    // `lower`: every scalar replaced by its Unicode lowercase mapping, with
+    // Unicode's `Final_Sigma` rule -- a word-final capital sigma becomes `ς`
+    // while one inside a word stays `σ`, and a case-ignorable scalar on either
+    // side of it does not change that.
+    Case {
+        name: "lower",
+        stdout: &[
+            "english",
+            "akkhara",
+            "привет",
+            "ας",
+            "ασα",
+            "σ",
+            "ας.",
+            "1σ",
+            "οδος",
+            "\u{3B1}\u{3C2}\u{301}",
+            "\u{3B1}\u{301}\u{3C2}",
+            "\u{3CA}\u{390}",
+            "i\u{307}stanbul",
+            "ß",
+            "မြန်မာ",
+            "[]",
+            "eng",
+            "hello",
+            "two",
+            "abcdef",
+            "a\u{3C2}",
+            "\u{3C3}\u{3C2}",
+        ],
+    },
     // Heterogeneous collections: a mixed literal printed, counted and
     // compared; a store and a `push` that widen the element shape; a nested
     // widening; a set with a run-time member deduplicated at run time; and a
@@ -408,6 +461,14 @@ const CASES: &[Case] = &[
             "False",
         ],
     },
+    // Destructuring: one name per item of a list or a tuple, a name that
+    // already exists (an assignment, not a fresh binding), a collection from a
+    // call, a tuple returned through a binding, a nested list read through one
+    // of the names, and the Myanmar spelling.
+    Case {
+        name: "destructure",
+        stdout: &["3", "200", "-1", "3", "12", "12", "5", "x", "7", "4", "5"],
+    },
     // `join(xs, sep)` and `split(text, sep)`: a list, tuple or set joins by
     // each element's printed spelling (an empty one joins to the empty string),
     // and text splits on a separator's bytes -- empty pieces kept, one piece
@@ -437,6 +498,17 @@ const CASES: &[Case] = &[
             "[\"x\", \"y\"]",
             "x|y",
             "မြ,န်,မာ",
+            "[1, 2];[3]",
+            "[1.0, True]|[]",
+            "[\"a\", \"b\"], [\"c\"]",
+            "(1, 2) / (3, 4)",
+            "{1, 2}-{3}",
+            "{\"a\": 1, \"b\": \"x\"}",
+            "{\"a\": 1, \"b\": \"x\"} + {\"a\": 1, \"b\": \"x\"}",
+            "[[1]];[]",
+            "[]",
+            "1,[2],a",
+            "1|[2]",
         ],
     },
     // `starts_with`/`ends_with`: a byte prefix or suffix, an empty part as
@@ -576,6 +648,41 @@ const CASES: &[Case] = &[
     Case {
         name: "iteration",
         stdout: &["10", "20", "30", "1", "2", "3", "a", "b", "a", "b", "10"],
+    },
+    // Text counted, read, sliced, reversed, searched, split and walked by
+    // grapheme cluster: a Myanmar syllable is one character, so `မြန်မာ` is
+    // three of them, `s[1]` is `န်` and `reverse` keeps each cluster whole.
+    Case {
+        name: "clusters",
+        stdout: &[
+            "3",
+            "5",
+            "0",
+            "မြ",
+            "မာ",
+            "န်!",
+            "န်မာ",
+            "မြန်",
+            "[b]",
+            "မာန်မြ",
+            "cba",
+            "2",
+            "0",
+            "-1",
+            "2",
+            "1",
+            "2",
+            "မာ",
+            "န်",
+            "မြ",
+            "န်",
+            "မာ",
+            "1",
+            "0",
+            "မြ",
+            "1",
+            "1",
+        ],
     },
     // `floor`, `ceil` and `round`: positive, negative, exact half, an int
     // argument, an int beyond 2^53 (the interpreter converts to a double
@@ -1160,6 +1267,95 @@ fn a_slice_with_a_negative_bound_panics_like_the_interpreter() {
     assert_eq!(native.status.code(), reference.status.code());
 }
 
+/// An index past a text's last cluster is the interpreter's `E049`, and here
+/// the executable writes the same sentence *with* the source line: a string
+/// index is lowered to a list read, which carries the span.
+#[test]
+fn a_string_index_past_the_end_panics_like_the_interpreter() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    let dir = work_dir("string_index_out_of_range", "opt");
+    let source = dir.join("string_index_out_of_range.akk");
+    fs::copy(fixtures().join("string_index_out_of_range.akk"), &source).expect("the fixture");
+
+    let reference = interpret(&source);
+    let built = build(&source, true);
+    assert!(
+        built.status.success(),
+        "`akk build` failed: {}",
+        text(&built.stderr).trim()
+    );
+    let native = execute(&executable_for(&source));
+
+    assert_eq!(
+        text(&native.stdout),
+        "before
+",
+        "the executable prints the statement before the panic"
+    );
+    let reference_stderr = text(&reference.stderr);
+    assert!(
+        reference_stderr.contains("E049") && reference_stderr.contains("လိုင်း 5"),
+        "the interpreter should report the out-of-range read, got {reference_stderr:?}"
+    );
+    assert_eq!(
+        text(&native.stderr),
+        reference_stderr,
+        "the executable writes the interpreter's E049 sentence, line included"
+    );
+    assert_eq!(native.status.code(), Some(1));
+    assert_eq!(native.status.code(), reference.status.code());
+}
+
+/// A destructuring count the build cannot know is checked when the program
+/// runs: two names over three items is the interpreter's `E155`, written with
+/// the statement's line and both numbers, and exit 1.
+#[test]
+fn a_destructure_count_mismatch_panics_like_the_interpreter() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    let dir = work_dir("destructure_count", "opt");
+    let source = dir.join("destructure_count.akk");
+    fs::copy(fixtures().join("destructure_count.akk"), &source).expect("the fixture");
+
+    let reference = interpret(&source);
+    let built = build(&source, true);
+    assert!(
+        built.status.success(),
+        "`akk build` failed: {}",
+        text(&built.stderr).trim()
+    );
+    let native = execute(&executable_for(&source));
+
+    assert_eq!(
+        text(&native.stdout),
+        "before\n",
+        "the executable prints the statement before the panic"
+    );
+    let reference_stderr = text(&reference.stderr);
+    // The interpreter follows the sentence with a caret block quoting the
+    // statement; a compiled program carries no source text at run time, so
+    // the sentence itself is what both engines have to agree on.
+    let sentence = reference_stderr
+        .lines()
+        .find(|line| line.starts_with("E155"))
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        sentence.contains("လိုင်း 5"),
+        "the interpreter should report the count mismatch at line 5, got {reference_stderr:?}"
+    );
+    assert_eq!(
+        text(&native.stderr).trim_end(),
+        sentence,
+        "the executable writes the interpreter's E155 sentence, line included"
+    );
+    assert_eq!(native.status.code(), Some(1));
+    assert_eq!(native.status.code(), reference.status.code());
+}
+
 /// A negative square root is the interpreter's `E111`, and that sentence quotes
 /// the value. The executable renders the same number through the writer `print`
 /// uses, writes the sentence without the line (a compiled call carries no
@@ -1243,62 +1439,6 @@ fn a_negative_square_root_panics_like_the_interpreter() {
     );
 }
 
-/// Two native limits are only known once the program runs: a separator that
-/// turns out empty (splitting on it means grapheme clusters, which needs the
-/// syllable table) and a heterogeneous collection that hands `join` a
-/// collection element. Both end with a documented `E177` line and exit 1
-/// instead of producing a value the interpreter never would.
-#[test]
-fn native_only_limits_end_with_a_documented_e177() {
-    let cases = [
-        (
-            "split_empty_at_run_time",
-            "fn parts(s, d) {\n    return split(s, d);\n}\nprint(parts(\"abc\", \"\"));\n",
-        ),
-        (
-            "join_collection_element",
-            "fn blend(xs) {\n    return join(xs, \",\");\n}\nprint(blend([1, [2]]));\n",
-        ),
-    ];
-    let mut failures = Vec::new();
-    for (name, source) in cases {
-        let dir = work_dir(name, "runtime-limit");
-        let file = dir.join(format!("{name}.akk"));
-        fs::write(&file, source).expect("the source");
-        let built = build(&file, true);
-        // A refusal at build time is the same limit reported earlier; either
-        // way the program never runs to a value.
-        if built.status.code() == Some(1) {
-            let stderr = text(&built.stderr);
-            if !stderr.contains("E177") {
-                failures.push(format!("{name}: build stderr was {stderr:?}"));
-            }
-            continue;
-        }
-        if !built.status.success() {
-            failures.push(format!("{name}: `akk build` exited {}", built.status));
-            continue;
-        }
-        let native = execute(&executable_for(&file));
-        let stderr = text(&native.stderr);
-        if native.status.code() != Some(1) {
-            failures.push(format!(
-                "{name}: exited {:?}, expected 1 (stderr {stderr:?})",
-                native.status.code()
-            ));
-        }
-        if !stderr.contains("E177") {
-            failures.push(format!("{name}: expected an E177 line, got {stderr:?}"));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "{} native-limit check(s) failed:\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
-}
-
 /// A construct is outside the slice, with the word the message should name it
 /// by. The program itself is valid: the interpreter runs it before `akk build`
 /// is asked to, so the refusal is about the slice and not about the syntax.
@@ -1329,38 +1469,15 @@ const REFUSED: &[Refused] = &[
         mentions: "more than one kind",
         source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nfor x in xs {\n    print(x);\n}\n",
     },
-    // A string known at compile time is lowered to a list of grapheme
-    // clusters, but one that arrives at run time cannot be: the native
-    // runtime carries no Unicode tables, so iteration, `len` and indexing
-    // over a parameter are refused by name instead of counting bytes.
-    Refused {
-        name: "string_iteration",
-        mentions: "iteration over a string",
-        source: "fn show(s) {\n    for ch in s {\n        print(ch);\n    }\n}\nshow(\"abc\");\n",
-    },
-    Refused {
-        name: "string_len",
-        mentions: "len() of a string",
-        source: "fn size(s) {\n    return len(s);\n}\nprint(size(\"abc\"));\n",
-    },
-    Refused {
-        name: "string_index",
-        mentions: "an index into a string",
-        source: "fn second(s) {\n    return s[1];\n}\nprint(second(\"abc\"));\n",
-    },
+    // A text is enumerated and indexed by grapheme cluster once the cluster
+    // table is compiled in, so those constructs are cases now (see
+    // `clusters.akk`), not refusals.
     // A builtin that answers one element (or orders them all) needs one static
     // element kind, so a heterogeneous collection is refused by name.
     Refused {
         name: "dynamic_pop",
         mentions: "more than one kind",
         source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(pop(xs));\n",
-    },
-    // Text slices by grapheme cluster, which needs the Unicode tables the
-    // native runtime does not carry, so a run-time string is refused.
-    Refused {
-        name: "string_slice",
-        mentions: "slice of a string",
-        source: "fn part(s) {\n    return slice(s, 0, 1);\n}\nprint(part(\"abc\"));\n",
     },
     // `contains` compares a value with an element through the runtime's
     // equality, which needs each side's tag. A value that only carries a tag
@@ -1376,20 +1493,6 @@ const REFUSED: &[Refused] = &[
         name: "contains_dynamic_needle",
         mentions: "contains",
         source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(contains(\"abc\", xs[1]));\n",
-    },
-    // `join` of a collection of collections would need the interpreter's
-    // nested rendering, which the native runtime has no string builder for.
-    Refused {
-        name: "join_of_collections",
-        mentions: "join",
-        source: "grid မှာ [[1, 2], [3]] ဖြစ်၏။\nprint(join(grid, \";\"));\n",
-    },
-    // Splitting on an empty separator means grapheme clusters, which needs the
-    // syllable table; a literal separator is refused at build time.
-    Refused {
-        name: "split_empty_separator",
-        mentions: "split",
-        source: "print(split(\"abc\", \"\"));\n",
     },
     // A part that only carries a tag at run time cannot be promised to be
     // text, so the build refuses it by name.
@@ -1408,11 +1511,6 @@ const REFUSED: &[Refused] = &[
     // `enumerate` of a string counts grapheme clusters, which needs the
     // syllable table; a value that only carries a tag at run time is refused
     // by name too.
-    Refused {
-        name: "enumerate_of_string",
-        mentions: "enumerate",
-        source: "print(enumerate(\"abc\"));\n",
-    },
     Refused {
         name: "enumerate_dynamic",
         mentions: "enumerate",
@@ -1445,7 +1543,7 @@ const REFUSED: &[Refused] = &[
     },
     Refused {
         name: "closure",
-        mentions: "closure",
+        mentions: "closes over a binding",
         source: "fn outer() {\n    n သည် 1 ဖြစ်၏။\n    fn inner() {\n        return n;\n    }\n    return inner();\n}\nouter() ကို ဖော်ပြပါ။\n",
     },
     Refused {
@@ -1506,6 +1604,41 @@ const MISUSE: &[Misuse] = &[
         name: "trim_of_int",
         mentions: "trim",
         source: "x သည် trim(1) ဖြစ်၏။\nx ကို ဖော်ပြပါ။\n",
+    },
+    // `upper` keeps the interpreter's one-argument sentence and its "text
+    // needed" sentence.
+    Misuse {
+        name: "upper_arity",
+        mentions: "upper",
+        source: "print(upper(\"a\", \"b\"));\n",
+    },
+    Misuse {
+        name: "upper_of_int",
+        mentions: "upper",
+        source: "print(upper(1));\n",
+    },
+    // `lower` keeps the same two `E110` sentences.
+    Misuse {
+        name: "lower_arity",
+        mentions: "lower",
+        source: "print(lower(\"a\", \"b\"));\n",
+    },
+    Misuse {
+        name: "lower_of_int",
+        mentions: "lower",
+        source: "print(lower(1));\n",
+    },
+    // `find` keeps the interpreter's two-argument sentence and its "both have
+    // to be text" sentence.
+    Misuse {
+        name: "find_arity",
+        mentions: "find",
+        source: "print(find(\"ab\"));\n",
+    },
+    Misuse {
+        name: "find_of_int",
+        mentions: "find",
+        source: "print(find(\"ab\", 1));\n",
     },
     Misuse {
         name: "min_arity",
@@ -1963,37 +2096,112 @@ fn nested_collections_match_the_interpreter() {
     );
 }
 
-/// The collection arena is fixed at 256 KiB. A single list literal larger than
-/// that must take the documented exhaustion path: `E177` on stderr and exit 1,
-/// with no memory corruption and no success. The interpreter, which has no such
-/// arena, runs the same program normally, so the test also proves the program
-/// itself is valid.
+/// The heap starts with the 256 KiB chunk in the image and grows past it, so a
+/// single literal bigger than that chunk is an ordinary program rather than the
+/// `E177` limit it used to hit. The interpreter has no such chunk, so its
+/// output is the expected one; the numbers pick a literal just past the first
+/// chunk and one past the first grown chunk as well.
 #[test]
-fn the_collection_arena_reports_exhaustion_honestly() {
+fn a_large_collection_grows_the_heap_past_the_image() {
     if !cfg!(target_arch = "x86_64") {
         return;
     }
-    // `16 + 16 * 16400` bytes for one list descriptor: 262416, past the
-    // 262144-byte arena. A single literal keeps the test cheap and makes the
-    // failure happen on the constructor's first `rt_alloc`.
-    let items = vec!["0"; 16_400].join(", ");
-    let program = format!("xs မှာ [{items}] ဖြစ်၏။\nprint(len(xs));\n");
+    // A list descriptor is `16 + 16 * n` bytes: 16400 items are 262416, past
+    // the 256 KiB image chunk, and 40000 are 640016, past the 512 KiB chunk
+    // the heap asks for next.
+    let mut failures = Vec::new();
+    for count in [16_400usize, 40_000usize] {
+        let items = vec!["0"; count].join(", ");
+        let program = format!(
+            "xs မှာ [{items}] ဖြစ်၏။\nprint(len(xs));\nprint(xs[{last}]);\n",
+            last = count - 1
+        );
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let name = format!("heap_grow_{count}");
+            let dir = work_dir(&name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, &program).expect("the source");
+
+            let reference = interpret(&source);
+            if !reference.status.success() {
+                failures.push(format!(
+                    "{label}: the interpreter failed: {:?}",
+                    text(&reference.stderr).trim()
+                ));
+                continue;
+            }
+            let want = text(&reference.stdout);
+
+            let built = build(&source, optimize);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{label}: `akk build` failed: {}",
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = execute(&executable_for(&source));
+            if native.status.code() != Some(0) {
+                failures.push(format!(
+                    "{label}: {count} items exited {:?}, expected 0 / {:?}",
+                    native.status.code(),
+                    text(&native.stderr).trim()
+                ));
+            }
+            if text(&native.stdout) != want {
+                failures.push(format!(
+                    "{label}: {count} items printed {:?}, interpreter {:?}",
+                    text(&native.stdout),
+                    want
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} heap-growth check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `join` builds its text in a scratch block that doubles as it fills and is
+/// handed back once the result string exists. Thousands of joins therefore
+/// reuse a handful of blocks instead of growing the heap by a block each time;
+/// a list that leaked back onto a free list, or a block reused while the
+/// builder still read it, would show up as a different string. The interpreter
+/// prints the same text, so it is the expected output.
+#[test]
+fn the_heap_reuses_freed_builder_blocks() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    // Every iteration builds a different text, so a reused block that kept a
+    // stale byte or a block still in use shows up as the wrong line.
+    let program = "for i in 6000 {\n\
+    parts မှာ [str(i), \"yy\", \"zzz\", \"wwww\"] ဖြစ်၏။\n\
+    s မှာ join(parts, \"-\") ဖြစ်၏။\n\
+    if (i % 1500 == 0) {\n\
+        print(s);\n\
+    }\n\
+}\n";
     let mut failures = Vec::new();
     for optimize in [true, false] {
         let label = if optimize { "opt" } else { "no-opt" };
-        let dir = work_dir("arena_exhaustion", label);
-        let source = dir.join("arena_exhaustion.akk");
-        fs::write(&source, &program).expect("the source");
+        let dir = work_dir("heap_reuse", label);
+        let source = dir.join("heap_reuse.akk");
+        fs::write(&source, program).expect("the source");
 
         let reference = interpret(&source);
-        if !reference.status.success() || program_output(text(&reference.stdout)) != "16400\n" {
+        if !reference.status.success() {
             failures.push(format!(
-                "{label}: the interpreter should print 16400 and exit 0, got {:?} / {:?}",
-                reference.status.code(),
+                "{label}: the interpreter failed: {:?}",
                 text(&reference.stderr).trim()
             ));
             continue;
         }
+        let want = text(&reference.stdout);
 
         let built = build(&source, optimize);
         if !built.status.success() {
@@ -2004,22 +2212,141 @@ fn the_collection_arena_reports_exhaustion_honestly() {
             continue;
         }
         let native = execute(&executable_for(&source));
-        let stderr = text(&native.stderr);
-        if native.status.code() != Some(1) {
+        if native.status.code() != Some(0) {
             failures.push(format!(
-                "{label}: exhausted program exited {:?}, expected 1",
-                native.status.code()
+                "{label}: exited {:?}, expected 0 / {:?}",
+                native.status.code(),
+                text(&native.stderr).trim()
             ));
         }
-        if !stderr.starts_with("E177") || !stderr.contains("arena") {
+        if text(&native.stdout) != want {
             failures.push(format!(
-                "{label}: expected an E177 arena diagnostic, got {stderr:?}"
+                "{label}: printed {:?}, interpreter {:?}",
+                text(&native.stdout),
+                want
             ));
         }
     }
     assert!(
         failures.is_empty(),
-        "{} arena-exhaustion check(s) failed:\n\n{}",
+        "{} heap-reuse check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// The interpreter's line clause removed: `E111 လိုင်း 2 တွင် ...` becomes
+/// `E111 ...`. A compiled call carries no span, so a panic the runtime raises
+/// has the interpreter's sentence without that clause -- the one documented
+/// difference, which this is written out rather than ignored.
+fn without_line_clause(stderr: &str) -> String {
+    let mut out = String::new();
+    for line in stderr.lines() {
+        let stripped = line
+            .split_once(" လိုင်း ")
+            .and_then(|(code, tail)| tail.split_once(" တွင် ").map(|(_, rest)| (code, rest)))
+            .map(|(code, rest)| format!("{code} {rest}"));
+        out.push_str(&stripped.unwrap_or_else(|| line.to_string()));
+        out.push('\n');
+    }
+    out
+}
+
+/// A run-time failure is a pending error, not an exit: `catch E111` takes a
+/// negative square root and `catch E110` an empty `pop`, so the clause runs and
+/// the program carries on, exactly as in the interpreter. An uncaught one is
+/// still the interpreter's line on stderr and exit 1, byte for byte. The last
+/// word of `pop`'s two answers is checked too: the raise path must not hand the
+/// caller a stale element.
+#[test]
+fn runtime_errors_are_catchable() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    // `caught` cases must exit 0; the others are compared as they are, so an
+    // uncaught panic keeps the interpreter's status and stderr.
+    let cases = [
+        (
+            "catch_e111",
+            "fn root(v) {\n    return sqrt(v);\n}\nစမ်းရန်\n    print(root(-4.0));\nE111 ကို ဖမ်းပါ။\n    print(\"caught\");\nပြီး။\nprint(\"after\");\n",
+            true,
+        ),
+        (
+            "catch_e110",
+            "fn drop(xs) {\n    return pop(xs);\n}\nအကွက် မှာ slice([1, 2], 9) ဖြစ်၏။\nစမ်းရန်\n    print(drop(အကွက်) + 1);\nE110 ကို ဖမ်းပါ။\n    print(\"empty\");\nပြီး။\nprint(\"after\");\n",
+            true,
+        ),
+        (
+            "uncaught_e111",
+            "fn root(v) {\n    return sqrt(v);\n}\nprint(root(-1.5));\n",
+            false,
+        ),
+        (
+            "uncaught_e110",
+            "fn drop(xs) {\n    return pop(xs);\n}\nအကွက် မှာ slice([1, 2], 9) ဖြစ်၏။\nprint(drop(အကွက်));\n",
+            false,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program, caught) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let dir = work_dir(name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            let reference = interpret(&source);
+            if caught && !reference.status.success() {
+                failures.push(format!(
+                    "{name} ({label}): the interpreter should catch it, got {:?}",
+                    text(&reference.stderr).trim()
+                ));
+                continue;
+            }
+            let want_out = text(&reference.stdout);
+            let want_err = text(&reference.stderr);
+            let want_code = reference.status.code();
+
+            let built = build(&source, optimize);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{name} ({label}): `akk build` failed: {}",
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = execute(&executable_for(&source));
+            if native.status.code() != want_code {
+                failures.push(format!(
+                    "{name} ({label}): exited {:?}, interpreter {:?}",
+                    native.status.code(),
+                    want_code
+                ));
+            }
+            if text(&native.stdout) != want_out {
+                failures.push(format!(
+                    "{name} ({label}): stdout {:?}, interpreter {:?}",
+                    text(&native.stdout),
+                    want_out
+                ));
+            }
+            let want_err = if caught {
+                want_err.clone()
+            } else {
+                without_line_clause(&want_err)
+            };
+            if text(&native.stderr) != want_err {
+                failures.push(format!(
+                    "{name} ({label}): stderr {:?}, interpreter {:?}",
+                    text(&native.stderr),
+                    want_err
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} catchable-error check(s) failed:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
@@ -2100,4 +2427,667 @@ fn a_runtime_member_literal_allocates_once_per_evaluation() {
         failures.len(),
         failures.join("\n\n")
     );
+}
+
+/// `null` is the first value whose kind is only its tag: it prints, it prints
+/// as text, it is equal to a `null` and to nothing else (a float `0.0` keeps
+/// the same zero word, so the answer comes from the kinds), and it travels
+/// through collections, parameters and results.
+#[test]
+fn a_null_value_prints_compares_and_travels() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    let program = r#"fn keep(v) {
+    return v;
+}
+print(null);
+print(str(null));
+print(null == null);
+print(null != null);
+x = null;
+print(x == 1);
+print(x == 0.0);
+print([null, 1]);
+print((null, "a"));
+ys = [null, null];
+print(ys[0] == null);
+print(keep(null) == null);
+"#;
+    let want = "null
+null
+True
+False
+False
+False
+[null, 1]
+(null, \"a\")
+True
+True
+";
+    let mut failures = Vec::new();
+    for optimize in [true, false] {
+        let label = if optimize { "opt" } else { "no-opt" };
+        let dir = work_dir("null_value", label);
+        let source = dir.join("null_value.akk");
+        fs::write(&source, program).expect("the source");
+
+        let reference = interpret(&source);
+        let reference_stdout = program_output(text(&reference.stdout));
+        if !reference.status.success() || reference_stdout != want {
+            failures.push(format!(
+                "the interpreter should print {want:?} and exit 0, got {:?} / {:?}",
+                reference.status.code(),
+                text(&reference.stderr).trim()
+            ));
+            continue;
+        }
+
+        let built = build(&source, optimize);
+        if !built.status.success() {
+            failures.push(format!(
+                "({label}): `akk build` failed: {}",
+                text(&built.stderr).trim()
+            ));
+            continue;
+        }
+        let native = execute(&executable_for(&source));
+        let native_stdout = program_output(text(&native.stdout));
+        if native.status.code() != Some(0) || !text(&native.stderr).is_empty() {
+            failures.push(format!(
+                "({label}): exit {:?}, stderr {:?}",
+                native.status.code(),
+                text(&native.stderr).trim()
+            ));
+        }
+        if native_stdout != want {
+            failures.push(format!(
+                "({label}): stdout was {native_stdout:?}, expected {want:?}"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} null check(s) failed:
+
+{}",
+        failures.len(),
+        failures.join(
+            "
+
+"
+        )
+    );
+}
+
+/// The interpreter answers these with a run-time error (or, for a mixed
+/// collection, a value the build would have to dispatch on); the compiled
+/// backend refuses them by name instead of guessing. A refusal is `E177`.
+#[test]
+fn null_is_refused_where_the_language_has_no_meaning() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    let cases = [
+        (
+            "null_add",
+            "x = null;
+print(x + 1);
+",
+            "arithmetic on a null value",
+        ),
+        (
+            "null_order",
+            "x = null;
+print(x < 1);
+",
+            "ordering a null value",
+        ),
+        (
+            "null_condition",
+            "x = null;
+if (x) {
+    print(1);
+}
+",
+            "a condition that is a null",
+        ),
+        (
+            "null_dynamic",
+            "ys = [null, 1];
+print(ys[0] == null);
+",
+            "comparing a value read out of a mixed collection with null",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program, reason) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let dir = work_dir(name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            let built = build(&source, optimize);
+            let stderr = text(&built.stderr);
+            if built.status.success() {
+                failures.push(format!("{name} ({label}): the build should be refused"));
+                continue;
+            }
+            if !stderr.contains("E177") || !stderr.contains(reason) {
+                failures.push(format!(
+                    "{name} ({label}): refused with {:?}, expected `{reason}`",
+                    stderr.trim()
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} null refusal(s) failed:
+
+{}",
+        failures.len(),
+        failures.join(
+            "
+
+"
+        )
+    );
+}
+
+/// The `ကျပန်း` library compiles: its functions are pure computation, so a
+/// built program draws from its own generator. Every case here is one the
+/// interpreter's answer is fixed for -- a range of one, a collection of one,
+/// and a float whose only printed fact is that it lies in its range -- so
+/// stdout, stderr and the exit status can be compared byte for byte.
+#[test]
+fn the_random_library_matches_the_interpreter() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let cases = [
+        (
+            "random_library",
+            "နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။\n\nprint(ကျပန်း.ကိန်း(3, 4));\nwords မှာ [\"မြန်မာ\"] ဖြစ်၏။\nw အတွက် ကျပန်း ၏ တန်ဖိုး(words) ကို လုပ်ပါ။\nprint(w);\nprint(ကျပန်း.တန်ဖိုး(\"မြ\"));\n",
+            0,
+        ),
+        (
+            "random_range_error",
+            "နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။\n\nprint(\"before\");\nကျပန်း ၏ ကိန်း(5, 5) ကို လုပ်ပါ။\nprint(\"after\");\n",
+            1,
+        ),
+        (
+            "random_catch",
+            "နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။\n\nစမ်းရန်\n    ကျပန်း ၏ ကိန်း(7, 7) ကို လုပ်ပါ။\nE064 ကို ဖမ်းပါ။\n    print(\"E064 caught\");\nပြီး။\nprint(\"after\");\n",
+            0,
+        ),
+        // `ဒဿမ`: the drawn double is compared, never printed, so the
+        // interpreter and the built program write the same lines.
+        (
+            "random_float_range",
+            r#"နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+
+x အတွက် ကျပန်း ၏ ဒဿမ(2.0, 3.0) ကို လုပ်ပါ။
+အကယ်၍ (x >= 2.0) ဖြစ်လျှင်
+    "ge" ကို ဖော်ပြပါ။
+ပြီး။
+အကယ်၍ (x < 3.0) ဖြစ်လျှင်
+    "lt" ကို ဖော်ပြပါ။
+ပြီး။
+y သည် ကျပန်း.ဒဿမ(1, 2) ဖြစ်၏။
+အကယ်၍ (y >= 1.0) ဖြစ်လျှင်
+    "int-ge" ကို ဖော်ပြပါ။
+ပြီး။
+အကယ်၍ (y < 2.0) ဖြစ်လျှင်
+    "int-lt" ကို ဖော်ပြပါ။
+ပြီး။
+"#,
+            0,
+        ),
+        // An empty range is `E065`, the interpreter's own sentence, both
+        // ends rendered the way `print` renders a float.
+        (
+            "random_float_range_error",
+            r#"နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+
+print("before");
+ကျပန်း ၏ ဒဿမ(2.5, 2.5) ကို လုပ်ပါ။
+print("after");
+"#,
+            1,
+        ),
+        (
+            "random_float_catch",
+            r#"နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+
+စမ်းရန်
+    ကျပန်း ၏ ဒဿမ(7, 7) ကို လုပ်ပါ။
+E065 ကို ဖမ်းပါ။
+    print("E065 caught");
+ပြီး။
+print("after");
+"#,
+            0,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program, want_exit) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let case = format!("{name} ({label})");
+            let dir = work_dir(name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            let reference = interpret(&source);
+            let reference_stdout = program_output(text(&reference.stdout));
+            let reference_stderr = text(&reference.stderr);
+
+            let built = build(&source, optimize);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{case}: `akk build` failed with {}\n    stderr: {}",
+                    built.status,
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = execute(&executable_for(&source));
+            let native_stdout = text(&native.stdout);
+            let native_stderr = text(&native.stderr);
+            if native_stdout != reference_stdout {
+                failures.push(format!(
+                    "{case}: stdout was {native_stdout:?}, the interpreter wrote {reference_stdout:?}"
+                ));
+            }
+            if native_stderr != reference_stderr {
+                failures.push(format!(
+                    "{case}: stderr was {native_stderr:?}, the interpreter wrote {reference_stderr:?}"
+                ));
+            }
+            let exit = native.status.code().unwrap_or(-1);
+            if exit != want_exit {
+                failures.push(format!("{case}: exit was {exit}, expected {want_exit}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} random-library check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `len` of a text that is not a known constant has to count clusters, like
+/// the interpreter: a text parameter, an element read out of a list, and a
+/// cluster picked out of a text all answer the number of Myanmar syllables,
+/// not the bytes of the string.
+#[test]
+fn the_length_of_a_text_value_matches_the_interpreter() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let cases = [
+        (
+            "len_indexed_text",
+            r#"ss မှာ "မြန်မာ" ဖြစ်၏။
+c သည် ss[1] ဖြစ်၏။
+c ကို ဖော်ပြပါ။
+len(c) ကို ဖော်ပြပါ။
+xs မှာ ["မြန်မာ", "ဗမာ"] ဖြစ်၏။
+y သည် xs[1] ဖြစ်၏။
+y ကို ဖော်ပြပါ။
+print(len(y));
+print(len(xs[1]));
+print(len(ss));
+"#,
+        ),
+        (
+            "len_text_parameter",
+            r#"fn size(t) {
+    return len(t);
+}
+print(size("မြန်မာ"));
+s မှာ "ဗမာ" ဖြစ်၏။
+print(size(s));
+print(len(s));
+"#,
+        ),
+        (
+            "len_nested_collection",
+            r#"rows မှာ [[1, 2, 3], [4, 5]] ဖြစ်၏။
+print(len(rows[1]));
+d မှာ { "a" သည် [1, 2] ဖြစ်၏။ "b" သည် [3] ဖြစ်၏။ } ဖြစ်၏။
+print(len(d["a"]));
+"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let case = format!("{name} ({label})");
+            let dir = work_dir(name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            let reference = interpret(&source);
+            let reference_stdout = program_output(text(&reference.stdout));
+            let reference_stderr = text(&reference.stderr);
+            let reference_exit = reference.status.code().unwrap_or(-1);
+
+            let built = build(&source, optimize);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{case}: `akk build` failed with {}\n    stderr: {}",
+                    built.status,
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = execute(&executable_for(&source));
+            let native_stdout = text(&native.stdout);
+            let native_stderr = text(&native.stderr);
+            if native_stdout != reference_stdout {
+                failures.push(format!(
+                    "{case}: stdout was {native_stdout:?}, the interpreter wrote {reference_stdout:?}"
+                ));
+            }
+            if native_stderr != reference_stderr {
+                failures.push(format!(
+                    "{case}: stderr was {native_stderr:?}, the interpreter wrote {reference_stderr:?}"
+                ));
+            }
+            let exit = native.status.code().unwrap_or(-1);
+            if exit != reference_exit {
+                failures.push(format!(
+                    "{case}: exit was {exit}, the interpreter exited {reference_exit}"
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} length check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `အချိန်` and `ဂျေဆန်` in the native backend, against the interpreter: the
+/// clock's seconds, `စောင့်` and its `E061` sentence (raised and caught), JSON
+/// texts written back out, members read with `ရယူ`, and texts parsed where
+/// the program is built.
+#[test]
+fn the_time_and_json_libraries_match_the_interpreter() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let cases = [
+        // The clock is compared, never printed, so both ends write the same
+        // lines; `စောင့်(0)` has to answer at once.
+        (
+            "time_clock",
+            r#"နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+
+t အတွက် အချိန် ၏ ယခု() ကို လုပ်ပါ။
+အကယ်၍ (t > 1600000000) ဖြစ်လျှင်
+    "after 2020" ကို ဖော်ပြပါ။
+ပြီး။
+u အတွက် အချိန် ၏ ယခု() ကို လုပ်ပါ။
+အကယ်၍ (u >= t) ဖြစ်လျှင်
+    "monotonic" ကို ဖော်ပြပါ။
+ပြီး။
+print("sleep");
+အချိန် ၏ စောင့်(0) ကို လုပ်ပါ။
+print("woke");
+"#,
+        ),
+        // A negative wait is `E061`, the interpreter's own sentence: the
+        // number is written the way its `format!` writes one, without the
+        // `.0` the print form keeps.
+        (
+            "time_wait_error",
+            r#"နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+
+print("before");
+အချိန် ၏ စောင့်(-1) ကို လုပ်ပါ။
+print("after");
+"#,
+        ),
+        (
+            "time_wait_catch",
+            r#"နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+
+စမ်းရန်
+    အချိန် ၏ စောင့်(-2.5) ကို လုပ်ပါ။
+E061 ကို ဖမ်းပါ။
+    print("E061 caught");
+ပြီး။
+print("after");
+"#,
+        ),
+        // A parsed tree: the interpreter's own equal shape, printed as a
+        // value, written back compact and pretty, and counted.
+        (
+            "json_tree",
+            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+a အတွက် ဂျေဆန် ၏ ဖတ်("[1, 2.5, \"မြန်မာ\", true, null, \{\"k\": [3]\}]") ကို လုပ်ပါ။
+print(a);
+print(ဂျေဆန်.ရေးပါ(a));
+print(ဂျေဆန်.လှပစွာ(a));
+print(len(a));
+e အတွက် ဂျေဆန် ၏ ဖတ်("[]") ကို လုပ်ပါ။
+print(ဂျေဆန်.လှပစွာ(e));
+print(len(e));
+o အတွက် ဂျေဆန် ၏ ဖတ်("\{\}") ကို လုပ်ပါ။
+print(ဂျေဆန်.ရေးပါ(o));
+print(len(o));
+"#,
+        ),
+        // `ရယူ`: a member of a dict built in the program, the default when
+        // the member is missing, the default for a thing that is not a dict,
+        // and a parsed dict whose members differ in kind (the answer is the
+        // pair the dict holds, so printing and writing it both work).
+        (
+            "json_get",
+            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+d မှာ { "x" သည် 1 ဖြစ်၏။ "y" သည် 2 ဖြစ်၏။ } ဖြစ်၏။
+v အတွက် ဂျေဆန် ၏ ရယူ(d, "y", 0) ကို လုပ်ပါ။
+v ကို ဖော်ပြပါ။
+z အတွက် ဂျေဆန် ၏ ရယူ(d, "z", 9) ကို လုပ်ပါ။
+z ကို ဖော်ပြပါ။
+w အတွက် ဂျေဆန် ၏ ရယူ([1, 2], "q", "none") ကို လုပ်ပါ။
+w ကို ဖော်ပြပါ။
+j အတွက် ဂျေဆန် ၏ ဖတ်("\{\"name\": \"မြန်မာ\", \"age\": 3\}") ကို လုပ်ပါ။
+n အတွက် ဂျေဆန် ၏ ရယူ(j, "name", "မရှိ") ကို လုပ်ပါ။
+n ကို ဖော်ပြပါ။
+print(ဂျေဆန်.ရေးပါ(n));
+m အတွက် ဂျေဆန် ၏ ရယူ(j, "city", "မရှိ") ကို လုပ်ပါ။
+m ကို ဖော်ပြပါ။
+o အတွက် ဂျေဆန် ၏ ဖတ်("\{\}") ကို လုပ်ပါ။
+x အတွက် ဂျေဆန် ၏ ရယူ(o, "x", 5) ကို လုပ်ပါ။
+x ကို ဖော်ပြပါ။
+e2 မှာ {} ဖြစ်၏။
+y2 အတွက် ဂျေဆန် ၏ ရယူ(e2, "k", "none") ကို လုပ်ပါ။
+y2 ကို ဖော်ပြပါ။
+"#,
+        ),
+        // Text a parsed tree holds is escaped on the way back out, and a
+        // control character becomes the `\u00XX` form.
+        (
+            "json_escape",
+            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+s မှာ "မြန်မာ \"ok\"" ဖြစ်၏။
+print(ဂျေဆန်.ရေးပါ(s));
+l မှာ ["a", "b"] ဖြစ်၏။
+print(ဂျေဆန်.ရေးပါ(l));
+c အတွက် ဂျေဆန် ၏ ဖတ်("\"\\u0001\"") ကို လုပ်ပါ။
+print(ဂျေဆန်.ရေးပါ(c));
+print(len(c));
+"#,
+        ),
+        // A JSON text that is one value instead of a collection.
+        (
+            "json_scalar",
+            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+q အတွက် ဂျေဆန် ၏ ဖတ်("123") ကို လုပ်ပါ။
+q ကို ဖော်ပြပါ။
+print(ဂျေဆန်.ရေးပါ(q));
+b အတွက် ဂျေဆန် ၏ ဖတ်("true") ကို လုပ်ပါ။
+b ကို ဖော်ပြပါ။
+print(ဂျေဆန်.ရေးပါ(b));
+f အတွက် ဂျေဆန် ၏ ဖတ်("-2.5") ကို လုပ်ပါ။
+f ကို ဖော်ပြပါ။
+            print(ဂျေဆန်.ရေးပါ(f));
+"#,
+        ),
+        // JSON has no NaN or infinity, so the interpreter writes `null` for
+        // one; the same text has to come out of the built program.
+        (
+            "json_special_float",
+            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+f မှာ 170141183460469231731687303715884105728.0 ဖြစ်၏။
+f မှာ f * f ဖြစ်၏။
+f မှာ f * f ဖြစ်၏။
+f မှာ f * f ဖြစ်၏။
+f မှာ f * f ဖြစ်၏။
+print(f);
+print(ဂျေဆန်.ရေးပါ(f));
+"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let case = format!("{name} ({label})");
+            let dir = work_dir(name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            let reference = interpret(&source);
+            let reference_stdout = program_output(text(&reference.stdout));
+            let reference_stderr = text(&reference.stderr);
+            let reference_exit = reference.status.code().unwrap_or(-1);
+
+            let built = build(&source, optimize);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{case}: `akk build` failed with {}\n    stderr: {}",
+                    built.status,
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = execute(&executable_for(&source));
+            let native_stdout = text(&native.stdout);
+            let native_stderr = text(&native.stderr);
+            if native_stdout != reference_stdout {
+                failures.push(format!(
+                    "{case}: stdout was {native_stdout:?}, the interpreter wrote {reference_stdout:?}"
+                ));
+            }
+            if native_stderr != reference_stderr {
+                failures.push(format!(
+                    "{case}: stderr was {native_stderr:?}, the interpreter wrote {reference_stderr:?}"
+                ));
+            }
+            let exit = native.status.code().unwrap_or(-1);
+            if exit != reference_exit {
+                failures.push(format!(
+                    "{case}: exit was {exit}, the interpreter exited {reference_exit}"
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} time or json check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `ဂျေဆန် ၏ ဖတ်` reads its text where the program is built, so text that is
+/// only known when the program runs has no native form yet: the build refuses
+/// with `E177` rather than guessing, while the interpreter still parses it. A
+/// constant text that is malformed is `E132` at build time, with the reason
+/// and the offset the interpreter's sentence names.
+#[test]
+fn json_parse_of_runtime_text_is_refused_by_the_native_backend() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let dir = work_dir("json_runtime_parse", "no-opt");
+    let source = dir.join("json_runtime_parse.akk");
+    fs::write(
+        &source,
+        r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+s မှာ "\"မြန်မာ\"" ဖြစ်၏။
+d အတွက် ဂျေဆန် ၏ ဖတ်(s) ကို လုပ်ပါ။
+print(d);
+"#,
+    )
+    .expect("the source");
+
+    let reference = interpret(&source);
+    assert!(
+        reference.status.success(),
+        "the interpreter parses run-time text: {}",
+        text(&reference.stderr)
+    );
+    assert_eq!(program_output(text(&reference.stdout)), "မြန်မာ\n");
+
+    let built = build(&source, false);
+    let stderr = text(&built.stderr);
+    assert!(
+        !built.status.success(),
+        "the build should refuse text that is not a known constant"
+    );
+    assert!(stderr.contains("E177"), "stderr was {stderr}");
+    assert!(stderr.contains("json.parse"), "stderr was {stderr}");
+
+    let broken = dir.join("json_broken_text.akk");
+    fs::write(
+        &broken,
+        r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+
+d အတွက် ဂျေဆန် ၏ ဖတ်("[1, 2,") ကို လုပ်ပါ။
+print(d);
+"#,
+    )
+    .expect("the source");
+
+    let reference = interpret(&broken);
+    let reference_stderr = text(&reference.stderr);
+    assert!(
+        reference_stderr.contains("E132"),
+        "stderr was {reference_stderr}"
+    );
+
+    let built = build(&broken, false);
+    let stderr = text(&built.stderr);
+    assert!(
+        !built.status.success(),
+        "the build should refuse a broken text"
+    );
+    assert!(stderr.contains("E132"), "stderr was {stderr}");
+    assert!(
+        stderr.contains("the text ended where a value was expected"),
+        "stderr was {stderr}"
+    );
+    assert!(stderr.contains("အက္ခရာအမှတ် 6"), "stderr was {stderr}");
 }

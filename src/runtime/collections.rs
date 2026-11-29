@@ -1,7 +1,7 @@
-//! The native collection runtime: arena allocation, indexing, length and
-//! printing for the list / tuple / set / dict values the backend now emits.
+//! The native collection runtime: indexing, length and printing for the
+//! list / tuple / set / dict values the backend now emits.
 //!
-//! A collection is one word, the address of a descriptor in the runtime arena
+//! A collection is one word, the address of a descriptor on the runtime heap
 //! or in the executable's writable data:
 //!
 //! ```text
@@ -19,12 +19,12 @@
 //! yet a NaN-boxed `Value` word (an `int` still travels inline), but its tag
 //! space, display rules and kind names come from `src/runtime/value.rs`.
 //!
-//! Allocation is a bump pointer over a zeroed arena the image reserves. There
-//! is no collector yet (mark-sweep is a later part of Step 3), so a program
-//! that builds collections in a long loop will reach `rt_alloc`'s honest
-//! "arena exhausted" exit (E177 on stderr, exit 1) instead of corrupting
-//! memory. The index/key routines take the lowered source line in `r8`, so
-//! their `E049`/`E053` text is byte-identical to the interpreter's.
+//! Allocation goes through `rt_alloc` in [`crate::runtime::heap`]: a growable
+//! heap with size-class free lists, so a long loop is bounded by the machine's
+//! memory rather than by the image's first chunk. There is no collector, so a
+//! result descriptor is never freed -- value semantics mean another binding
+//! may still point at it. The index/key routines take the lowered source line
+//! in `r8`, so their `E049`/`E053` text is byte-identical to the interpreter's.
 
 use crate::backend::x86_64::encode::*;
 use crate::backend::x86_64::{Code, Data};
@@ -33,16 +33,9 @@ use crate::runtime::value::{
     TAG_TRUE, TAG_TUPLE,
 };
 
-/// Emit the collection helpers. `arena_used` is a `.data` slot holding the
-/// bump offset, `arena_start` the offset of the zeroed arena, and
-/// `arena_size` its length in bytes.
-pub(crate) fn emit(
-    code: &mut Code,
-    data: &mut Data,
-    arena_used: u32,
-    arena_start: u32,
-    arena_size: u32,
-) {
+/// Emit the collection helpers. Every descriptor they build comes from
+/// `rt_alloc`, which `runtime::heap` emits first.
+pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     let newline = data.intern("\n");
     let comma = data.intern(", ");
     let colon = data.intern(": ");
@@ -62,20 +55,14 @@ pub(crate) fn emit(
     let key_prefix = data.intern("E053 လိုင်း ");
     let key_mid = data.intern(" တွင် သော့ \"");
     let key_suffix = data.intern("\" ကို ရှာမတွေ့ပါ။");
-    let exhausted = data.intern("E177 native runtime arena ကုန်ဆုံးသွားပါသည်။");
     let pop_empty = data.intern("E110 pop() စာရင်းအလွတ်မှ ဖယ်၍မရပါ");
     let index_plain_prefix = data.intern("E049 အညွှန်း ");
     let index_plain_suffix = data.intern(" သည် အကွာအဝေးပြင်ပတွင် ရှိနေပါသည်။");
+    let destructure_prefix = data.intern("E155 လိုင်း ");
+    let destructure_line_mid = data.intern(" တွင် အမည် ");
+    let destructure_mid = data.intern(" ခု ခွဲထုတ်ရန် ရေးထားပြီး တန်ဖိုးတွင် အချက် ");
+    let destructure_suffix = data.intern(" ခု ရှိပါသည်။");
 
-    emit_alloc(
-        code,
-        data,
-        arena_used,
-        arena_start,
-        arena_size,
-        exhausted,
-        newline,
-    );
     emit_index(code);
     emit_index_dict(code);
     emit_items_dict(code);
@@ -84,7 +71,7 @@ pub(crate) fn emit(
     emit_items_range(code);
     emit_store(code);
     emit_reverse(code);
-    emit_pop(code, pop_empty, newline);
+    emit_pop(code, data, pop_empty);
     emit_insert(code);
     emit_remove(code);
     emit_sort(code);
@@ -97,6 +84,14 @@ pub(crate) fn emit(
     emit_replace(code);
     emit_enumerate(code);
     emit_panic_message(code, newline);
+    emit_destructure(
+        code,
+        destructure_prefix,
+        destructure_line_mid,
+        destructure_mid,
+        destructure_suffix,
+        newline,
+    );
     emit_panics(
         code,
         data,
@@ -128,54 +123,6 @@ pub(crate) fn emit(
     );
 }
 
-/// `rt_alloc`: `rdi` bytes, eight-byte aligned, returns the address in `rax`.
-fn emit_alloc(
-    code: &mut Code,
-    data: &mut Data,
-    arena_used: u32,
-    arena_start: u32,
-    arena_size: u32,
-    exhausted: u32,
-    newline: u32,
-) {
-    code.label("rt_alloc");
-    code.push(RBP);
-    code.mov_rbp_rsp();
-    code.sub_rsp(32);
-    code.store(-8, RDI);
-    code.mov_data_address(RCX, arena_used);
-    code.load_ptr(RAX, RCX);
-    code.add_imm8(RAX, 7);
-    code.and_imm32(RAX, -8);
-    code.store(-16, RAX);
-    code.add_rr(RAX, RDI);
-    code.store(-24, RAX);
-    code.cmp_imm32(RAX, arena_size as i32);
-    code.jcc(CC_A, "alloc_exhausted");
-    code.mov_data_address(RCX, arena_used);
-    code.load(RDX, -24);
-    code.store_ptr(RCX, RDX);
-    code.mov_data_address(RCX, arena_start);
-    code.load(RDX, -16);
-    code.add_rr(RDX, RCX);
-    code.mov_rr(RAX, RDX);
-    code.leave();
-    code.ret();
-
-    code.label("alloc_exhausted");
-    write(
-        code,
-        exhausted,
-        "E177 native runtime arena ကုန်ဆုံးသွားပါသည်။".len(),
-        true,
-    );
-    write(code, newline, 1, true);
-    code.mov_imm32_zero(RAX, 1);
-    code.call("rt_exit");
-    code.ud2();
-    let _ = data;
-}
-
 /// `rt_items_range_int`: `rax` is the exclusive upper bound of a numeric
 /// `for` loop, already a whole number; `rax` leaves as a fresh list descriptor
 /// holding `0, 1, ..., n-1` as ints. That is exactly the sequence the
@@ -183,10 +130,9 @@ fn emit_alloc(
 /// an int and nothing else in the slice changes.
 ///
 /// A bound at or below zero gives an empty list, which is why `for i in 0` and
-/// `for i in -3` print nothing. A bound past what the arena can hold is capped
-/// at 16384 elements -- itself too large for the 256 KiB arena -- so `rt_alloc`
-/// takes its documented `E177` exhaustion path instead of the size arithmetic
-/// wrapping.
+/// `for i in -3` print nothing. A bound past 16384 elements is capped there, so
+/// the descriptor's size arithmetic cannot wrap; the heap grows to hold the
+/// `16 + 16 * 16384` bytes the list needs.
 fn emit_items_range(code: &mut Code) {
     code.label("rt_items_range_int");
     code.push(RBP);
@@ -526,7 +472,7 @@ fn emit_entries_dict(code: &mut Code) {
 /// semantics (`ys = xs` gives `ys` its own contents), so the generated code
 /// writes the result back into the binding instead of mutating a shared
 /// descriptor. Growing a list, adding a dict key or dropping a duplicate set
-/// member therefore costs one copy, and the arena keeps the old descriptor.
+/// member therefore costs one copy, and the heap keeps the old descriptor.
 fn emit_store(code: &mut Code) {
     emit_value_eq(code);
     emit_collection_eq(code);
@@ -919,9 +865,9 @@ fn emit_reverse(code: &mut Code) {
 
 /// `rt_pop_seq`: `rax` is a list descriptor. The result is a fresh descriptor
 /// without its last element in `rax` and the dropped element's word in `rdx`.
-/// An empty list is the interpreter's `E110` panic (with no line number, since
-/// a call carries no span).
-fn emit_pop(code: &mut Code, pop_empty: u32, newline: u32) {
+/// An empty list is the interpreter's `E110`, raised so a catch clause can take
+/// it (with no line number, since a call carries no span).
+fn emit_pop(code: &mut Code, data: &mut Data, pop_empty: u32) {
     code.label("rt_pop_seq");
     code.push(RBP);
     code.mov_rbp_rsp();
@@ -930,11 +876,17 @@ fn emit_pop(code: &mut Code, pop_empty: u32, newline: u32) {
     code.load_ptr_disp32(RCX, RAX, 8);
     code.test_rr(RCX, RCX);
     code.jcc(CC_NE, "pop_nonempty");
-    write(code, pop_empty, "E110 pop() စာရင်းအလွတ်မှ ဖယ်၍မရပါ".len(), true);
-    write(code, newline, 1, true);
-    code.mov_imm32_zero(RAX, 1);
-    code.call("rt_exit");
-    code.ud2();
+    // Raised, not written: a catch clause may take it, and both words come
+    // back empty because the caller's `CheckError` unwinds before it reads
+    // either one.
+    let identity = data.intern("E110");
+    code.mov_data_address(RAX, pop_empty);
+    code.mov_data_address(RCX, identity);
+    code.call("rt_raise_panic");
+    code.mov_imm32_zero(RAX, 0);
+    code.mov_imm32_zero(RDX, 0);
+    code.leave();
+    code.ret();
     code.label("pop_nonempty");
     code.dec(RCX);
     code.store(-16, RCX);
@@ -1799,85 +1751,280 @@ fn emit_contains_str(code: &mut Code) {
 /// the interpreter's `join` builds: an int, float, bool or string is spelled
 /// the way `print` spells it (`1`, `2.5`, `True`, `မြန်မာ`), so
 /// `join([1, 2.5, True], "-")` is `1-2.5-True`. The element's stored tag picks
-/// the spelling, so a heterogeneous collection joins too; an element that is
-/// itself a collection would need the interpreter's nested rendering, which
-/// this runtime does not build into text yet, so it writes a documented `E177`
-/// line instead of a wrong spelling.
+/// the spelling, so a heterogeneous collection joins too. An element that is
+/// itself a collection is spelled by `rt_join_repr` with the interpreter's
+/// `repr` rules -- brackets, quoted strings, `, ` between elements and
+/// `key: value` for a dict -- so `join([[1, 2], [3]], ";")` is `[1, 2];[3]`.
+/// The pieces are appended to the string builder in `string.rs`, so a nested
+/// join does not allocate one string per element.
 fn emit_join(code: &mut Code, data: &mut Data) {
-    let bad = data.intern("E177 native runtime join တွင် စုစည်းမှု ဒြပ်စင်ကို မထောက်ပံ့သေးပါ။");
+    let bad = data.intern("E177 native runtime join တွင် မသိသော ဒြပ်စင် tag ကို တွေ့ပါသည်။");
+    let comma = data.intern(", ");
+    let colon = data.intern(": ");
+    let open_list = data.intern("[");
+    let close_list = data.intern("]");
+    let open_tuple = data.intern("(");
+    let close_tuple = data.intern(")");
+    let open_set = data.intern("{");
+    let close_set = data.intern("}");
+    let quote = data.intern("\"");
+    let null = data.intern("null");
 
+    // `rt_join_seq`: `rax` a list, tuple or set descriptor, `rdx` the
+    // separator. Each piece is appended to a builder (`rt_sb_*` in
+    // `string.rs`), which copies the bytes once at the end instead of
+    // allocating a fresh string per piece, and a nested collection is spelled
+    // by `rt_join_repr` with the interpreter's `repr` rules.
     code.label("rt_join_seq");
     code.push(RBP);
     code.mov_rbp_rsp();
-    code.sub_rsp(64);
+    // -8 descriptor, -16 separator, -24 length, -32 index, and the builder at
+    // -72 (capacity), -64 (length), -56 (pointer).
+    code.sub_rsp(96);
     code.store(-8, RAX);
     code.store(-16, RDX);
     code.load_ptr_disp32(R9, RAX, 8);
     code.store(-24, R9);
-    // The accumulator starts as a string descriptor of length zero, so
-    // `join([], sep)` answers the empty string without a special case.
-    code.mov_imm32(RDI, 8);
-    code.call("rt_alloc");
     code.mov_imm32_zero(RCX, 0);
-    code.store_ptr_disp32(RAX, 0, RCX);
-    code.store(-32, RAX);
-    code.store(-40, RCX);
+    code.store(-32, RCX);
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_init");
 
     code.label("join_loop");
-    code.load(RCX, -40);
+    code.load(RCX, -32);
     code.load(R9, -24);
     code.cmp_rr(RCX, R9);
     code.jcc(CC_AE, "join_done");
+    // The separator goes before every piece but the first.
+    code.load(RCX, -32);
+    code.test_rr(RCX, RCX);
+    code.jcc(CC_E, "join_no_separator");
+    code.lea_disp8(RDI, RBP, -72);
+    code.load(RSI, -16);
+    code.call("rt_sb_append");
+    code.label("join_no_separator");
     // The pair of element `i` is at `collection + 16 + 16 * i`.
     code.load(R8, -8);
+    code.load(RCX, -32);
+    code.shl_imm(RCX, 4);
+    code.add_imm8(RCX, 16);
+    code.add_rr(RCX, R8);
+    code.load_ptr_disp32(R11, RCX, 0);
+    code.load_ptr_disp32(RAX, RCX, 8);
+    // A string element is written raw at this level, as `display` does.
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_imm32_zero(RSI, 0);
+    code.call("rt_join_repr");
+    code.load(RCX, -32);
+    code.inc(RCX);
+    code.store(-32, RCX);
+    code.jmp("join_loop");
+
+    code.label("join_done");
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_finish");
+    code.leave();
+    code.ret();
+
+    // `rt_join_repr`: `rdi` the builder, `rsi` 0 for `display` or 1 for
+    // `repr`, `r11` a value's tag and `rax` its word; the value's text is
+    // appended. A collection carries the interpreter's `repr` brackets, with
+    // its strings quoted and its elements separated by `, `; a dict writes
+    // `key: value` for every pair. `display` differs only for a top-level
+    // string, which is written raw.
+    code.label("rt_join_repr");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 builder, -16 mode, -24 tag, -32 word, -40 index.
+    code.sub_rsp(48);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, R11);
+    code.store(-32, RAX);
+    for (tag, label) in [
+        (TAG_INT, "jr_int"),
+        (TAG_FLOAT, "jr_float"),
+        (TAG_BOOL, "jr_bool"),
+        (TAG_TRUE, "jr_bool"),
+        (TAG_FALSE, "jr_bool"),
+        (TAG_STR, "jr_str"),
+        (TAG_LIST, "jr_seq"),
+        (TAG_TUPLE, "jr_seq"),
+        (TAG_SET, "jr_seq"),
+        (TAG_DICT, "jr_dict"),
+        (TAG_NULL, "jr_null"),
+    ] {
+        code.load(R11, -24);
+        code.cmp_imm32(R11, tag as i32);
+        code.jcc(CC_E, label);
+    }
+    // No value in the slice carries another tag; refusing is honest rather
+    // than guessing a spelling.
+    code.mov_data_address(RAX, bad);
+    code.call("rt_panic_message");
+    code.ud2();
+
+    code.label("jr_null");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, null);
+    code.call("rt_sb_append");
+    code.leave();
+    code.ret();
+    code.label("jr_int");
+    code.load(RAX, -32);
+    code.call("rt_str_int");
+    code.store(-32, RAX);
+    code.jmp("jr_append");
+    code.label("jr_float");
+    code.load(RAX, -32);
+    code.call("rt_str_float");
+    code.store(-32, RAX);
+    code.jmp("jr_append");
+    code.label("jr_bool");
+    code.load(RAX, -32);
+    code.call("rt_str_bool");
+    code.store(-32, RAX);
+    code.jmp("jr_append");
+    code.label("jr_str");
+    code.load(RCX, -16);
+    code.test_rr(RCX, RCX);
+    code.jcc(CC_E, "jr_append");
+    // Inside a collection a string is quoted.
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, quote);
+    code.call("rt_sb_append");
+    code.load(RDI, -8);
+    code.load(RSI, -32);
+    code.call("rt_sb_append");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, quote);
+    code.call("rt_sb_append");
+    code.leave();
+    code.ret();
+    code.label("jr_append");
+    code.load(RDI, -8);
+    code.load(RSI, -32);
+    code.call("rt_sb_append");
+    code.leave();
+    code.ret();
+
+    // A list, tuple or set: the open bracket, the elements with `, ` between
+    // them (each one in `repr` mode), then the matching close bracket.
+    code.label("jr_seq");
+    code.load(R11, -24);
+    code.cmp_imm32(R11, TAG_LIST as i32);
+    code.jcc(CC_E, "jr_seq_list");
+    code.cmp_imm32(R11, TAG_TUPLE as i32);
+    code.jcc(CC_E, "jr_seq_tuple");
+    code.mov_data_address(RSI, open_set);
+    code.jmp("jr_seq_open");
+    code.label("jr_seq_list");
+    code.mov_data_address(RSI, open_list);
+    code.jmp("jr_seq_open");
+    code.label("jr_seq_tuple");
+    code.mov_data_address(RSI, open_tuple);
+    code.label("jr_seq_open");
+    code.load(RDI, -8);
+    code.call("rt_sb_append");
+    code.mov_imm32_zero(RCX, 0);
+    code.store(-40, RCX);
+    code.label("jr_seq_loop");
+    code.load(RCX, -40);
+    code.load(RDX, -32);
+    code.load_ptr_disp32(R9, RDX, 8);
+    code.cmp_rr(RCX, R9);
+    code.jcc(CC_AE, "jr_seq_done");
+    code.test_rr(RCX, RCX);
+    code.jcc(CC_E, "jr_seq_no_separator");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, comma);
+    code.call("rt_sb_append");
+    code.label("jr_seq_no_separator");
+    code.load(R8, -32);
     code.load(RCX, -40);
     code.shl_imm(RCX, 4);
     code.add_imm8(RCX, 16);
     code.add_rr(RCX, R8);
     code.load_ptr_disp32(R11, RCX, 0);
     code.load_ptr_disp32(RAX, RCX, 8);
-    code.cmp_imm32(R11, TAG_STR as i32);
-    code.jcc(CC_E, "join_piece_ready");
-    code.cmp_imm32(R11, TAG_INT as i32);
-    code.jcc(CC_E, "join_int");
-    code.cmp_imm32(R11, TAG_BOOL as i32);
-    code.jcc(CC_E, "join_bool");
-    code.cmp_imm32(R11, TAG_FLOAT as i32);
-    code.jcc(CC_E, "join_float");
-    code.mov_data_address(RAX, bad);
-    code.call("rt_panic_message");
-    code.ud2();
-    code.label("join_int");
-    code.call("rt_str_int");
-    code.jmp("join_piece_ready");
-    code.label("join_bool");
-    code.call("rt_str_bool");
-    code.jmp("join_piece_ready");
-    code.label("join_float");
-    code.call("rt_str_float");
-
-    code.label("join_piece_ready");
-    code.store(-48, RAX);
-    // The separator goes before every piece but the first.
-    code.load(RCX, -40);
-    code.test_rr(RCX, RCX);
-    code.jcc(CC_E, "join_piece");
-    code.load(RAX, -32);
-    code.load(RCX, -16);
-    code.call("rt_concat_str");
-    code.store(-32, RAX);
-    code.label("join_piece");
-    code.load(RAX, -32);
-    code.load(RCX, -48);
-    code.call("rt_concat_str");
-    code.store(-32, RAX);
+    code.load(RDI, -8);
+    code.mov_imm32(RSI, 1);
+    code.call("rt_join_repr");
     code.load(RCX, -40);
     code.inc(RCX);
     code.store(-40, RCX);
-    code.jmp("join_loop");
+    code.jmp("jr_seq_loop");
+    code.label("jr_seq_done");
+    code.load(R11, -24);
+    code.cmp_imm32(R11, TAG_LIST as i32);
+    code.jcc(CC_E, "jr_seq_close_list");
+    code.cmp_imm32(R11, TAG_TUPLE as i32);
+    code.jcc(CC_E, "jr_seq_close_tuple");
+    code.mov_data_address(RSI, close_set);
+    code.jmp("jr_seq_close");
+    code.label("jr_seq_close_list");
+    code.mov_data_address(RSI, close_list);
+    code.jmp("jr_seq_close");
+    code.label("jr_seq_close_tuple");
+    code.mov_data_address(RSI, close_tuple);
+    code.label("jr_seq_close");
+    code.load(RDI, -8);
+    code.call("rt_sb_append");
+    code.leave();
+    code.ret();
 
-    code.label("join_done");
-    code.load(RAX, -32);
+    // A dict: `{key: value, ...}` with both halves in `repr` mode, the keys
+    // quoted exactly as the interpreter's printed form quotes them.
+    code.label("jr_dict");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, open_set);
+    code.call("rt_sb_append");
+    code.mov_imm32_zero(RCX, 0);
+    code.store(-40, RCX);
+    code.label("jr_dict_loop");
+    code.load(RCX, -40);
+    code.load(RDX, -32);
+    code.load_ptr_disp32(R9, RDX, 8);
+    code.cmp_rr(RCX, R9);
+    code.jcc(CC_AE, "jr_dict_done");
+    code.test_rr(RCX, RCX);
+    code.jcc(CC_E, "jr_dict_no_separator");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, comma);
+    code.call("rt_sb_append");
+    code.label("jr_dict_no_separator");
+    // Pair `i` sits at `dict + 16 + 32 * i`: key tag, key word, then value.
+    code.load(R8, -32);
+    code.load(RCX, -40);
+    code.shl_imm(RCX, 5);
+    code.add_imm8(RCX, 16);
+    code.add_rr(RCX, R8);
+    code.load_ptr_disp32(R11, RCX, 0);
+    code.load_ptr_disp32(RAX, RCX, 8);
+    code.load(RDI, -8);
+    code.mov_imm32(RSI, 1);
+    code.call("rt_join_repr");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, colon);
+    code.call("rt_sb_append");
+    code.load(R8, -32);
+    code.load(RCX, -40);
+    code.shl_imm(RCX, 5);
+    code.add_imm8(RCX, 16);
+    code.add_rr(RCX, R8);
+    code.load_ptr_disp32(R11, RCX, 16);
+    code.load_ptr_disp32(RAX, RCX, 24);
+    code.load(RDI, -8);
+    code.mov_imm32(RSI, 1);
+    code.call("rt_join_repr");
+    code.load(RCX, -40);
+    code.inc(RCX);
+    code.store(-40, RCX);
+    code.jmp("jr_dict_loop");
+    code.label("jr_dict_done");
+    code.load(RDI, -8);
+    code.mov_data_address(RSI, close_set);
+    code.call("rt_sb_append");
     code.leave();
     code.ret();
 }
@@ -1890,14 +2037,11 @@ fn emit_join(code: &mut Code, data: &mut Data) {
 /// Myanmar separator works wherever its bytes appear.
 ///
 /// An empty separator asks for grapheme clusters -- one character per piece, so
-/// a syllable like `မာ` is never cut in half -- and that needs the syllable
-/// table this runtime does not carry. A literal one is refused by `analyze`'s
-/// caller before code generation; one that only turns out empty at run time
-/// writes a documented `E177` line here rather than splitting bytes apart.
+/// a syllable like `မာ` is never cut in half -- which `rt_clusters_list` in
+/// `src/runtime/text.rs` builds from the same syllable rules the interpreter
+/// uses, whether the separator is empty at build time or only at run time.
 fn emit_split(code: &mut Code, data: &mut Data) {
-    let empty_sep = data.intern(
-        "E177 native runtime split တွင် စာသားအလွတ်ဖြင့် ခွဲခြင်း (grapheme cluster များ) ကို မထောက်ပံ့သေးပါ။",
-    );
+    let _ = &data;
 
     code.label("rt_split_str");
     code.push(RBP);
@@ -2088,9 +2232,9 @@ fn emit_split(code: &mut Code, data: &mut Data) {
     code.ret();
 
     code.label("split_no_separator");
-    code.mov_data_address(RAX, empty_sep);
-    code.call("rt_panic_message");
-    code.ud2();
+    code.load(RAX, -8);
+    code.leave();
+    code.jmp("rt_clusters_list");
 }
 
 /// `rt_starts_str` and `rt_ends_str`: `rax` is the text and `rdx` the part,
@@ -2583,6 +2727,46 @@ fn emit_panic_message(code: &mut Code, newline: u32) {
     code.add_imm8(RAX, 8);
     code.load(RCX, -16);
     code.call("rt_write_err");
+    write(code, newline, 1, true);
+    code.mov_imm32_zero(RAX, 1);
+    code.call("rt_exit");
+    code.ud2();
+}
+
+/// `rt_panic_destructure_count`: `rdi` is the statement's line, `rsi` the
+/// number of names and `rdx` the number of items the value held. Writes the
+/// interpreter's `E155` and exits 1, so a count only known at run time reads
+/// exactly as it does in the interpreter.
+fn emit_destructure(
+    code: &mut Code,
+    prefix: u32,
+    line_mid: u32,
+    mid: u32,
+    suffix: u32,
+    newline: u32,
+) {
+    let prefix_len = "E155 လိုင်း ".len();
+    let line_mid_len = " တွင် အမည် ".len();
+    let mid_len = " ခု ခွဲထုတ်ရန် ရေးထားပြီး တန်ဖိုးတွင် အချက် ".len();
+    let suffix_len = " ခု ရှိပါသည်။".len();
+
+    code.label("rt_panic_destructure_count");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(32);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    write(code, prefix, prefix_len, true);
+    code.load(RAX, -8);
+    code.call("rt_write_int_err");
+    write(code, line_mid, line_mid_len, true);
+    code.load(RAX, -16);
+    code.call("rt_write_int_err");
+    write(code, mid, mid_len, true);
+    code.load(RAX, -24);
+    code.call("rt_write_int_err");
+    write(code, suffix, suffix_len, true);
     write(code, newline, 1, true);
     code.mov_imm32_zero(RAX, 1);
     code.call("rt_exit");

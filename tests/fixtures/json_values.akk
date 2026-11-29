@@ -1,0 +1,15 @@
+# json_values.akk -- the json library compiled natively: a text that is known
+# where the program is built is read there, values are written back compact
+# and pretty, and `get` answers a member, the default, or the pair itself when
+# the member kinds differ. See tests/parity.
+use json;
+text :str = json.stringify([1, 2.5, "မြန်မာ", true, null]);
+print(text);
+print(json.parse("\{\"a\": 1, \"b\": [true, null]\}"));
+print(json.pretty([1, 2]));
+print(len(json.parse("[1, 2, 3]")));
+print(json.get(json.parse("\{\"a\": 1, \"b\": 2\}"), "b", 0));
+print(json.get(json.parse("\{\"a\": 1\}"), "z", 0));
+print(json.get(json.parse("\{\"a\": 1, \"b\": \"x\"\}"), "b", ""));
+print(json.get(json.parse("\{\"a\": 1, \"b\": \"x\"\}"), "q", "none"));
+print(json.parse("[]"));

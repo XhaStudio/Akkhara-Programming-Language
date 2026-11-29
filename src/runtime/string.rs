@@ -12,6 +12,125 @@
 
 use crate::backend::x86_64::encode::*;
 
+/// A growable byte buffer for joining many pieces into one string.
+///
+/// The builder is three words the caller owns: capacity, length and a pointer
+/// to the bytes, all from the heap. `rt_sb_init` allocates the first block,
+/// `rt_sb_append` copies a string descriptor's bytes in (doubling the block and
+/// copying when it is full), and `rt_sb_finish` copies the bytes once more into
+/// a string descriptor of exactly their length -- the same `{ length, bytes }`
+/// shape every other string value has. The builder's block is scratch, the one
+/// buffer whose lifetime is known, so the block it replaces and the block it
+/// ends with both go back to the heap for the next `join` to reuse. A heap the
+/// system will not grow still reports its documented `E177` and exits 1.
+pub(crate) fn emit_builder(code: &mut Code) {
+    // `rt_sb_init`: `rdi` is the builder's address; the first block is 32
+    // bytes, which keeps a small `join` cheap while still growing by doubling.
+    code.label("rt_sb_init");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(16);
+    code.store(-8, RDI);
+    code.mov_imm32(RDI, 32);
+    code.call("rt_alloc");
+    code.load(RDX, -8);
+    code.mov_imm32(RCX, 32);
+    code.store_ptr_disp32(RDX, 0, RCX);
+    code.mov_imm32_zero(RCX, 0);
+    code.store_ptr_disp32(RDX, 8, RCX);
+    code.store_ptr_disp32(RDX, 16, RAX);
+    code.leave();
+    code.ret();
+
+    // `rt_sb_append`: `rdi` the builder, `rsi` a string descriptor. Its bytes
+    // go just past the builder's current length.
+    code.label("rt_sb_append");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(64);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.load_ptr(RDX, RSI);
+    code.store(-24, RDX);
+    // Old length plus the piece's length is the length the block must hold.
+    code.load_ptr_disp32(RCX, RDI, 8);
+    code.store(-32, RCX);
+    code.add_rr(RCX, RDX);
+    code.store(-40, RCX);
+    code.load_ptr(R8, RDI);
+    code.cmp_rr(R8, RCX);
+    code.jcc(CC_AE, "sb_copy");
+    // Full: double the capacity until it holds the new length...
+    code.label("sb_grow");
+    code.shl_imm(R8, 1);
+    code.cmp_rr(R8, RCX);
+    code.jcc(CC_B, "sb_grow");
+    code.store(-48, R8);
+    code.mov_rr(RDI, R8);
+    code.call("rt_alloc");
+    code.store(-56, RAX);
+    // ... copy the bytes already in it, and point the builder at the block.
+    code.load(RSI, -8);
+    code.load_ptr_disp32(RSI, RSI, 16);
+    code.mov_rr(RDI, RAX);
+    code.load(RCX, -32);
+    code.rep_movsb();
+    // The bytes are in the new block, so the old one is unreachable scratch:
+    // give it back to the heap before the builder forgets where it was.
+    code.load(RDI, -8);
+    code.load_ptr_disp32(RDI, RDI, 16);
+    code.call("rt_free");
+    code.load(RDX, -8);
+    code.load(RCX, -48);
+    code.store_ptr_disp32(RDX, 0, RCX);
+    code.load(RAX, -56);
+    code.store_ptr_disp32(RDX, 16, RAX);
+    code.label("sb_copy");
+    code.load(RDI, -8);
+    code.load_ptr_disp32(RDI, RDI, 16);
+    code.load(RCX, -32);
+    code.add_rr(RDI, RCX);
+    code.load(RSI, -16);
+    code.lea_disp8(RSI, RSI, 8);
+    code.load(RCX, -24);
+    code.rep_movsb();
+    code.load(RDX, -8);
+    code.load(RCX, -40);
+    code.store_ptr_disp32(RDX, 8, RCX);
+    code.leave();
+    code.ret();
+
+    // `rt_sb_finish`: `rdi` the builder, the answer a fresh string descriptor
+    // of exactly the accumulated bytes.
+    code.label("rt_sb_finish");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(32);
+    code.store(-8, RDI);
+    code.load_ptr_disp32(RCX, RDI, 8);
+    code.store(-16, RCX);
+    code.mov_rr(RDI, RCX);
+    code.add_imm8(RDI, 8);
+    code.call("rt_alloc");
+    code.store(-24, RAX);
+    code.load(RCX, -16);
+    code.store_ptr_disp32(RAX, 0, RCX);
+    code.mov_rr(RDI, RAX);
+    code.add_imm8(RDI, 8);
+    code.load(RSI, -8);
+    code.load_ptr_disp32(RSI, RSI, 16);
+    code.load(RCX, -16);
+    code.rep_movsb();
+    // The result is a value; the builder's block was only its scratch, and no
+    // other word points at it, so it goes back to the heap.
+    code.load(RDI, -8);
+    code.load_ptr_disp32(RDI, RDI, 16);
+    code.call("rt_free");
+    code.load(RAX, -24);
+    code.leave();
+    code.ret();
+}
+
 /// `rt_concat_str`: `rax` is the first string's address and `rcx` the
 /// second's; the result in `rax` is a fresh string holding both byte ranges in
 /// order. The interpreter's `+` on two strings is exactly this join, so

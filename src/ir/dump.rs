@@ -122,6 +122,17 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
                 line
             );
         }
+        HirStmt::Destructure { names, value, line } => {
+            let names: Vec<String> = names.iter().map(|var| var.to_string()).collect();
+            let _ = writeln!(
+                out,
+                "{}destructure [{}] = {}  (line {})",
+                pad,
+                names.join(", "),
+                expr(value),
+                line
+            );
+        }
         HirStmt::SetField {
             object,
             field,
@@ -268,7 +279,14 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
             let _ = writeln!(out, "{}continue  (line {})", pad, line);
         }
         HirStmt::Import { libs, .. } => {
-            let _ = writeln!(out, "{}import {}", pad, libs.join(", "));
+            let names: Vec<String> = libs
+                .iter()
+                .map(|(name, alias)| match alias {
+                    Some(alias) => format!("{name} as {alias}"),
+                    None => name.clone(),
+                })
+                .collect();
+            let _ = writeln!(out, "{}import {}", pad, names.join(", "));
         }
         HirStmt::Raise {
             identity,
@@ -370,6 +388,7 @@ fn expr(value: &HirExpr) -> String {
         HirExpr::Index(base, indices) => format!("{}[{}]", expr(base), join(indices)),
         HirExpr::Field(object, field) => format!("{}.{}", expr(object), field),
         HirExpr::Call(name, args) => format!("{}({})", name, join(args)),
+        HirExpr::CallValue(var, args) => format!("{}({})", var, join(args)),
         HirExpr::LibCall { lib, func, args } => {
             format!("{}.{}({})", lib, func, join(args))
         }
@@ -394,6 +413,17 @@ fn expr(value: &HirExpr) -> String {
 /// Print the blocks of every function.
 pub(crate) fn mir(out: &mut String, program: &MirProgram) {
     let _ = writeln!(out, "== mir ==");
+    if !program.libraries.is_empty() {
+        let names: Vec<String> = program
+            .libraries
+            .iter()
+            .map(|(name, alias)| match alias {
+                Some(alias) => format!("{name} as {alias}"),
+                None => name.clone(),
+            })
+            .collect();
+        let _ = writeln!(out, "  use {}", names.join(", "));
+    }
     functions(out, program);
 }
 
@@ -458,6 +488,9 @@ fn inst_text(inst: &MirInst) -> String {
         MirInst::Call { dest, name, args } => {
             format!("t{} = call {}({})", dest, name, operands(args))
         }
+        MirInst::CallValue { dest, callee, args } => {
+            format!("t{} = callvalue {}({})", dest, callee, operands(args))
+        }
         MirInst::LibCall {
             dest,
             lib,
@@ -499,6 +532,10 @@ fn inst_text(inst: &MirInst) -> String {
         } => format!("{}[{}] = {}", base, operands(indices), value),
         MirInst::StoreField { base, field, value } => {
             format!("{}.{} = {}", base, field, value)
+        }
+        MirInst::Destructure { names, value, .. } => {
+            let names: Vec<String> = names.iter().map(|var| var.to_string()).collect();
+            format!("[{}] = {}", names.join(", "), value)
         }
         MirInst::Print(value) => format!("print {}", value),
         MirInst::Eval(value) => format!("eval {}", value),

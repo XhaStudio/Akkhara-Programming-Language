@@ -1,0 +1,7 @@
+# destructure_count.akk -- two names, three items. The length is only known
+# when the program runs, so the executable has to report the interpreter's
+# E155 with the statement's line and both numbers.
+print("before");
+[a, b] = [1, 2, 3];
+print(a);
+print(b);

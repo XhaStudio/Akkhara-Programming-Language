@@ -1,0 +1,6 @@
+# string_index_out_of_range.akk -- far enough past the end of a text is the
+# interpreter's E049 panic. `မြန်မာ` has three clusters, so 3 is out of range.
+s မှာ "မြန်မာ" ဖြစ်၏။
+print("before");
+print(s[3]);
+print("after");

@@ -51,6 +51,9 @@ pub(crate) struct Image {
     pub(crate) data: Vec<u8>,
     /// `(position of an imm64 in text, offset in data)`
     pub(crate) data_fixups: Vec<(usize, u32)>,
+    /// `(offset of an eight-byte cell in data, offset in data it names)`: the
+    /// constant trees a build-time value needs, whose words are addresses.
+    pub(crate) data_pointers: Vec<(u32, u32)>,
     pub(crate) imports: Vec<Import>,
 }
 
@@ -62,6 +65,11 @@ impl Image {
             let value = data_address + *offset as u64;
             self.text[*position..*position + 8].copy_from_slice(&value.to_le_bytes());
         }
+        for (at, offset) in &self.data_pointers {
+            let value = data_address + *offset as u64;
+            let at = *at as usize;
+            self.data[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
     }
 }
 
@@ -71,10 +79,14 @@ impl Image {
 pub(crate) struct Data {
     bytes: Vec<u8>,
     interned: HashMap<String, u32>,
+    /// Words in `bytes` that name another offset in `bytes`; the writer adds
+    /// the data section's base address to each once it knows it.
+    pointers: Vec<(u32, u32)>,
 }
 
-/// The zeroed arena the collection runtime bump-allocates from. It lives in
-/// the image's writable data and is never grown or collected in this slice.
+/// The heap's first chunk, zeroed, in the image's writable data. It is only
+/// the start: `runtime::heap` asks the operating system for another chunk when
+/// this one is full, so the size here is no longer a limit on a program.
 pub(crate) const ARENA_SIZE: u32 = 256 * 1024;
 
 impl Data {
@@ -104,6 +116,18 @@ impl Data {
         offset
     }
 
+    /// Reserve `bytes` in the pool -- 8-byte aligned, so a word can be loaded
+    /// from it -- and return their offset. The runtime's static tables use
+    /// this.
+    pub(crate) fn blob(&mut self, bytes: &[u8]) -> u32 {
+        while self.bytes.len() % 8 != 0 {
+            self.bytes.push(0);
+        }
+        let offset = self.bytes.len() as u32;
+        self.bytes.extend_from_slice(bytes);
+        offset
+    }
+
     /// Reserve an eight-byte slot for a value the loader fills in.
     pub(crate) fn reserve_slot(&mut self) -> u32 {
         while self.bytes.len() % 8 != 0 {
@@ -111,6 +135,18 @@ impl Data {
         }
         let offset = self.bytes.len() as u32;
         self.bytes.extend_from_slice(&[0; 8]);
+        offset
+    }
+
+    /// Reserve `count` contiguous eight-byte slots and return the offset of
+    /// the first. The heap's free-list heads are indexed by size class, so
+    /// they have to be one array.
+    pub(crate) fn reserve_slots(&mut self, count: usize) -> u32 {
+        while self.bytes.len() % 8 != 0 {
+            self.bytes.push(0);
+        }
+        let offset = self.bytes.len() as u32;
+        self.bytes.resize(self.bytes.len() + 8 * count, 0);
         offset
     }
 }
@@ -126,17 +162,33 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
     let error_prefix = data.reserve_slot();
     let error_identity = data.reserve_slot();
     let error_payload = data.reserve_slot();
-    // The collection arena: its bump offset and the zeroed bytes themselves.
-    let arena_used = data.reserve_slot();
     // Non-zero while `rt_str_float` runs: the float formatter then builds the
     // string instead of writing it to stdout.
     let str_mode = data.reserve_slot();
-    let arena_start = data.reserve_arena(ARENA_SIZE as usize);
+    // The heap: the zeroed first chunk in the image, its bump state, the next
+    // chunk's size and one free-list head per size class.
+    let arena = data.reserve_arena(ARENA_SIZE as usize);
+    let heap = runtime::heap::Heap {
+        cur: data.reserve_slot(),
+        end: data.reserve_slot(),
+        chunk: data.blob(&(ARENA_SIZE as u64).to_le_bytes()),
+        lists: data.reserve_slots(runtime::heap::FREE_LISTS),
+        arena,
+        arena_size: ARENA_SIZE,
+    };
     let mut imports = Vec::new();
     // Label names must be unique across the whole image: `finish` resolves a
     // branch to the first label that matches, so a per-function counter would
     // let a jump in one function land in another.
     let mut site = 0u32;
+    // The bindings each routine closes over, so `Operand::Fn` can copy them
+    // into a fresh descriptor where the value is created.
+    let libraries = program.libraries.clone();
+    let fn_captures: Vec<Vec<VarId>> = program
+        .functions
+        .iter()
+        .map(|function| function.captures.clone())
+        .collect();
 
     for (index, function) in program.functions.iter().enumerate() {
         let typed_fn = &typed.functions[index];
@@ -146,6 +198,10 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
             var_kinds: typed_fn.vars.clone(),
             elems: typed_fn.elems.clone(),
             var_elems: typed_fn.var_elems.clone(),
+            fn_shapes: typed_fn.fn_shapes.clone(),
+            var_fn_shapes: typed_fn.var_fn_shapes.clone(),
+            fn_captures: fn_captures.clone(),
+            libraries: libraries.clone(),
             slots: slots.temps,
             var_slots: slots.vars,
             callees: typed.clone_indexes(),
@@ -165,6 +221,17 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         for (position, param) in function.params.iter().enumerate() {
             if let Some(slot) = gen.var_slots.get(param) {
                 code.store(*slot, ARGS[position]);
+            }
+        }
+        // A capturing routine reads the values it closed over from the
+        // descriptor the caller left in `r11`, into its own frame slots. The
+        // copy is by value, so a write inside the body stays local to the call.
+        if !function.captures.is_empty() {
+            for (position, var) in function.captures.iter().enumerate() {
+                if let Some(slot) = gen.var_slots.get(var) {
+                    code.load_ptr_disp32(RAX, R11, 8 + 8 * position as i32);
+                    code.store(*slot, RAX);
+                }
             }
         }
 
@@ -223,11 +290,10 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         target,
         &mut imports,
         error_prefix,
+        error_identity,
         error_payload,
         str_mode,
-        arena_used,
-        arena_start,
-        ARENA_SIZE,
+        heap,
     );
     let (text, data_fixups) = code.finish()?;
     Ok(Image {
@@ -235,8 +301,91 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         text,
         data: data.bytes,
         data_fixups,
+        data_pointers: data.pointers,
         imports,
     })
+}
+
+/// One word of a constant JSON tree: a literal, or a data offset the image
+/// writer turns into an address.
+enum JsonWord {
+    Imm(u64),
+    Data(u32),
+}
+
+/// Serialize a parsed JSON value into the collection descriptors the runtime
+/// reads: a list, or a dict whose pairs are `{ key, value }` with their tags.
+/// Children are written first, so a parent's words can name them; the writer
+/// fills the addresses in once it knows where the data section lands.
+fn json_word(data: &mut Data, value: &crate::stdlib::json::Json) -> (u64, JsonWord) {
+    use crate::runtime::value::{
+        TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_STR,
+    };
+    use crate::stdlib::json::Json;
+    match value {
+        Json::Null => (TAG_NULL, JsonWord::Imm(0)),
+        Json::Bool(flag) => (TAG_BOOL, JsonWord::Imm(u64::from(*flag))),
+        Json::Int(number) => (TAG_INT, JsonWord::Imm(*number as u64)),
+        Json::Float(number) => (TAG_FLOAT, JsonWord::Imm(number.to_bits())),
+        Json::Str(text) => (TAG_STR, JsonWord::Data(data.intern(text))),
+        Json::Arr(items) => {
+            let mut bytes = Vec::with_capacity(16 + 16 * items.len());
+            bytes.extend_from_slice(&TAG_LIST.to_le_bytes());
+            bytes.extend_from_slice(&(items.len() as u64).to_le_bytes());
+            let mut fixups = Vec::new();
+            for item in items {
+                let (tag, word) = json_word(data, item);
+                bytes.extend_from_slice(&tag.to_le_bytes());
+                match word {
+                    JsonWord::Imm(word) => bytes.extend_from_slice(&word.to_le_bytes()),
+                    JsonWord::Data(offset) => {
+                        fixups.push((bytes.len(), offset));
+                        bytes.extend_from_slice(&0u64.to_le_bytes());
+                    }
+                }
+            }
+            let start = data.blob(&bytes);
+            for (at, offset) in fixups {
+                data.pointers.push((start + at as u32, offset));
+            }
+            (TAG_LIST, JsonWord::Data(start))
+        }
+        Json::Obj(members) => {
+            let mut bytes = Vec::with_capacity(16 + 32 * members.len());
+            bytes.extend_from_slice(&TAG_DICT.to_le_bytes());
+            bytes.extend_from_slice(&(members.len() as u64).to_le_bytes());
+            let mut fixups = Vec::new();
+            for (key, member) in members {
+                // The key is always text, so its tag is the string's.
+                bytes.extend_from_slice(&TAG_STR.to_le_bytes());
+                fixups.push((bytes.len(), data.intern(key)));
+                bytes.extend_from_slice(&0u64.to_le_bytes());
+                let (tag, word) = json_word(data, member);
+                bytes.extend_from_slice(&tag.to_le_bytes());
+                match word {
+                    JsonWord::Imm(word) => bytes.extend_from_slice(&word.to_le_bytes()),
+                    JsonWord::Data(offset) => {
+                        fixups.push((bytes.len(), offset));
+                        bytes.extend_from_slice(&0u64.to_le_bytes());
+                    }
+                }
+            }
+            let start = data.blob(&bytes);
+            for (at, offset) in fixups {
+                data.pointers.push((start + at as u32, offset));
+            }
+            (TAG_DICT, JsonWord::Data(start))
+        }
+    }
+}
+
+/// Leave a constant JSON tree in `rax`: a literal word, or the address of its
+/// descriptor in the image's data.
+fn json_constant(code: &mut Code, data: &mut Data, value: &crate::stdlib::json::Json) {
+    match json_word(data, value).1 {
+        JsonWord::Imm(word) => code.mov_imm64(RAX, word),
+        JsonWord::Data(offset) => code.mov_data_address(RAX, offset),
+    }
 }
 
 fn function_label(index: usize) -> String {
@@ -282,6 +431,13 @@ fn slots(function: &MirFn) -> Slots {
             }
             if let MirInst::BindError { var } = instruction {
                 used_vars.insert(*var);
+            }
+            // Destructuring writes its names directly, without a
+            // `StoreVar`, so their slots are reserved from here.
+            if let MirInst::Destructure { names, .. } = instruction {
+                for var in names {
+                    used_vars.insert(*var);
+                }
             }
             for operand in operands_of(instruction) {
                 match operand {
@@ -352,6 +508,7 @@ fn dest_of(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Index { dest, .. }
         | MirInst::Len { dest, .. }
         | MirInst::Items { dest, .. }
+        | MirInst::LibCall { dest, .. }
         | MirInst::ErrorMatches { dest, .. } => Some(*dest),
         _ => None,
     }
@@ -360,7 +517,7 @@ fn dest_of(instruction: &MirInst) -> Option<Temp> {
 fn operands_of(instruction: &MirInst) -> Vec<&Operand> {
     match instruction {
         MirInst::Binary { lhs, rhs, .. } | MirInst::Compare { lhs, rhs, .. } => vec![lhs, rhs],
-        MirInst::Call { args, .. } => args.iter().collect(),
+        MirInst::Call { args, .. } | MirInst::LibCall { args, .. } => args.iter().collect(),
         MirInst::Not { value, .. }
         | MirInst::Neg { value, .. }
         | MirInst::Move { value, .. }
@@ -375,6 +532,7 @@ fn operands_of(instruction: &MirInst) -> Vec<&Operand> {
             std::iter::once(base).chain(indices.iter()).collect()
         }
         MirInst::Len { value, .. } | MirInst::Items { value, .. } => vec![value],
+        MirInst::Destructure { value, .. } => vec![value],
         MirInst::StoreIndex {
             base,
             indices,
@@ -479,6 +637,14 @@ struct Gen {
     elems: HashMap<Temp, Shape>,
     /// The shape of what a collection binding holds.
     var_elems: HashMap<VarId, Shape>,
+    /// Each function value's calling convention (see [`super::FnShape`]).
+    fn_shapes: HashMap<Temp, super::FnShape>,
+    var_fn_shapes: HashMap<VarId, super::FnShape>,
+    /// The bindings each routine closes over, by function index.
+    fn_captures: Vec<Vec<VarId>>,
+    /// The libraries the program imported, with their aliases, so a library
+    /// call's name resolves the way the interpreter resolves it.
+    libraries: Vec<(String, Option<String>)>,
     slots: HashMap<Temp, i32>,
     var_slots: HashMap<VarId, i32>,
     callees: HashMap<String, usize>,
@@ -499,7 +665,7 @@ impl Gen {
             Operand::Const(Const::Bool(_)) => Ok(Kind::Bool),
             Operand::Const(Const::Str(_)) => Ok(Kind::Str),
             Operand::Const(Const::Float(_)) => Ok(Kind::Float),
-            Operand::Const(Const::Null) => Err(unsupported("null")),
+            Operand::Const(Const::Null) => Ok(Kind::Null),
             Operand::Temp(temp) => self
                 .kinds
                 .get(temp)
@@ -511,7 +677,7 @@ impl Gen {
                 .copied()
                 .ok_or_else(|| unsupported(&format!("the binding {}", var))),
             Operand::Name(name) => Err(unsupported(&format!("the run-time name \"{}\"", name))),
-            Operand::Fn(_) => Err(unsupported("a function value")),
+            Operand::Fn(_) => Ok(Kind::Fn),
         }
     }
 
@@ -527,9 +693,31 @@ impl Gen {
             Operand::Const(Const::Float(value)) => code.mov_imm64(RAX, value.to_bits()),
             Operand::Temp(temp) => code.load(RAX, self.slots[temp]),
             Operand::Var(var) => code.load(RAX, self.var_slots[var]),
-            // `analyze` refuses this before code generation runs.
-            Operand::Const(Const::Null) => {}
-            Operand::Name(_) | Operand::Fn(_) => {}
+            // `null` is the empty payload: its word is zero.
+            Operand::Const(Const::Null) => code.mov_imm32_zero(RAX, 0),
+            // A function value is the routine's own address; a routine that
+            // captures is a descriptor `{ code, captures... }` built here, so
+            // each creation copies the values it closes over.
+            Operand::Fn(index) => {
+                let captures = self.fn_captures.get(*index).cloned().unwrap_or_default();
+                if captures.is_empty() {
+                    code.lea_label(RAX, &function_label(*index));
+                } else {
+                    code.mov_imm32(RDI, 8 * (1 + captures.len() as i32));
+                    code.call("rt_alloc");
+                    code.mov_rr(R11, RAX);
+                    code.lea_label(RAX, &function_label(*index));
+                    code.store_ptr_disp32(R11, 0, RAX);
+                    for (position, var) in captures.iter().enumerate() {
+                        if let Some(slot) = self.var_slots.get(var) {
+                            code.load(RAX, *slot);
+                            code.store_ptr_disp32(R11, 8 + 8 * position as i32, RAX);
+                        }
+                    }
+                    code.mov_rr(RAX, R11);
+                }
+            }
+            Operand::Name(_) => {}
         }
     }
 
@@ -722,6 +910,16 @@ impl Gen {
                 let left = self.kind(lhs)?;
                 let right = self.kind(rhs)?;
                 let ordered = !matches!(op.as_str(), "==" | "!=");
+                // A `null` is equal to a `null` and to nothing else, and its
+                // word is zero -- the word a float `0.0` keeps too -- so the
+                // answer comes from the kinds instead of a word comparison.
+                let nulls = u32::from(left == Kind::Null) + u32::from(right == Kind::Null);
+                if nulls > 0 {
+                    let answer = if nulls == 2 { op == "==" } else { op == "!=" };
+                    code.mov_imm32_zero(RAX, u32::from(answer));
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
+                }
                 if left.is_collection() || right.is_collection() {
                     // Equality compares the printed forms: two collections are
                     // equal when they have the same kind, length and elements
@@ -908,6 +1106,23 @@ impl Gen {
                 }
                 self.store(code, &Operand::Temp(*dest));
             }
+            // `callee(args)` through a value: the value is the routine's own
+            // address, and the call is the same marshalling a named call uses
+            // with `call r10` instead of `call label`.
+            MirInst::CallValue { dest, callee, args } => {
+                let shape = self.fn_shape(callee)?;
+                self.load(code, data, callee);
+                if shape.captures > 0 {
+                    // A capturing routine's value is a descriptor: `r11` holds
+                    // it for the prologue and `[r11]` is the code.
+                    code.mov_rr(R11, RAX);
+                    code.load_ptr(R10, RAX);
+                } else {
+                    code.mov_rr(R10, RAX);
+                }
+                self.indirect_call(code, data, args);
+                self.store(code, &Operand::Temp(*dest));
+            }
             // A zero divisor: the interpreter's arithmetic code, chosen by the
             // operand kinds. It unwinds like a raise -- the identity slot holds
             // the code, the payload the exact message with the operator's line
@@ -1043,6 +1258,16 @@ impl Gen {
                     Kind::Float => code.call("rt_print_float"),
                     Kind::Bool => code.call("rt_print_bool"),
                     Kind::Str => code.call("rt_print_str"),
+                    // A function value is a code address: nothing a program
+                    // can print, so `analyze` refuses it before this runs.
+                    Kind::Fn => return Err(unsupported("printing a function value")),
+                    // A `null` has no payload to write; its sentence is the
+                    // interned text `str` already answers for it.
+                    Kind::Null => {
+                        let text = data.intern("null");
+                        code.mov_data_address(RAX, text);
+                        code.call("rt_print_str");
+                    }
                     Kind::List | Kind::Tuple | Kind::Set | Kind::Dict => {
                         // The collection printer writes the `repr` form; the
                         // top-level `print` adds the statement newline.
@@ -1102,6 +1327,12 @@ impl Gen {
                     .ok_or_else(|| unsupported("an index with no part"))?;
                 // Evaluate the base, then the index, left to right.
                 self.load(code, data, base);
+                // A text read walks its clusters: the runtime builds the list
+                // of them, and the read below is an ordinary list read (so an
+                // out-of-range index is the interpreter's `E049` too).
+                if base_kind == Kind::Str {
+                    code.call("rt_clusters_list");
+                }
                 code.mov_rr(R11, RAX);
                 self.load(code, data, index);
                 // `r8` carries the source line for the E049/E053 text.
@@ -1129,11 +1360,175 @@ impl Gen {
                 }
                 self.store(code, &Operand::Temp(*dest));
             }
+            MirInst::LibCall {
+                dest,
+                lib,
+                func,
+                args,
+            } => {
+                // A compiled library function: its arguments travel in the
+                // calling-convention registers exactly as a named call's do,
+                // and `တန်ဖိုး` of a text asks the cluster engine for the
+                // pieces to choose from, so a Myanmar syllable is one pick.
+                let Some(canonical) = crate::stdlib::resolve_library(lib, &self.libraries) else {
+                    return Err(unsupported(&format!(
+                        "a library call to \"{lib}\" (that library is not imported in this file)"
+                    )));
+                };
+                let Some((name, _)) = crate::stdlib::native_library_function(canonical, func)
+                else {
+                    return Err(unsupported(&format!(
+                        "a library call to \"{canonical}\" ၏ \"{func}\""
+                    )));
+                };
+                for (position, arg) in args.iter().enumerate() {
+                    self.load(code, data, arg);
+                    if position == 0 && name == "value" && self.kind(arg)? == Kind::Str {
+                        code.call("rt_clusters_list");
+                    }
+                    // `ဒဿမ` and `စောင့်` take a double whatever their argument
+                    // is: the interpreter converts through `as_f64`, so an int
+                    // is widened here too.
+                    if (name == "float" || name == "wait") && self.kind(arg)? == Kind::Int {
+                        code.cvtsi2sd(XMM0, RAX);
+                        code.movq_gpr_xmm(RAX, XMM0);
+                    }
+                    code.mov_rr(ARGS[position], RAX);
+                }
+                match name {
+                    "int" => code.call("rt_random_int"),
+                    "float" => code.call("rt_random_float"),
+                    "value" => code.call("rt_random_value"),
+                    // `ယခု` reads the operating system's clock.
+                    "now" => code.call("rt_time_now"),
+                    // `စောင့်` sleeps; the amount is already in `rdi`.
+                    "wait" => code.call("rt_time_wait"),
+                    // `json.stringify` / `json.pretty`: the value's tag and word
+                    // go to the writer, indenting only for `pretty`.
+                    "stringify" | "pretty" => {
+                        let kind = self.kind(&args[0])?;
+                        if kind == Kind::Dynamic {
+                            // A dynamic value is the pair itself, so its tag
+                            // and word come from the pair.
+                            code.mov_rr(R10, RDI);
+                            code.load_ptr_disp32(RDI, R10, 0);
+                            code.load_ptr_disp32(RSI, R10, 8);
+                        } else {
+                            code.mov_rr(RSI, RDI);
+                            code.mov_imm32(RDI, kind.tag() as i32);
+                        }
+                        code.mov_imm32(RDX, i32::from(name == "pretty"));
+                        code.call("rt_json_write");
+                    }
+                    // `json.get(container, key, default)`: a dict is looked up
+                    // and the default answers a missing key or any other
+                    // container, exactly the interpreter's lenient read.
+                    "get" => {
+                        let kind = self.kind(&Operand::Temp(*dest))?;
+                        if self.kind(&args[0])? == Kind::Dict {
+                            let default_tag = self.kind(&args[2])?.tag();
+                            let found = format!("json_get_found_{}", self.next_site());
+                            let done = format!("json_get_done_{}", self.next_site());
+                            if kind == Kind::Dynamic {
+                                // The answer may be either kind, so it is the
+                                // pair itself: the dict's own pair when the key
+                                // is there, and a fresh pair holding the default
+                                // when it is not.
+                                code.push(RDI);
+                                code.push(RSI);
+                                code.push(RDX);
+                                code.push(R8);
+                                code.mov_imm32(RDI, 16);
+                                code.call("rt_alloc");
+                                code.pop(R8);
+                                code.pop(RDX);
+                                code.pop(RSI);
+                                code.pop(RDI);
+                                code.mov_imm32(RCX, default_tag as i32);
+                                code.store_ptr(RAX, RCX);
+                                code.store_ptr_disp32(RAX, 8, RDX);
+                                code.push(RAX);
+                                code.push(RAX);
+                                code.call("rt_json_get");
+                                code.pop(RCX);
+                                code.pop(RCX);
+                                code.test_rr(RAX, RAX);
+                                code.jcc(CC_NE, &done);
+                                code.mov_rr(RAX, RCX);
+                                code.label(&done);
+                            } else {
+                                // Keep the default across the call.
+                                code.push(R8);
+                                code.push(RDX);
+                                code.call("rt_json_get");
+                                code.pop(RDX);
+                                code.pop(R8);
+                                code.test_rr(RAX, RAX);
+                                code.jcc(CC_NE, &found);
+                                code.mov_rr(RAX, RDX);
+                                code.jmp(&done);
+                                code.label(&found);
+                                code.load_ptr_disp32(RAX, RAX, 8);
+                                code.label(&done);
+                            }
+                        } else {
+                            // No members: the answer is the default, which the
+                            // argument loop already evaluated.
+                            code.mov_rr(RAX, RDX);
+                        }
+                    }
+                    // `json.parse` of a text written where the call is: the
+                    // compiler's own parser reads it, so the tree is exactly
+                    // the one an interpreting run would build.
+                    "parse" => {
+                        let Operand::Const(Const::Str(text)) = &args[0] else {
+                            return Err(unsupported(
+                                "`json.parse` of text that is not a known constant (the run-time parser is not in the slice)",
+                            ));
+                        };
+                        let tree =
+                            crate::stdlib::json::parse(text).map_err(super::json_parse_error)?;
+                        json_constant(code, data, &tree);
+                    }
+                    other => return Err(unsupported(&format!("a library call to \"{other}\""))),
+                }
+                self.store(code, &Operand::Temp(*dest));
+            }
             MirInst::Len { dest, value } => {
-                // A collection descriptor keeps its length in the second word.
+                // A collection descriptor keeps its length in the second word;
+                // a text's length is its cluster count, which the runtime
+                // builds into the same shape. A dynamic value is the element's
+                // own `{ tag, word }` pair, so the runtime dispatches on the
+                // tag it was stored with.
                 self.load(code, data, value);
+                if self.kind(value)? == Kind::Str {
+                    code.call("rt_clusters_list");
+                }
                 code.load_ptr_disp32(RAX, RAX, 8);
                 self.store(code, &Operand::Temp(*dest));
+            }
+            MirInst::Destructure { names, value, line } => {
+                // The descriptor keeps its length in the second word, so a
+                // count that disagrees with the names is the interpreter's
+                // `E155`, with the statement's line and both numbers. Every
+                // item is then one `{ tag, word }` pair at a fixed offset;
+                // the word alone is what a binding holds.
+                self.load(code, data, value);
+                code.mov_rr(R11, RAX);
+                code.load_ptr_disp32(RCX, R11, 8);
+                code.cmp_imm32(RCX, names.len() as i32);
+                let ok = format!("destructure_ok{}", self.next_site());
+                code.jcc(CC_E, &ok);
+                code.mov_imm32(RDI, *line as i32);
+                code.mov_imm32(RSI, names.len() as i32);
+                code.mov_rr(RDX, RCX);
+                code.call("rt_panic_destructure_count");
+                code.label(&ok);
+                for (position, var) in names.iter().enumerate() {
+                    code.load_ptr_disp32(RAX, R11, 24 + position as i32 * 16);
+                    let slot = self.var_slots[var];
+                    code.store(slot, RAX);
+                }
             }
             MirInst::StoreIndex {
                 base,
@@ -1186,6 +1581,8 @@ impl Gen {
                 self.load(code, data, value);
                 match kind {
                     Kind::Dict => code.call("rt_items_dict"),
+                    // A text iterates its clusters, in order.
+                    Kind::Str => code.call("rt_clusters_list"),
                     Kind::List | Kind::Tuple | Kind::Set => {}
                     // A numeric source is the interpreter's auto-range: the
                     // loop walks the ints below it. A float bound is rounded
@@ -1206,6 +1603,35 @@ impl Gen {
         Ok(())
     }
 
+    /// What a call through this value has to get right.
+    fn fn_shape(&self, operand: &Operand) -> Result<super::FnShape, String> {
+        match operand {
+            Operand::Temp(temp) => self.fn_shapes.get(temp).copied(),
+            Operand::Var(var) => self.var_fn_shapes.get(var).copied(),
+            _ => None,
+        }
+        .ok_or_else(|| unsupported("a call through a value whose signature is not known"))
+    }
+
+    /// The argument marshalling of `call`, ending in `call r10`.
+    fn indirect_call(&mut self, code: &mut Code, data: &mut Data, args: &[Operand]) {
+        let area = (((args.len() as u32) * 8 + 15) / 16) * 16;
+        if area > 0 {
+            code.sub_rsp(area);
+        }
+        for (position, arg) in args.iter().enumerate() {
+            self.load(code, data, arg);
+            code.store_rsp((position * 8) as u8, RAX);
+        }
+        for (position, _) in args.iter().enumerate() {
+            code.load_rsp(ARGS[position], (position * 8) as u8);
+        }
+        if area > 0 {
+            code.add_rsp(area);
+        }
+        code.call_reg(R10);
+    }
+
     /// Emit a list or tuple descriptor: `{ kind, len, [tag, word] * len }`.
     /// The tag for each element is the static kind the analyzer settled, so a
     /// homogeneous literal needs no per-element dispatch at construction.
@@ -1217,6 +1643,11 @@ impl Gen {
         kind: Kind,
         items: &[Operand],
     ) -> Result<(), String> {
+        for item in items {
+            if self.kind(item)? == Kind::Fn {
+                return Err(unsupported("a collection holding a function value"));
+            }
+        }
         let size = 16 + 16 * items.len() as i32;
         code.mov_imm32(RDI, size);
         code.call("rt_alloc");
@@ -1362,7 +1793,7 @@ impl Gen {
     /// Emit `str(value)`, leaving a string descriptor in `rax`: a string is
     /// itself, an int its decimal text, a float its print form and a bool
     /// `True`/`False` (the interpreter's display). The fresh descriptors come
-    /// from the collection arena.
+    /// from the heap.
     fn to_str(&self, code: &mut Code, data: &mut Data, value: &Operand) -> Result<(), String> {
         let kind = self.kind(value)?;
         self.load(code, data, value);
@@ -1371,6 +1802,10 @@ impl Gen {
             Kind::Int => code.call("rt_str_int"),
             Kind::Float => code.call("rt_str_float"),
             Kind::Bool => code.call("rt_str_bool"),
+            Kind::Null => {
+                let text = data.intern("null");
+                code.mov_data_address(RAX, text);
+            }
             other => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
         }
         Ok(())
@@ -1510,7 +1945,14 @@ impl Gen {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported("`len` with no argument"))?;
+                let kind = self.kind(arg)?;
                 self.load(code, data, arg);
+                // A text's length is its cluster count, which the runtime
+                // builds into a list descriptor -- `len` of a text that is not
+                // a known constant (a parameter, say) needs that conversion.
+                if kind == Kind::Str {
+                    code.call("rt_clusters_list");
+                }
                 code.load_ptr_disp32(RAX, RAX, 8);
             }
             Builtin::Str => {
@@ -1610,7 +2052,13 @@ impl Gen {
                 let start = args
                     .get(1)
                     .ok_or_else(|| unsupported("`slice` with no start"))?;
+                let text = self.kind(base)? == Kind::Str;
                 self.load(code, data, base);
+                // A text slices its clusters: the list is sliced like any
+                // sequence, then joined back with nothing between the pieces.
+                if text {
+                    code.call("rt_clusters_list");
+                }
                 code.mov_rr(R11, RAX);
                 self.load(code, data, start);
                 code.mov_rr(RCX, RAX);
@@ -1623,6 +2071,13 @@ impl Gen {
                 }
                 code.mov_rr(RAX, R11);
                 code.call("rt_slice_seq");
+                if text {
+                    let empty = data.intern("");
+                    code.mov_rr(R11, RAX);
+                    code.mov_data_address(RDX, empty);
+                    code.mov_rr(RAX, R11);
+                    code.call("rt_join_seq");
+                }
             }
             // `contains(hay, needle)`: over text it is a byte scan for the
             // needle's bytes, which is what the interpreter's `str::contains`
@@ -1686,13 +2141,9 @@ impl Gen {
                 let sep = args
                     .get(1)
                     .ok_or_else(|| unsupported("`split` with no separator"))?;
-                if let Operand::Const(Const::Str(literal)) = sep {
-                    if literal.is_empty() {
-                        return Err(unsupported(
-                            "split of text with an empty separator (its grapheme clusters need the Unicode tables)",
-                        ));
-                    }
-                }
+                // An empty separator splits into grapheme clusters, which the
+                // runtime builds through `rt_clusters_list`; the literal case
+                // needs no special handling any more.
                 self.load(code, data, text);
                 code.mov_rr(R11, RAX);
                 self.load(code, data, sep);
@@ -1761,12 +2212,54 @@ impl Gen {
                 self.load(code, data, arg);
                 code.call("rt_trim_str");
             }
+            // `upper(t)`: the runtime replaces every UTF-8 scalar with its
+            // uppercase mapping from a table generated from
+            // `char::to_uppercase` -- the mapping `str::to_uppercase` applies
+            // -- and answers a fresh arena string (`rt_upper_str`).
+            Builtin::Upper => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| unsupported("`upper` with no argument"))?;
+                self.load(code, data, arg);
+                code.call("rt_upper_str");
+            }
+            // `lower(t)`: the same table, plus Unicode's `Final_Sigma` rule --
+            // a word-final capital sigma becomes `ς` -- which the runtime
+            // decides from the text around each sigma (`rt_lower_str`).
+            Builtin::Lower => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| unsupported("`lower` with no argument"))?;
+                self.load(code, data, arg);
+                code.call("rt_lower_str");
+            }
             Builtin::Enumerate => {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported("`enumerate` with no argument"))?;
+                let text = self.kind(arg)? == Kind::Str;
                 self.load(code, data, arg);
+                if text {
+                    code.call("rt_clusters_list");
+                }
                 code.call("rt_enumerate_seq");
+            }
+            // `find(text, needle)` / `index_of`: the runtime finds the needle's
+            // bytes and answers the cluster index of the text before them, or
+            // -1 -- the interpreter's `text::find`, not `str::find`.
+            Builtin::Find => {
+                let text = args
+                    .first()
+                    .ok_or_else(|| unsupported("`find` with no text"))?;
+                let needle = args
+                    .get(1)
+                    .ok_or_else(|| unsupported("`find` with no needle"))?;
+                self.load(code, data, text);
+                code.mov_rr(R11, RAX);
+                self.load(code, data, needle);
+                code.mov_rr(RDX, RAX);
+                code.mov_rr(RAX, R11);
+                code.call("rt_find_str");
             }
             // `push`/`append`: the runtime's indexed write with the index set
             // to the current length is exactly "append at the end", and it
@@ -1911,7 +2404,17 @@ impl Gen {
                     .ok_or_else(|| unsupported("`reverse` with no argument"))?;
                 let kind = self.kind(arg)?;
                 self.load(code, data, arg);
+                if kind == Kind::Str {
+                    code.call("rt_clusters_list");
+                }
                 code.call("rt_reverse_seq");
+                if kind == Kind::Str {
+                    let empty = data.intern("");
+                    code.mov_rr(R11, RAX);
+                    code.mov_data_address(RDX, empty);
+                    code.mov_rr(RAX, R11);
+                    code.call("rt_join_seq");
+                }
                 if kind == Kind::List {
                     if let Operand::Var(var) = arg {
                         let slot = self.var_slots[var];

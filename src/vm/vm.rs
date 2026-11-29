@@ -782,14 +782,14 @@ impl<'p> Vm<'p> {
                         let items = match &value {
                             Value::List(items) | Value::Tuple(items) => items.clone(),
                             other => {
-                                return Err(crate::interp::destructure_not_collection_err(
+                                return Err(crate::shared::errors::destructure_not_collection_err(
                                     line as usize,
                                     crate::interp::type_name_mm(other),
                                 ))
                             }
                         };
                         if items.len() != names.len() {
-                            return Err(crate::interp::destructure_count_err(
+                            return Err(crate::shared::errors::destructure_count_err(
                                 line as usize,
                                 names.len(),
                                 items.len(),

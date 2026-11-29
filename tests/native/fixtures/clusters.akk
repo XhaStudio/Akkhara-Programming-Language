@@ -1,0 +1,40 @@
+# `len`, `s[i]`, `slice`, `reverse`, `find`, `split(s, "")`, iteration and
+# `enumerate` over text, all counted in grapheme clusters: a Myanmar syllable is
+# one character.
+print(len("မြန်မာ"));
+print(len("hello"));
+print(len(""));
+
+s မှာ "မြန်မာ" ဖြစ်၏။
+print(s[0]);
+print(s[2]);
+print(s[1] + "!");
+
+print(slice("မြန်မာ", 1, 3));
+print(slice("မြန်မာ", 0, 2));
+print("[" + slice("abc", 1, 2) + "]");
+
+print(reverse("မြန်မာ"));
+print(reverse("abc"));
+
+print(find("မြန်မာ", "မာ"));
+print(find("မြန်မာ", "မြ"));
+print(find("မြန်မာ", "zz"));
+print(find("hello", "ll"));
+print(index_of("မြန်မာ", "န်"));
+
+print(len(split("မာန်", "")));
+print(split("မာန်", "")[0]);
+print(split("မာန်", "")[1]);
+
+for ch in "မြန်မာ" {
+    print(ch);
+}
+
+pair မှာ enumerate("မြ") ဖြစ်၏။
+print(len(pair));
+print(pair[0][0]);
+print(pair[0][1]);
+
+print(len("👨‍👩‍👧"));
+print(len("क्ष"));

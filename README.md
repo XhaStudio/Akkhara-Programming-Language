@@ -315,9 +315,41 @@ error.
   remainder, chosen by the operand kinds -- and it unwinds like a raise: a
   clause for that code catches it and binds the code, a `finally` still runs,
   `E178` does not take it, and an uncaught one writes the interpreter's exact
-  line (line number included) and exits 1. A `break`, `continue` or `return`
+  line (line number included) and exits 1. A run-time panic is a raise of the
+  same shape: `sqrt` of a negative number is `E111` and `pop` of an empty list
+  is `E110`, so a clause for that code takes it and binds the code, and an
+  uncaught one writes the interpreter's sentence -- without the `လိုင်း N တွင် `
+  clause a compiled call cannot carry -- and exits 1. A `break`, `continue` or `return`
   that would leave a `finally` without running it is refused with `E177` rather
   than skipping the block.
+- `akk build` holds `null` as a value of its own kind. `print(null)` and
+  `str(null)` write `null`, `null == null` is `True` and a `null` is equal to
+  nothing else -- `x == 0.0` stays `False` even though the two words are both
+  zero, because the kinds decide it, not the bits -- and a `null` travels
+  through collections, parameters and results like any other value.
+  Arithmetic, ordering, a condition, `len` or a comparison of a value read
+  out of a mixed collection with `null` is refused with `E177` rather than
+  guessed at.
+- `akk build` has function values. A lambda (`fn(x) { x * x; }`) or a
+  function named without calling it (`alias = double;`) is a value that can
+  be stored, passed to a function, returned and called through the name it
+  was stored in, and a body's last expression is its value, so
+  `fn(x) { x * x; }` answers the product. A lambda that closes over a
+  binding is refused, because the interpreter keeps one shared binding
+  rather than a copy (`adder(5)` and `adder(9)` both read 5 afterwards) and
+  a compiled copy would answer differently.
+- `akk build` compiles the `ကျပန်း` (random) library. `use ကျပန်း;` or
+  `နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။` loads it, and the alias one names
+  (`ကျပန်း အဖြစ် r`) answers to `r` from there on, exactly as when interpreted.
+  `ကျပန်း ၏ ကိန်း(min, max)` answers an int in `[min, max)` and
+  `ကျပန်း ၏ တန်ဖိုး(xs)` one element of a list, tuple, set or text -- a text is
+  picked by grapheme cluster, so one Myanmar syllable is one choice -- from the
+  built program's own xorshift64* generator, seeded from the processor's
+  counter. An empty range raises the interpreter's `E064` and an empty
+  collection its `E091`, so `E064 ကို ဖမ်းပါ။` catches them; the sentence is
+  built at run time because the interpreter puts the range's two ends in it.
+  `ဒဿမ` (a random float), every other library, and the alias written as its own
+  statement (`ကျပန်း အဖြစ် r2။`) are still refused with `E177` or `E176`.
 - `akk build` supports `switch` in both spellings. The subject is evaluated
   once, then the case expressions in written order until one is equal to it,
   so a later case is never evaluated and its side effects never happen; the
@@ -349,36 +381,47 @@ error.
   `push`/`append` appends one value to the
   list a variable names and answers the new length, and `reverse` answers the
   elements in the opposite order: a list variable is reversed in place, while a
-  tuple or a list literal is reversed as a value (text reverse needs the
-  Unicode tables and is still refused). `pop`, `insert`, `remove` and `sort`
+  tuple or a list literal is reversed as a value; text is reversed by grapheme
+  cluster, so `reverse("မြန်မာ")` is `မာန်မြ` with every syllable whole. `pop`, `insert`, `remove` and `sort`
   work on a list variable too: `pop`/`remove` answer the element they dropped,
   `insert` answers the new length, and `sort` is a stable ascending sort over
   ints, floats or strings. `slice(xs, start[, end])` answers a fresh list of
   the elements between two positions, with both ends clamped to the length and
   a start past the end empty, exactly as the interpreter has it; a tuple or a
   set slices into a list, and a negative bound is its `E110`. Popping an empty
-  list and a position outside the list are the interpreter's `E110`/`E049`,
-  without the line clause a compiled call cannot carry. `contains(hay, needle)`
+  list is the interpreter's `E110`, raised so a clause for that code catches
+  it, and a position outside the list is its `E049`, without the line clause a
+  compiled call cannot carry. `contains(hay, needle)`
   asks whether a collection holds a value (a dict, a key) or whether text
   holds a substring, with the tag-aware equality `==` uses, so `1`, `1.0` and
   `True` stay three values; text is matched by its bytes, as the interpreter
   does. `join(xs, sep)` spells every element the way `print` does and puts the
-  separator between them (an empty collection joins to the empty string), and
-  `split(text, sep)` answers the pieces between a separator's bytes as a list of
-  text, keeping empty pieces; an empty separator means grapheme clusters, so a
-  literal one is refused and a run-time one ends with a documented `E177`.
+  separator between them (an empty collection joins to the empty string); an
+  element that is itself a collection keeps the interpreter's printed form, so
+  `join([[1, 2], [3]], ";")` is `[1, 2];[3]`. `split(text, sep)` answers the
+  pieces between a separator's bytes as a list of
+  text, keeping empty pieces; an empty separator means grapheme clusters, so
+  `split(s, "")` answers one piece per character. `find(text, needle)` (and its
+  alias `index_of`) answers the cluster index of the first occurrence, or -1,
+  so `find("မြန်မာ", "မာ")` is 2 rather than the byte offset 9.
   `starts_with(text, part)` and `ends_with(text, part)` compare the part's
   bytes with the front or back of the text, and `replace(text, from, to)`
   replaces every occurrence of a piece (an empty piece leaves the text alone).
   `enumerate(xs)` answers one `(index, value)` tuple per element. `sqrt(x)`
   answers the square root as a float -- an int is converted to a double first,
   so `sqrt(16)` is `4.0` -- and a negative value is the interpreter's `E111`,
-  whose sentence quotes the number and is written without the line a compiled
-  call cannot carry. `trim(text)` drops the Unicode whitespace at either end --
+  whose sentence quotes the number, raised so a clause for that code catches
+  it and written without the line a compiled call cannot carry. `trim(text)` drops the Unicode whitespace at either end --
   spaces, tabs, a no-break space, an ideographic space, whatever
   `str::trim` trims -- and leaves the text between them byte for byte, so a
-  Myanmar syllable is never cut. A write builds
-  a fresh collection and
+  Myanmar syllable is never cut. `upper(text)` replaces every scalar with its
+  Unicode uppercase mapping -- a table generated at build time from
+  `str::to_uppercase`'s own `char::to_uppercase`, so `ß` becomes `SS` and a
+  mapping longer than its input still answers exactly. `lower(text)` is the
+  same table with Unicode's `Final_Sigma` rule: a word-final capital sigma
+  becomes `ς` (`ΑΣ` is `ας`) while one inside a word stays `σ`, decided from
+  the text around it, so the word boundary is the interpreter's too. A write
+  builds a fresh collection and
   rebinds the name, so another binding keeps its own contents, exactly as the
   interpreter's value semantics do. Equality (`==`/`!=`) is structural and
   order-sensitive, like the printed form: same kind, length and elements, and
@@ -402,22 +445,35 @@ error.
   it (top level, through a binding, a parameter or a new literal) dispatches at
   run time; a use that needs one static kind -- `str`, arithmetic, iterating
   the collection, `pop`/`remove`/`sort`/`sum` -- is refused with `E177`.
+  Destructuring (`[a, b] = value` / `(a, b) = value`) is compiled: a list
+  gives every name its element kind and a tuple gives each name its own
+  position's kind, so `[n, s] = (1, "x")` types both; a name that already
+  exists takes its item as an assignment, and a value is evaluated once. A
+  count the build cannot know (a list built at run time) is checked when the
+  program runs, and a mismatch is the interpreter's `E155` -- line and both
+  numbers -- with exit 1. Destructuring something that is not a list or a
+  tuple is the interpreter's `E154`, refused at build time.
   One function's parameter has one element shape; two call sites that pass
   different shapes are refused with `E177`. Ordering two
-  collections is the interpreter's `E042`. A string whose text is known at
-  compile time (a literal, or a binding assigned one once) also supports
-  `len(s)`, `for ch in s` and `s[i]`, counted in grapheme clusters by the
-  interpreter's own rules: these are lowered to an int constant or a list of
-  clusters, so an out-of-range read is still the interpreter's `E049`.
+  collections is the interpreter's `E042`. Every text -- a literal or one that
+  only arrives at run time -- supports `len(s)`, `for ch in s`, `s[i]`,
+  `slice`, `reverse`, `enumerate` and `split(s, "")` counted in grapheme
+  clusters by the interpreter's own rules: the syllable table (Unicode 16,
+  GB9c, with Myanmar's attaching marks) is probed at build time and compiled
+  into the executable as a class table and packed transition rows, so `မြန်မာ`
+  is three characters and an out-of-range read is still the interpreter's
+  `E049`, line included.
   `+` joins two strings (the interpreter's only string arithmetic): a
   constant pair is folded, and a run-time join copies both into a new string
-  in the runtime arena. Writing into a string, and `str` or arithmetic on a
-  value whose kind varies, are still refused with `E177`, and so are `len`,
-  indexing and iteration over a string
-  that only arrives at run time (a parameter, a call result), because the
-  native runtime carries no Unicode tables; a nested write such as
-  `grid[0][1] = v` stays a parse error in the language itself. Collections
-  use a fixed runtime arena; exhausting it reports `E177` on stderr and exits
+  on the runtime heap. Writing into a string, and `str` or arithmetic on a
+  value whose kind varies, are still refused with `E177`; a nested write such
+  as `grid[0][1] = v` stays a parse error in the language itself. Strings
+  and collections come from a growable heap: the zeroed 256 KiB chunk
+  in the image is the first one, and when it fills the runtime asks the
+  operating system for more, so a program is bounded by memory rather than
+  by the image. A freed block is reused by its size class; the one
+  allocation the runtime frees today is `join`'s builder scratch. If the
+  system refuses more memory the program reports `E177` on stderr and exits
   1.
 
 ### Type keywords

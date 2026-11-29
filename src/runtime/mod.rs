@@ -1,8 +1,8 @@
 //! The code linked into a native executable: `write`/`exit` shims for the
-//! platform, `print` for int/bool/string, the float remainder, the collection
-//! runtime (arena, indexing, writing, reversing and collection printing), and the panics a compiled
-//! program can reach (division by zero, a remainder by zero, a bad index or
-//! key, and arena exhaustion).
+//! platform, `print` for int/bool/string, the float remainder, the heap, the
+//! collection runtime (indexing, writing, reversing and collection printing),
+//! and the panics a compiled program can reach (division by zero, a remainder
+//! by zero, a bad index or key, and a heap the system will not grow).
 //!
 //! These are machine-code routines, emitted once per executable by [`emit`]
 //! and reached by `call` from the generated `main`. Nothing here depends on
@@ -10,14 +10,20 @@
 //! tiny import table the image writer builds.
 
 pub(crate) mod alloc;
+pub(crate) mod case;
 pub(crate) mod collections;
 pub(crate) mod float;
+pub(crate) mod heap;
+pub(crate) mod json;
 pub(crate) mod panic;
 pub(crate) mod print;
 pub(crate) mod raise;
+pub(crate) mod random;
 pub(crate) mod rem;
 pub(crate) mod strconv;
 pub(crate) mod string;
+pub(crate) mod text;
+pub(crate) mod time;
 pub(crate) mod value;
 
 use crate::backend::x86_64::{Code, Data, Import};
@@ -50,16 +56,23 @@ pub(crate) fn emit(
     target: Target,
     imports: &mut Vec<Import>,
     error_prefix: u32,
+    error_identity: u32,
     error_payload: u32,
     str_mode: u32,
-    arena_used: u32,
-    arena_start: u32,
-    arena_size: u32,
+    heap: heap::Heap,
 ) {
     // The import slots are reserved before any string, so they stay one
     // contiguous `FirstThunk` array for the Windows import descriptor.
     let platform = print::declare_imports(data, imports, target);
     print::emit_write_and_exit(code, &platform);
+    // The two raise routines first: a run-time failure is a pending error, and
+    // every panic below marks it through `rt_raise_panic`.
+    let errors = raise::ErrorSlots {
+        prefix: error_prefix,
+        identity: error_identity,
+        payload: error_payload,
+    };
+    raise::emit(code, data, errors);
     print::emit_int(code, data);
     float::emit(code, str_mode);
     float::emit_sqrt_errors(code, data);
@@ -68,9 +81,16 @@ pub(crate) fn emit(
     strconv::emit(code, data);
     string::emit_cmp(code);
     string::emit_cat(code);
+    string::emit_builder(code);
     string::emit_trim(code);
+    case::emit(code, data);
+    text::emit(code, data);
     panic::emit_zero(code, data);
     rem::emit(code, data);
-    raise::emit_report(code, data, error_prefix, error_payload);
-    collections::emit(code, data, arena_used, arena_start, arena_size);
+    // The allocator first: every collection routine below calls `rt_alloc`.
+    heap::emit(code, data, target, &platform, heap);
+    collections::emit(code, data);
+    random::emit(code, data);
+    time::emit(code, data, platform.sleep, platform.now);
+    json::emit(code, data);
 }

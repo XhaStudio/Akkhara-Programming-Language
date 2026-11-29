@@ -136,11 +136,13 @@ pub(crate) enum HirStmt {
     Continue {
         line: usize,
     },
-    /// `use` names the libraries a program may call. The native backend does
-    /// not model a library import yet, so MIR refuses it with `E176` at this
-    /// line instead of letting the import disappear from the executable.
+    /// `use` names the libraries a program may call, with the alias each one
+    /// answers to (`... အဖြစ် r`). The backend resolves a call's library name
+    /// through this list, so an alias reads as its library. A library the
+    /// native backend does not compile is refused with `E177` at this line
+    /// rather than letting the import disappear from the executable.
     Import {
-        libs: Vec<String>,
+        libs: Vec<(String, Option<String>)>,
         line: usize,
     },
     /// `<value> ကို <name> အမည်ဖြင့် ပစ်ပါ။` / `throw <value> as <name>;`
@@ -159,6 +161,15 @@ pub(crate) enum HirStmt {
         catch_var: Option<VarId>,
         catch_body: Option<Vec<HirStmt>>,
         finally_body: Option<Vec<HirStmt>>,
+        line: usize,
+    },
+    /// `[a, b] = <value>;` -- one name per item, in order. The value is
+    /// evaluated once, then its items are bound. The interpreter accepts a
+    /// list or a tuple and reports `E154`/`E155` otherwise; MIR models the
+    /// whole statement, so the check happens where the program runs.
+    Destructure {
+        names: Vec<VarId>,
+        value: HirExpr,
         line: usize,
     },
     /// A statement the IR does not model yet, kept so nothing disappears
@@ -218,6 +229,10 @@ pub(crate) enum HirExpr {
     /// `name(args)`: the parser's one call-shaped node, so this is a class
     /// construction, a user function or a builtin -- decided at run time.
     Call(String, Vec<HirExpr>),
+    /// `name(args)` where `name` is a binding in scope: the callee is a value
+    /// (a lambda, a named function bound earlier, a parameter), so the call
+    /// goes through whatever it holds instead of a name lookup.
+    CallValue(VarId, Vec<HirExpr>),
     LibCall {
         lib: String,
         func: String,

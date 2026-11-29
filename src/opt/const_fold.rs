@@ -113,6 +113,13 @@ pub(crate) fn constants(function: &MirFn) -> Known {
                     value: Operand::Const(value),
                 } => record(&mut vars, *var, Some(value.clone())),
                 MirInst::StoreVar { var, .. } => record(&mut vars, *var, None),
+                // Destructuring writes its names without a `StoreVar`, so
+                // every one of them is a second definition of that binding.
+                MirInst::Destructure { names, .. } => {
+                    for var in names {
+                        record(&mut vars, *var, None);
+                    }
+                }
                 _ => {}
             }
         }
@@ -198,6 +205,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Neg { dest, .. }
         | MirInst::Move { dest, .. }
         | MirInst::Call { dest, .. }
+        | MirInst::CallValue { dest, .. }
         | MirInst::LibCall { dest, .. }
         | MirInst::Index { dest, .. }
         | MirInst::Field { dest, .. }
@@ -213,6 +221,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         MirInst::StoreVar { .. }
         | MirInst::StoreIndex { .. }
         | MirInst::StoreField { .. }
+        | MirInst::Destructure { .. }
         | MirInst::Print(_)
         | MirInst::Eval(_)
         | MirInst::SetError { .. }

@@ -167,6 +167,14 @@ impl Code {
         self.byte(0xA4);
     }
 
+    /// `rep stosb`: store `al` (zero, for the heap) into `rcx` bytes at
+    /// `[rdi]`, advancing the pointer. This is how `rt_alloc` clears a block's
+    /// payload, reused or fresh, without a byte-at-a-time loop.
+    pub(crate) fn rep_stosb(&mut self) {
+        self.byte(0xF3);
+        self.byte(0xAA);
+    }
+
     /// `lea dst, [base + disp8]`
     pub(crate) fn lea_disp8(&mut self, dst: u8, base: u8, disp: i8) {
         self.rex(true, dst, base);
@@ -187,6 +195,23 @@ impl Code {
         self.rex(true, src, ptr);
         self.byte(0x89);
         self.modrm(0, src, ptr);
+    }
+
+    /// `mov dst32, [base]` -- a 32-bit load, zero-extending into `dst`. The
+    /// base may not be `rbp`/`r13`, whose mode-0 encoding means a disp32.
+    pub(crate) fn load_u32(&mut self, dst: u8, base: u8) {
+        self.rex(false, dst, base);
+        self.byte(0x8B);
+        self.modrm(0, dst, base);
+    }
+
+    /// `movzx dst, word [base]` -- a 16-bit load, zero-extended. The base may
+    /// not be `rbp`/`r13`.
+    pub(crate) fn load_u16(&mut self, dst: u8, base: u8) {
+        self.rex(false, dst, base);
+        self.byte(0x0F);
+        self.byte(0xB7);
+        self.modrm(0, dst, base);
     }
 
     /// `mov dst, [base + disp32]`
@@ -636,6 +661,13 @@ impl Code {
         self.byte(0xD0);
     }
 
+    /// `rdtsc`: the processor's time-stamp counter in `edx:eax`. The random
+    /// library seeds its generator from it, so two runs of one program do not
+    /// start from the same sequence.
+    pub(crate) fn rdtsc(&mut self) {
+        self.bytes.extend_from_slice(&[0x0f, 0x31]);
+    }
+
     pub(crate) fn syscall(&mut self) {
         self.byte(0x0F);
         self.byte(0x05);
@@ -689,6 +721,24 @@ impl Code {
         self.byte(0xE8);
         self.branches.push((self.position(), name.to_string()));
         self.imm32(0);
+    }
+
+    /// `lea reg, [rip + disp32]` where the target is a code label. This is how
+    /// a routine's own address becomes a value; the displacement is patched by
+    /// the same table a `call` uses, so a routine emitted later still works.
+    pub(crate) fn lea_label(&mut self, reg: u8, name: &str) {
+        self.rex(true, 0, reg);
+        self.byte(0x8D);
+        self.modrm(0, reg, 5);
+        self.branches.push((self.position(), name.to_string()));
+        self.imm32(0);
+    }
+
+    /// `call reg`
+    pub(crate) fn call_reg(&mut self, reg: u8) {
+        self.rex(false, 0, reg);
+        self.byte(0xFF);
+        self.modrm(3, 2, reg);
     }
 
     /// Record that the `imm64` at `position` is the address of the data at

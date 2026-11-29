@@ -6,7 +6,10 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::rc::Rc;
 
-use crate::shared::errors::{builtin_error, KIND_BOOL_MM, KIND_FLOAT_MM, KIND_INT_MM, KIND_STR_MM};
+use crate::shared::errors::{
+    builtin_error, destructure_count_err, destructure_not_collection_err, KIND_BOOL_MM,
+    KIND_FLOAT_MM, KIND_INT_MM, KIND_STR_MM,
+};
 pub(crate) use crate::shared::errors::{
     extract_error_code, raised_error, raised_identity, raised_payload,
 };
@@ -6551,23 +6554,6 @@ pub(crate) fn eng_const_reassign_err(name: &str, line: usize) -> String {
     format!(
         "E104 လိုင်း {} တွင် \"{}\" ကို 'pin' ဖြင့် ကြေညာထားသဖြင့် ပြန်မသတ်မှတ်နိုင်ပါ။",
         line, name
-    )
-}
-
-/// A destructuring assignment was given something that isn't a list or
-/// tuple, so there are no items to hand out.
-pub(crate) fn destructure_not_collection_err(line: usize, got: &str) -> String {
-    format!(
-        "E154 လိုင်း {} တွင် ခွဲထုတ်ရန် စာရင်း သို့မဟုတ် tuple လိုအပ်ပါသည်၊ {} ရပါသည်။",
-        line, got
-    )
-}
-
-/// A destructuring assignment whose names and items don't line up.
-pub(crate) fn destructure_count_err(line: usize, names: usize, items: usize) -> String {
-    format!(
-        "E155 လိုင်း {} တွင် အမည် {} ခု ခွဲထုတ်ရန် ရေးထားပြီး တန်ဖိုးတွင် အချက် {} ခု ရှိပါသည်။",
-        line, names, items
     )
 }
 

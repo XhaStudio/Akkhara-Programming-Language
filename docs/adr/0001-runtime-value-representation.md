@@ -254,15 +254,17 @@ reaches the same `Kind` the interpreter's value would.
   descriptor-only tags (`TAG_FLOAT`, `TAG_BOOL`) where the word decides how to
   print. `Kind::tag` in `src/backend/x86_64/mod.rs` is the single mapping.
 - `src/runtime/collections.rs` emits the runtime side in machine code:
-  `rt_alloc` (bump allocation over a 256 KiB zeroed arena in the image),
+  `rt_alloc` (blocks from the growable heap in `src/runtime/heap.rs`),
   `rt_index_seq`, `rt_index_dict`, `rt_print_value`/`rt_print_collection`, and
   the `E049`/`E053` diagnostics. `MirInst::Index` carries its lowered source
   line, so those two diagnostics are byte-identical to the interpreter's
   (the older E036/E037/E038 panics still omit a line). The printers reuse the
   existing int/float/bool/string writers through new no-newline entry points.
-  Exhausting the arena takes an honest error path: `rt_alloc` writes
-  `E177 native runtime arena ကုန်ဆုံးသွားပါသည်။` to stderr and exits 1; a
-  native test builds a literal past 256 KiB and observes exactly that.
+  A heap the system will not grow takes an honest error path: `rt_alloc`
+  writes `E177 native runtime heap ကို တိုးချဲ့ရန် မမ်မိုရီ မရနိုင်ပါ။` to stderr
+  and exits 1. A literal past the 256 KiB chunk is no longer a limit: it
+  grows the heap, which `a_large_collection_grows_the_heap_past_the_image`
+  observes.
 - Constructors write the descriptor the analyzer typed; list/tuple/set/dict
   printing matches the interpreter, including nested collections, quoted
   strings inside collections, and `1.0` float spelling. Set members and dict
@@ -364,8 +366,8 @@ Still deferred for this slice: heterogeneous collections (a write must match
   the interpreter through `akk build` in both optimiser modes. Two native
   tests cover the rest: `collection_diagnostics_match_the_interpreter` asserts
   byte-identical `E049`/`E053` stderr for range, negative and missing-key
-  cases, and `the_collection_arena_reports_exhaustion_honestly` observes the
-  documented exhaustion path. Three unit tests cover index typing and the
+  cases, and `the_collection_arena_reports_exhaustion_honestly` observed the
+  documented exhaustion path, which Step 32 replaced with a growth check. Three unit tests cover index typing and the
   heterogeneous-list / run-time-set refusals.
 
 ### Step 3, nested-collection slice (landed)
@@ -444,11 +446,10 @@ the program runs:
   and a NaN bound runs no iterations. The runtime helper allocates a list
   descriptor of ints `0..n-1` (a bound at or below zero is an empty list) and
   the existing `Len`/`Index` loop walks it.
-- An oversized bound (16384 elements already exceed the 256 KiB arena) is
-  capped so `rt_alloc` takes its documented `E177` exhaustion path instead of
-  the size arithmetic wrapping. The interpreter has no arena and would keep
-  looping; the honest-exit rule is the same one the existing list-literal
-  arena test documents.
+- An oversized bound is capped at 16384 elements so the descriptor's size
+  arithmetic cannot wrap; those 262160 bytes are an ordinary allocation the
+  heap grows to hold. The interpreter has no cap and would keep looping,
+  which stays a documented difference.
 - `tests/native/fixtures/number_for.akk` covers an int binding, a float
   bound, zero, a negative bound and a float reached through a parameter, in
   both optimiser modes. Parity stays 8 match / 47 refuse: no corpus fixture
@@ -987,12 +988,10 @@ collection already has, and `split` answers an ordinary list of strings.
   string. That is `print`'s spelling, so `join([1, 2.5, True], "-")` is
   `1-2.5-True` and a Myanmar element keeps its bytes. The tag dispatch is what
   lets a heterogeneous collection join, and an empty collection answers the
-  empty string. An element that is itself a collection would need the
-  interpreter's nested rendering (`[1, 2]`, strings quoted), which this runtime
-  does not build into text yet: a collection whose static element kind is a
-  collection is refused with `E177`, and a heterogeneous collection that hands
-  the runtime one anyway writes a documented `E177` line and exits 1 instead of
-  a wrong spelling.
+  empty string. An element that is itself a collection was refused with `E177`
+  at this step; Step 30 replaced the per-piece `rt_concat_str` with the string
+  builder and lifted that refusal, spelling the element with the interpreter's
+  `repr` form (`[1, 2]`, strings quoted) instead of a wrong one.
 - `split` is a byte scan, exactly the interpreter's `str::split`: it counts the
   non-overlapping occurrences first, allocates the list at its exact size, then
   copies one string descriptor per piece. `"a,,b"` keeps its empty middle
@@ -1014,10 +1013,10 @@ collection already has, and `split` answers an ordinary list of strings.
   elements, a separator through a binding and through a parameter, and for
   `split` with empty pieces, one piece, empty text, repeated spaces, a Myanmar
   separator and a two-byte separator; `join_arity`, `join_of_int`,
-  `join_of_dict` and `split_of_int` pin the `E110` refusals,
-  `join_of_collections` and `split_empty_separator` the build-time `E177` ones,
-  and `native_only_limits_end_with_a_documented_e177` the two that are only
-  visible at run time. Parity is unchanged: no corpus fixture calls `join` or
+  `join_of_dict` and `split_of_int` pin the `E110` refusals, and
+  `split_empty_separator` pins the build-time `E177` one. The string builder in
+  Step 30 removed `join_of_collections` and the run-time `E177` for a
+  collection element. Parity is unchanged: no corpus fixture calls `join` or
   `split`.
 
 ### Step 21, `starts_with` and `ends_with` (landed)
@@ -1180,6 +1179,299 @@ carry. `trim` needs only the set of scalars `char::is_whitespace` names.
 - `tests/native/fixtures/trim.akk` compares both optimiser modes with the
   interpreter, including a no-break space and an ideographic space, and
   `trim_arity`/`trim_of_int` pin the `E110` refusals.
+
+### Step 27, upper (landed)
+
+`upper(text)` is one text rule the runtime can carry without any hand-written
+Unicode data; `lower`, its one contextual sibling, followed in Step 29.
+
+- `str::to_uppercase` maps each scalar through `char::to_uppercase`, with no
+  context rule, so the mapping is generated at build time from the same
+  `char::to_uppercase` the interpreter calls. About 1,500 scalars differ, and
+  each stores its code point and its mapped bytes in a sorted 16-byte record;
+  the runtime halves the range, so a lookup is a handful of compares.
+- `rt_upper_str` walks the text twice: the first walk adds the exact output
+  length (a mapping may be longer than its input -- `ß` is `SS` -- or a Greek
+  `ΐ` grows to three scalars), the second copies mapped bytes, or the original
+  bytes when the scalar maps to itself, into an arena string of that exact
+  size. No bound is assumed, so a mapping can never run past the buffer.
+- `lower` was refused with its own `E177` at this step: `str::to_lowercase`
+  lowercases a Greek capital sigma to a final sigma when it ends a word (`ΑΣ`
+  is `ας`), so the answer depends on the word's context and a table of single
+  scalars would be wrong. Step 29 carries the context rule.
+- `tests/native/fixtures/upper.akk` compares both optimiser modes with the
+  interpreter, including `ß`, ligatures, a mapping that grows, Cyrillic and
+  Myanmar, and `upper_arity`/`upper_of_int` pin the `E110` refusals. The
+  `lower_text` corpus entry that pinned the refusal here was removed when Step
+  29 landed.
+
+### Step 28, grapheme clusters (landed)
+
+Text is counted, read, sliced, reversed and searched by character, and a
+Myanmar syllable is one character, so the runtime needs the interpreter's
+segmentation rules rather than byte or scalar positions.
+
+- `src/runtime/text.rs` carries a class per scalar and one packed transition row
+  per reachable state. Both are generated at build time: a probe test asks the
+  host's `unicode-segmentation` (Unicode 16, GB9c included) how it clusters
+  every scalar and writes `src/runtime/text_table.rs`, so no rule logic is typed
+  by hand and the table cannot drift from the interpreter's crate.
+- A state is `(previous class, emoji progress, regional-indicator parity,
+  conjunct progress)`; only states reachable from the start are kept, and each
+  transition packs `next state << 1 | boundary` into a `u16`. `rt_cluster_walk`
+  is then a class lookup (a halving search over 16-byte records), one row read
+  and two shifts, with the interpreter's Myanmar overlay applied afterwards: an
+  attaching mark never starts a cluster, and neither does the consonant after a
+  virama. The overlay is data too, an 8-byte range table.
+- `rt_cluster_scan` fills the byte offset each cluster starts at, after the
+  interpreter's ASCII fast path (one character per byte, so CR LF is two
+  characters there and here); `rt_clusters_list` turns those offsets into a
+  fresh list of arena strings. Every other operation is that list plus an
+  existing list routine -- `rt_index_seq_ref`, `rt_slice_seq`, `rt_reverse_seq`,
+  `rt_enumerate_seq`, `rt_join_seq` -- so the panic sentences match by
+  construction, `E049` included. `rt_find_str` searches the needle's bytes and
+  counts the clusters before the hit, which is the numbering `s[i]` uses.
+- `split(text, "")` answers the same list, at build time or at run time, so the
+  old `E177` refusal (literal and run time alike) is gone.
+- `tests/native/fixtures/clusters.akk` compares both optimiser modes with the
+  interpreter for Myanmar, Devanagari (GB9c), emoji ZWJ sequences and ASCII;
+  `string_index_out_of_range.akk` pins `E049` with its line, and
+  `find_arity`/`find_of_int` pin `find`'s two `E110` sentences.
+
+### Step 29, lower (landed)
+
+`lower(text)` is the same generated mapping table with the one contextual rule
+Unicode's case data has.
+
+- `str::to_lowercase` maps each scalar through `char::to_lowercase` and applies
+  exactly one context rule: a capital sigma (U+03A3) becomes a final sigma
+  (`ς`, U+03C2) when Unicode's `Final_Sigma` condition holds -- a `Cased`
+  scalar precedes it, possibly followed by `Case_Ignorable` scalars, and no
+  `Cased` scalar follows after `Case_Ignorable` ones. The mapping table is
+  generated from `char::to_lowercase` the way `upper`'s is, so the sigma's
+  record holds `σ` and the final sigma is chosen at run time.
+- The two properties are generated from the host as well: `CASED_RANGES` and
+  `IGNORABLE_RANGES` in `src/runtime/case_table.rs` are probed by the `probes`
+  test in `src/runtime/case.rs` -- `cΣ` ends in `ς` exactly when `c` is the
+  cased scalar the rule looks for, and `A c Σ` answers the same after a
+  case-ignorable `c` -- and the test fails when the checked-in file is stale
+  (`AKKHARA_DUMP_CASE_TABLE=1` regenerates it). Because Rust skips
+  `Case_Ignorable` before it checks `Cased`, the probe's predicates are the
+  host's effective ones, not an approximation of them.
+- `rt_lower_str` walks the text twice like `rt_upper_str`. The first walk needs
+  no context -- `σ` and `ς` are both two bytes -- and adds the exact output
+  length. The second keeps one state word, "the text so far ends with a cased
+  scalar followed only by case-ignorable ones", and only at a capital sigma
+  looks ahead over ignorables for a cased scalar. `rt_case_map` halves the
+  mapping records, `rt_range_has` halves the two property range tables, and
+  `rt_utf8` decodes each scalar. So `ΑΣ` is `ας`, `ΑΣΑ` is `ασα`, `1Σ` is
+  `1σ`, `ΑΣ` followed by a combining acute keeps the final sigma, and `ΐ` and
+  `İ` keep their multi-scalar mappings.
+- `tests/native/fixtures/lower.akk` compares both optimiser modes with the
+  interpreter over ASCII, Greek (word-final, inside a word, alone, before
+  punctuation and with case-ignorable marks on either side), Cyrillic, `İ`,
+  `ß` and Myanmar, while `lower_arity`/`lower_of_int` pin the `E110`
+  refusals. The `lower_text` `E177` corpus entry is gone; `eng_builtin` now
+  refuses at its `E111` catch clause instead, which the runtime's square root
+  cannot raise.
+
+### Step 30, string builder and nested join (landed)
+
+`join` over a collection of collections compiles, and the runtime no longer
+needs one fresh string per piece.
+
+- `src/runtime/string.rs` carries a growable builder: `rt_sb_init` allocates a
+  32-byte block, `rt_sb_append` copies a string descriptor's bytes just past the
+  builder's length and doubles the block (copying what it holds) when it is
+  full, and `rt_sb_finish` copies the bytes once into a string descriptor of
+  exactly their length. The block comes from the heap, and Step 32 hands it
+  back when it is replaced or finished, so a long `join` reuses a few blocks
+  instead of growing without bound.
+- `rt_join_seq` appends the separator and each element to that builder instead
+  of calling `rt_concat_str` per piece, so the quadratic copying of the flat
+  `join` is gone as well.
+- `rt_join_repr` dispatches on the stored tag with the interpreter's display
+  rules: a top-level string is written raw, an int/float/bool through
+  `rt_str_int`/`rt_str_float`/`rt_str_bool`, `null` as `null`, a list as
+  `[a, b]`, a tuple as `(a, b)`, a set as `{a, b}` and a dict as
+  `{"k": v}`. Inside a collection strings are quoted and both dict halves are
+  `repr`, which is exactly `interp::repr`. So `join([[1, 2], [3]], ";")` is
+  `[1, 2];[3]`, a dict element keeps `"a": 1`, and a three-level list keeps
+  every bracket.
+- The analyzer no longer refuses a `join` whose static element kind is a
+  collection; `join` still answers `Str`, and every element shape the slice can
+  build (list, tuple, set, dict, scalar) has a spelling. Only an unknown tag --
+  one the slice cannot construct -- reaches the defensive `E177`.
+- `tests/native/fixtures/join_split.akk` now also joins a list of lists, of
+  tuples, of sets and of dicts, a list of floats and bools, an empty nested
+  collection and a three-level list, in both optimiser modes. The
+  `join_of_collections` refusal and the run-time limit test that pinned it are
+  gone.
+
+**Step 31, destructuring (landed).**
+- `[a, b] = value` is `MirInst::Destructure`: the descriptor's length is
+  compared with the number of names, then each name's slot takes the word at
+  `16 + i * 16 + 8`. Nothing about the representation changes, which is the
+  point -- a binding already holds one word, so an element word needs no
+  conversion on the way in.
+- The pair shape is what makes a count check cheap: `+8` is the length and
+  the items follow at a fixed stride, so the runtime needs no tag walk.
+- A count that only the run time knows is reported by
+  `rt_panic_destructure_count` as the interpreter's `E155` with the line and
+  both numbers, and a tuple whose length is already known to disagree is the
+  same sentence at build time.
+
+### Step 32, a growable heap (landed)
+
+The fixed 256 KiB arena is gone; the native runtime now has an allocator that
+grows and reuses.
+
+- `src/runtime/heap.rs` is the whole interface: `rt_alloc` (`rdi` bytes, a
+  zeroed payload in `rax`), `rt_free` (`rdi` a payload from `rt_alloc`) and the
+  two internal routines `rt_heap_take` and `rt_heap_chunk`.
+- A block is one header word plus its payload: the header holds a size class,
+  4..=20 for 16 bytes through 1 MiB, or `0xFFFF` for a block past the largest.
+  A freed classed block goes on its class's free list and the next request of
+  that class reuses it; a dedicated block is exactly its own size and is not
+  reused, so it lives until the process exits.
+- The first chunk is the zeroed 256 KiB arena the image already carried, and it
+  is used lazily: the first allocation makes it current, so a program that
+  allocates nothing pays nothing. When it is full the runtime asks the system
+  for another chunk (`mmap` on Linux, `VirtualAlloc` on Windows), doubling the
+  step each time up to 64 MiB and always at least as large as the block that
+  did not fit. The single exhaustion path left is the system refusing that
+  request: `E177` on stderr and exit 1.
+- `rt_alloc` zeroes every payload with `rep stosb`, which is what the image's
+  zeroed arena used to guarantee; a reused block cannot leak the bytes of its
+  previous owner. A request whose size arithmetic could wrap is refused the
+  same way instead of returning a short block.
+- Only `join`'s builder scratch is freed. Every other allocation is a value:
+  the interpreter's collections and strings have value semantics, so another
+  binding may still point at a descriptor and only the compiler could prove
+  otherwise -- there is no collector yet. The builder's block is the one buffer
+  whose lifetime is known, so `rt_sb_append` frees the block it replaces and
+  `rt_sb_finish` frees the block it has copied out of.
+- The Windows import table gains `VirtualAlloc` next to `GetStdHandle`,
+  `WriteFile` and `ExitProcess`, and `encode.rs` gains `rep stosb`.
+- `tests/native/main.rs` grows the heap with a 16400-item and a 40000-item
+  literal (past the image chunk and past the first grown chunk) and reuses
+  freed builder blocks across 6000 `join`s, comparing stdout with the
+  interpreter in both optimiser modes. `rt_items_range_int` keeps its 16384
+  cap, now documented as "so the size arithmetic cannot wrap" rather than as a
+  limit the arena enforces.
+
+### Step 33, catchable run-time errors (landed)
+
+A run-time failure is now a pending error, like a raise, instead of an exit.
+
+- `src/runtime/raise.rs` gains `rt_raise_panic`: `rax` is the message
+  descriptor and `rcx` the interned identity; the routine fills the identity and
+  payload slots and clears the prefix, because a panic is not a named raise and
+  its whole line is the message. Nothing is written and nothing exits -- the
+  `CheckError` that already follows a call unwinds it to the nearest handler.
+- `rt_sqrt_neg_int`/`rt_sqrt_neg_float` build the interpreter's `E111`
+  sentence (prefix, the number's own `str` form, suffix, through
+  `rt_concat_str`) and raise it, and `rt_pop_seq`'s empty case raises `E110`
+  with its fixed sentence. Both are reached through `MirInst::Call`, which the
+  lowerer already follows with `CheckError`, so neither MIR nor the code
+  generator needed an unwinding change -- the raise hooks into the same check a
+  called function's raise uses.
+- The analyzer's `raised` set counts those codes when the program can produce
+  them: a `sqrt` call makes `E111` raisable and a `pop` call `E110`, unless a
+  user function of that name shadows the builtin. A clause for any other code
+  is still refused, because it could never match.
+- `catch E111`/`catch E110` bind the code, exactly as the interpreter's
+  `error_binding` does for a panic, and a `finally` still runs. An uncaught one
+  is written by `rt_report_error` with the interpreter's sentence minus the
+  `လိုင်း N တွင် ` clause a compiled call cannot carry -- the one remaining
+  difference, which `runtime_errors_are_catchable` pins instead of ignoring.
+- `tests/parity/expectations.txt`: `eng_builtin` matches instead of being
+  refused (18 match / 40 refuse). The index, key, destructuring and `%=`
+  panics are the next slice: their messages interpolate values, so they need
+  the same raise plumbing plus a message built at run time.
+
+### Step 34, `null`, the first tag-only value (landed)
+
+`null` is the first value whose whole identity is its tag, so it is the shape
+the remaining tagged kinds (a function, an object) will follow.
+
+- `Kind::Null` in the analyzer: `Operand::Const(Const::Null)` settles its own
+  kind in `kind_of` and `learn_operand`, so the three `unsupported("null")`
+  sites are gone. `str` (both the `ToStr` instruction and its interpolation
+  spelling) accepts it and answers the interned `null`.
+- Its word is zero everywhere (`load` emits `mov rax, 0`) -- exactly the word a
+  float `0.0` keeps. Equality is therefore decided from the kinds and not the
+  words: `==`/`!=` with a `null` operand emit a constant (`null == null` is
+  true, `null` against any other static kind is false), which is the
+  interpreter's `repr` rule -- `null` equals only `null`. A comparison against
+  a value read out of a mixed collection is refused, because only the run time
+  could say whether that value is `null`.
+- A `null` element in a collection carries `TAG_NULL` (zero), which
+  `rt_print_value`, `rt_print_dynamic` and `rt_value_eq` already understood, so
+  the collection runtime needed no change at all.
+- A `null` beside an operand of unknown kind leaves that operand unknown
+  instead of typing it `null`, so a program that would use it as an int is
+  refused for the reason it really has.
+
+### Step 35, function values and calls through them (landed)
+
+A function is a value, and a call can go through one.
+
+- Front end: `HirExpr::CallValue(VarId, args)` when the callee name is a
+  binding in scope, produced at every call spelling (`FuncCall`, `EngExprCall`,
+  `FuncCallAssign`, `NewObj`). A function named without calling it
+  (`alias = double;`) lowers to `HirExpr::Lambda`, which is the existing
+  `Operand::Fn`.
+- `MirInst::CallValue { dest, callee, args }`, carried through the dump, DCE and
+  constant folding, so the optimiser never drops an operand it cannot see.
+- The analyzer keeps, beside each value's kind, *which routines* it may hold (a
+  `BTreeSet<usize>` on temps, bindings, parameters and returned values). The
+  fixpoint unions those sets -- one call site can pass two different lambdas to
+  the same parameter -- and `FnShape` resolves a set into arity, capture count
+  and result kind, refusing candidates that disagree instead of picking one.
+- The encoder gained `lea reg, [rip + disp32]` to a code label, patched by the
+  same table a `call` uses, and `call reg`. A function value is the routine's
+  own address; a call through one marshals its arguments exactly as a named
+  call does and ends in `call r10`.
+- A body's last expression is its value, so `fn(x) { x * x; }` answers the
+  product. That is the interpreter's own rule, and `functions.akk` depends on
+  it.
+- Capture stays refused, now with the reason written down: the interpreter
+  keeps **one shared environment**, not a lexical copy -- `adder(5)` then
+  `adder(9)` both read 5 afterwards (`lambda_return.akop` says `add9(1)` is 6,
+  not 10) and a returned local is the interpreter's `E030`. A by-value
+  descriptor would answer differently, so the copy machinery (`rt_alloc`, a
+  `{ code, captures... }` descriptor, `r11` at the call) is staged but not
+  enabled.
+
+### Step 36, the first native library: `ကျပန်း` (landed)
+
+A compiled program can now `use` a library and call into it.
+
+- `HirStmt::Import` keeps the pairs the parser produced, so an alias survives
+  into `MirProgram::libraries`; the statement itself lowers to nothing, because
+  a compiled library is pure computation with no loader to run at that line.
+- `stdlib::native_library` / `native_library_function` / `resolve_library` are
+  the one place that says which libraries and functions the backend has, and
+  which name a call resolves through. A library outside that list is refused at
+  its `use` with `E177`; a call into a library the file never imported, an
+  unknown function, a wrong argument count and an argument of the wrong kind are
+  all refused by name, so nothing is approximated.
+- `ကိန်း` (and `ကိန်ပြည့်`, `random_int`) answers an int in `[min, max)`;
+  `တန်ဖိုး` (and `value`) answers one element of a list, tuple, set or text,
+  the last by grapheme cluster, so a Myanmar syllable is one choice and is
+  never cut. `ဒဿမ` is refused for now.
+- The runtime is `src/runtime/random.rs`: an xorshift64* generator whose state
+  is one data slot, seeded from `rdtsc` on first use, so a built program needs
+  no system call, clock or file to be unpredictable. `rt_random_int` reduces
+  the next word modulo the range, and `rt_random_value` picks one
+  `{ tag, word }` pair out of a descriptor.
+- An empty range is `E064` and an empty collection `E091`, raised exactly as a
+  written `ပစ်ပါ` is, so `E064 ကို ဖမ်းပါ။` catches one: the identity slot holds
+  the code and the payload the interpreter's own sentence, which
+  `rt_random_int` builds at run time from four interned pieces because the
+  interpreter prints the two range ends inside it. The parity fixtures
+  `lib_call_forms` and `eng_lib` now match byte for byte.
 
 A single NaN-boxed word is still the longer-term shape (it would also make
 `str`/arithmetic on a dynamic value dispatchable), but the pair address needs

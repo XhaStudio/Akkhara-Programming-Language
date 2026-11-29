@@ -43,3 +43,25 @@ fn parts(text, sep) {
 print(parts("x:y", ":"));
 print(join(parts("x:y", ":"), "|"));
 print(join(split("မြ,န်,မာ", ","), ","));
+
+# A collection of collections joins with the interpreter's printed form:
+# brackets, quoted strings inside and `key: value` for a dict.
+grid မှာ [[1, 2], [3]] ဖြစ်၏။
+print(join(grid, ";"));
+print(join([[1.0, True], []], "|"));
+print(join([["a", "b"], ["c"]], ", "));
+print(join([(1, 2), (3, 4)], " / "));
+print(join([{1, 2}, {3}], "-"));
+d1 မှာ { "a" သည် 1 ဖြစ်၏။ "b" သည် "x" ဖြစ်၏။ } ဖြစ်၏။
+print(join([d1], ""));
+print(join([d1, d1], " + "));
+print(join([[[1]], []], ";"));
+print(join([[]], ""));
+
+# A heterogeneous collection joins too: every element by its own tag.
+mixed မှာ [1, [2], "a"] ဖြစ်၏။
+print(join(mixed, ","));
+fn blend(ys) {
+    return join(ys, "|");
+}
+print(blend([1, [2]]));

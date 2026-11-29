@@ -1,0 +1,41 @@
+# `lower` in compiled programs: every scalar replaced by its Unicode lowercase
+# mapping, plus Unicode's `Final_Sigma` rule -- a word-final capital sigma
+# becomes `ς` (`ΑΣ` is `ας`) while a sigma inside a word stays `σ`.
+print(lower("ENGLISH"));
+print(lower("Akkhara"));
+print(lower("ПРИВЕТ"));
+print(lower("ΑΣ"));
+print(lower("ΑΣΑ"));
+print(lower("Σ"));
+print(lower("ΑΣ."));
+print(lower("1Σ"));
+print(lower("ΟΔΟΣ"));
+# A following case-ignorable scalar (a combining acute) still leaves the sigma
+# word-final, and one before it does not hide the cased letter either.
+print(lower("ΑΣ́"));
+print(lower("ΆΣ"));
+print(lower("Ϊΐ"));
+print(lower("İSTANBUL"));
+print(lower("ß"));
+print(lower("မြန်မာ"));
+
+# An empty text, a binding, a parameter, a list element and a join of two
+# results.
+print("[" + lower("") + "]");
+
+s မှာ "ENG" ဖြစ်၏။
+print(lower(s));
+
+fn quiet(text) {
+    return lower(text);
+}
+print(quiet("HELLO"));
+
+xs မှာ ["ONE", "TWO"] ဖြစ်၏။
+print(lower(xs[1]));
+
+print(lower("ABC") + lower("DEF"));
+# A cased scalar from another script ends the word too, and two sigmas in a row
+# are an in-word one followed by a word-final one.
+print(lower("aΣ"));
+print(lower("ΣΣ"));

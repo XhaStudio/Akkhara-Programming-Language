@@ -220,37 +220,43 @@ fn emit_copy(code: &mut Code, from: i32, to: i32) {
 /// are copied into a fresh arena string instead of written to stdout.
 /// `rt_sqrt_neg_int` and `rt_sqrt_neg_float`: the interpreter's `E111` for a
 /// negative square root, whose sentence quotes the value (`display(v)`). `rax`
-/// holds the int, or the float's bits; the routine writes the sentence's two
-/// fixed parts around that number -- through the same writer `print` uses, so
-/// the digits cannot differ -- and exits 1. A compiled call carries no span,
+/// holds the int, or the float's bits; the routine renders that number with the
+/// same writer `print` uses, so the digits cannot differ, and marks the whole
+/// sentence as the pending `E111` error -- catchable, and written by
+/// `rt_report_error` when nothing catches it. A compiled call carries no span,
 /// so the line clause is left out, the rule the run-time panics follow.
 pub(crate) fn emit_sqrt_errors(code: &mut Code, data: &mut Data) {
     let prefix = data.intern("E111 sqrt() သည် အနုတ်မဟုတ်သော ကိန်း လိုအပ်ပါသည်၊ ");
-    let suffix = data.intern(" ရပါသည်။\n");
+    let suffix = data.intern(" ရပါသည်။");
+    let identity = data.intern("E111");
 
     for (label, number) in [
-        ("rt_sqrt_neg_int", "rt_write_int_err"),
+        ("rt_sqrt_neg_int", "rt_str_int"),
         ("rt_sqrt_neg_float", "rt_str_float"),
     ] {
         code.label(label);
         code.push(RBP);
         code.mov_rbp_rsp();
-        // The value waits in a frame slot while the prefix is written.
+        // -8 the number's own text, -16 the sentence so far.
         code.sub_rsp(32);
+        // The number comes back as a string descriptor: exactly the digits
+        // the interpreter's `display` prints.
+        code.call(number);
         code.store(-8, RAX);
         code.mov_data_address(RAX, prefix);
-        code.call("rt_write_str_err");
-        code.load(RAX, -8);
-        code.call(number);
-        if number == "rt_str_float" {
-            // A float is rendered into a fresh string first, then written.
-            code.call("rt_write_str_err");
-        }
-        code.mov_data_address(RAX, suffix);
-        code.call("rt_write_str_err");
-        code.mov_imm32_zero(RAX, 1);
-        code.call("rt_exit");
-        code.ud2();
+        code.load(RCX, -8);
+        code.call("rt_concat_str");
+        code.store(-16, RAX);
+        code.load(RAX, -16);
+        code.mov_data_address(RCX, suffix);
+        code.call("rt_concat_str");
+        // The whole sentence is the pending `E111`: a catch clause can take
+        // it, and an uncaught one is written by `rt_report_error`.
+        code.mov_data_address(RCX, identity);
+        code.call("rt_raise_panic");
+        code.mov_imm32_zero(RAX, 0);
+        code.leave();
+        code.ret();
     }
 }
 

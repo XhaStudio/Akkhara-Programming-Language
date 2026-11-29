@@ -295,7 +295,7 @@ impl Lower {
             }
             Stmt::FuncCall { name, args, line } | Stmt::EngExprCall { name, args, line } => {
                 out.push(HirStmt::Eval {
-                    value: call(name, self.exprs(args)),
+                    value: self.call_expr(name, args),
                     line: *line,
                 });
             }
@@ -310,7 +310,7 @@ impl Lower {
                     var,
                     ty: None,
                     op: None,
-                    value: call(fn_name, self.exprs(args)),
+                    value: self.call_expr(fn_name, args),
                     line: *line,
                 });
             }
@@ -402,7 +402,7 @@ impl Lower {
                 });
             }
             Stmt::UseLibrary { libs, line } => out.push(HirStmt::Import {
-                libs: libs.iter().map(|(name, _)| name.clone()).collect(),
+                libs: libs.clone(),
                 line: *line,
             }),
             Stmt::Wait { .. } => out.push(HirStmt::Opaque {
@@ -444,10 +444,23 @@ impl Lower {
                 line: *line,
             }),
             Stmt::Continue { line } => out.push(HirStmt::Continue { line: *line }),
-            Stmt::Destructure { names, line, .. } => out.push(opaque(
-                &format!("destructuring into {}", names.join(", ")),
-                *line,
-            )),
+            // One name per item, in order. Each name is declared here, so a
+            // name that did not exist yet is a new binding and one that did
+            // takes its item, exactly as the interpreter's `store` does.
+            Stmt::Destructure { names, value, line } => {
+                let mut vars = Vec::with_capacity(names.len());
+                for name in names {
+                    // A name that already exists keeps its binding, which is
+                    // the interpreter's assignment; only a new name is a
+                    // declaration.
+                    vars.push(self.resolver.declare_or_resolve(name, *line));
+                }
+                out.push(HirStmt::Destructure {
+                    names: vars,
+                    value: self.expr(value),
+                    line: *line,
+                });
+            }
             Stmt::Switch {
                 subject,
                 arms,
@@ -508,6 +521,23 @@ impl Lower {
         self.resolver.declare(name, kind, line, ty)
     }
 
+    /// The index of the function called `name`, once its definition has been
+    /// lowered. A function named without calling it is a function value.
+    fn function_value(&self, name: &str) -> Option<usize> {
+        self.functions.iter().position(|f| f.name == name)
+    }
+
+    /// `name(args)`. A binding of that name in scope wins, because a callable
+    /// stored in a variable is called through the value; otherwise the name
+    /// is a function, a builtin or a class, which only the run time can pick.
+    fn call_expr(&mut self, name: &str, args: &[Expr]) -> HirExpr {
+        let args = self.exprs(args);
+        match self.resolver.resolve(name) {
+            Some(var) => HirExpr::CallValue(var, args),
+            None => HirExpr::Call(name.to_string(), args),
+        }
+    }
+
     fn expr(&mut self, expr: &Expr) -> HirExpr {
         match expr {
             Expr::NumLit(text) => HirExpr::BadNum(text.clone()),
@@ -518,11 +548,15 @@ impl Lower {
             Expr::NullLit => HirExpr::Null,
             Expr::Ident(name) => match self.resolver.resolve(name) {
                 Some(var) => HirExpr::Var(var),
-                None => {
-                    // `Ident` carries no line, so the note has none either.
-                    self.resolver.note_unresolved(name, 0);
-                    HirExpr::Name(name.to_string())
-                }
+                // A function named without calling it (`alias = double;`).
+                None => match self.function_value(name) {
+                    Some(index) => HirExpr::Lambda(index),
+                    None => {
+                        // `Ident` carries no line, so the note has none either.
+                        self.resolver.note_unresolved(name, 0);
+                        HirExpr::Name(name.to_string())
+                    }
+                },
             },
             Expr::Binary(left, op, right, op_line) => HirExpr::Binary(
                 *op,
@@ -562,7 +596,7 @@ impl Lower {
             Expr::Index(base, indices) => {
                 HirExpr::Index(Box::new(self.expr(base)), self.exprs(indices))
             }
-            Expr::NewObj(name, args, _) => call(name, self.exprs(args)),
+            Expr::NewObj(name, args, _) => self.call_expr(name, args),
             Expr::Lambda {
                 params,
                 defaults,
@@ -765,7 +799,20 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
     for function in &program.functions {
         functions.push(lower_fn(function, false)?);
     }
-    Ok(MirProgram { functions })
+    // The libraries this program may call, in written order. The statements
+    // themselves lower to nothing: a compiled library is pure computation
+    // with no loader to run, and any alias its `use` named resolves
+    // through this list.
+    let mut libraries = Vec::new();
+    for statement in &program.main.body {
+        if let HirStmt::Import { libs, .. } = statement {
+            libraries.extend(libs.iter().cloned());
+        }
+    }
+    Ok(MirProgram {
+        functions,
+        libraries,
+    })
 }
 
 fn lower_fn(function: &HirFn, is_main: bool) -> Result<MirFn, String> {
@@ -778,7 +825,22 @@ fn lower_fn(function: &HirFn, is_main: bool) -> Result<MirFn, String> {
         is_main,
         finally_depth: 0,
     };
-    stmts(&mut builder, &mut ctx, &function.body)?;
+    // A function body's last expression is its value: `fn(x) { x * x; }`
+    // returns the product, which is what the interpreter's bodies do. The
+    // top-level program keeps it a statement, because `<main>` has no value.
+    let (tail, head) = match function.body.split_last() {
+        Some((last, head)) => (Some(last), head),
+        None => (None, &function.body[..]),
+    };
+    stmts(&mut builder, &mut ctx, head)?;
+    match tail {
+        Some(HirStmt::Eval { value, line }) if !is_main => {
+            let value = operand(&mut builder, &mut ctx, value, *line)?;
+            builder.terminate(Terminator::Return(Some(value)));
+        }
+        Some(last) => stmts(&mut builder, &mut ctx, std::slice::from_ref(last))?,
+        None => {}
+    }
     // Close the body explicitly. Leaving it open would let `finish` give it a
     // fall-through to the next block, and a statement after an `if` is not
     // the last block that was created -- it would fall into the `if` body.
@@ -898,6 +960,14 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             builder.emit(MirInst::StoreIndex {
                 base,
                 indices,
+                value,
+                line: *line,
+            });
+        }
+        HirStmt::Destructure { names, value, line } => {
+            let value = operand(builder, ctx, value, *line)?;
+            builder.emit(MirInst::Destructure {
+                names: names.clone(),
                 value,
                 line: *line,
             });
@@ -1316,11 +1386,20 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             builder.switch(after);
             let _ = line;
         }
-        // A library import is the interpreter's job today: its top-level
-        // statements run when the import executes, and the native backend has
-        // no library loader. Refusing here keeps a build from silently
-        // dropping those side effects.
-        HirStmt::Import { line, .. } => return Err(unsupported(*line, "a library import")),
+        // The libraries the native backend compiles are pure computation, so
+        // an import of one has no run-time effect and needs no loader. One it
+        // does not compile is refused here, so a build never silently drops a
+        // library's side effects.
+        HirStmt::Import { libs, line } => {
+            for (name, _) in libs {
+                if crate::stdlib::native_library(name).is_none() {
+                    return Err(unsupported(
+                        *line,
+                        &format!("a library import of \"{name}\""),
+                    ));
+                }
+            }
+        }
         HirStmt::Opaque { what, line } => return Err(unsupported(*line, what)),
     }
     Ok(())
@@ -1507,6 +1586,16 @@ fn operand(
             builder.emit(MirInst::CheckError { target });
             Operand::Temp(dest)
         }
+        HirExpr::CallValue(var, args) => {
+            let callee = Operand::Var(*var);
+            let args = operands(builder, ctx, args, line)?;
+            let dest = builder.temp();
+            builder.emit(MirInst::CallValue { dest, callee, args });
+            // A call through a value may raise exactly where a named one does.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
+            Operand::Temp(dest)
+        }
         HirExpr::LibCall { lib, func, args } => {
             let args = operands(builder, ctx, args, line)?;
             let dest = builder.temp();
@@ -1516,6 +1605,11 @@ fn operand(
                 func: func.clone(),
                 args,
             });
+            // A library function can raise (`ကျပန်း ၏ ကိန်း` with a range that
+            // is empty is `E064`), so the call is followed by the same check a
+            // named one carries.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
             Operand::Temp(dest)
         }
         HirExpr::Lambda(index) => Operand::Fn(index + 1),

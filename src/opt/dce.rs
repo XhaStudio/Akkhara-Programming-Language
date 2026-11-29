@@ -179,6 +179,9 @@ fn operands(instruction: &MirInst) -> Vec<&Operand> {
         | MirInst::List { items: args, .. }
         | MirInst::Tuple { items: args, .. }
         | MirInst::Set { items: args, .. } => args.iter().collect(),
+        MirInst::CallValue { callee, args, .. } => {
+            std::iter::once(callee).chain(args.iter()).collect()
+        }
         MirInst::Index { base, indices, .. } => {
             std::iter::once(base).chain(indices.iter()).collect()
         }
@@ -194,6 +197,7 @@ fn operands(instruction: &MirInst) -> Vec<&Operand> {
             .chain(std::iter::once(value))
             .collect(),
         MirInst::StoreField { base, value, .. } => vec![base, value],
+        MirInst::Destructure { value, .. } => vec![value],
         MirInst::Print(value) | MirInst::Eval(value) => vec![value],
         MirInst::GuardZero { lhs, rhs, .. } => vec![lhs, rhs],
         MirInst::ErrorMatches { .. }
@@ -247,6 +251,7 @@ fn dest(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Neg { dest, .. }
         | MirInst::Move { dest, .. }
         | MirInst::Call { dest, .. }
+        | MirInst::CallValue { dest, .. }
         | MirInst::LibCall { dest, .. }
         | MirInst::Index { dest, .. }
         | MirInst::Field { dest, .. }
@@ -262,6 +267,7 @@ fn dest(instruction: &MirInst) -> Option<Temp> {
         MirInst::StoreVar { .. }
         | MirInst::StoreIndex { .. }
         | MirInst::StoreField { .. }
+        | MirInst::Destructure { .. }
         | MirInst::Print(_)
         | MirInst::Eval(_)
         | MirInst::SetError { .. }

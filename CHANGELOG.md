@@ -1,9 +1,239 @@
 # Changelog
 
+## 3.1.9-alpha.3
+
+### Added
+
+- The `ကျပန်း` (random) library in compiled programs: `use ကျပန်း;` (or
+  `နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။`) and the alias it names, with
+  `ကျပန်း ၏ ကိန်း(min, max)` and `ကျပန်း ၏ တန်ဖိုး(xs)` drawn from the built
+  program's own seeded generator. An empty range (`E064`) and an empty
+  collection (`E091`) raise the interpreter's sentence and are catchable;
+  `lib_call_forms` and `eng_lib` now match it (parity 21 -> 23 fixtures).
+  Every other library is still refused at its `use`.
+- Function values in compiled programs: a lambda or a function named
+  without calling it can be stored, passed, returned and called through the
+  binding (`f(1)`), a function body's last expression is its value, and
+  `lambda_value`, `lambda_arg` and `functions` now match the interpreter
+  (parity 18 -> 21 fixtures). A lambda that closes over a binding is refused
+  with a reason: the interpreter keeps one shared environment, not a copy.
+- `null` in compiled programs: a value of its own kind (`Kind::Null`) that
+  `print`/`str` write as `null`, that is equal only to another `null`
+  (`x == 0.0` stays `False`, although both words are zero), and that travels
+  through collections, parameters and results. Arithmetic, ordering, a
+  condition, `len` or a mixed-collection comparison involving `null` is
+  refused with `E177` rather than guessed at.
+- `a_null_value_prints_compares_and_travels` and
+  `null_is_refused_where_the_language_has_no_meaning` in
+  `tests/native/main.rs`.
+- Run-time panics in compiled programs are raises, not exits: `sqrt` of a
+  negative number raises the interpreter's `E111` and `pop` of an empty list
+  raises `E110` (`rt_raise_panic` in `src/runtime/raise.rs`), so a `try` with a
+  clause for that code takes it, binds the code and carries on, and a `finally`
+  still runs. An uncaught one keeps the interpreter's sentence and exit 1.
+- `runtime_errors_are_catchable` in `tests/native/main.rs`: a caught `E111` and
+  `E110` in both optimiser modes, and the uncaught sentence, which differs from
+  the interpreter's only by the `လိုင်း N တွင် ` clause a compiled call has no
+  span for.
+
+### Changed
+
+- `eng_builtin` matches the interpreter instead of being refused: the catch
+  clause for `E111` compiles now, so parity is 18 match / 40 refuse.
+
+- A growable heap for the native runtime (`src/runtime/heap.rs`): the fixed
+  256 KiB arena is now only the first chunk. `rt_alloc` hands out zeroed
+  blocks of a size class from 16 bytes to 1 MiB, `rt_free` puts one back on its
+  class's free list, and a chunk that fills is followed by another from the
+  operating system (`mmap` on Linux, `VirtualAlloc` on Windows), the step
+  doubling each time up to 64 MiB. A program is therefore bounded by memory,
+  not by the image, and the only exhaustion path left is the system refusing
+  that memory: `E177` on stderr and exit 1.
+- `join`'s builder scratch is freed: `rt_sb_append` returns the block it
+  replaces and `rt_sb_finish` returns the block it has copied out of, so a
+  long run of `join`s reuses a handful of blocks.
+- `rep stosb` in `src/backend/x86_64/encode.rs`, used to clear a payload, and
+  `VirtualAlloc` in the Windows import table.
+- `a_large_collection_grows_the_heap_past_the_image` and
+  `the_heap_reuses_freed_builder_blocks` in `tests/native/main.rs` compare the
+  compiled programs with the interpreter in both optimiser modes.
+
+### Changed
+
+- `the_collection_arena_reports_exhaustion_honestly` is gone: the 16400-item
+  literal it built now runs and prints what the interpreter prints, and the
+  same test also covers a literal past the first grown chunk.
+- `src/runtime/collections.rs` no longer emits `rt_alloc`: allocation belongs
+  to `src/runtime/heap.rs`, and `collections::emit` takes no arena offsets.
+- `rt_items_range_int` keeps its 16384-element cap, now documented as keeping
+  the descriptor size from wrapping instead of as an arena limit.
+
+- Destructuring (`[a, b] = value`, also `(a, b) = value`) in compiled
+  programs. The value is evaluated once, then each name takes its item in
+  order: a list gives every name its element kind, and a tuple gives each name
+  its own position's kind, so `[n, s] = (1, "x")` types both names. A name
+  that already exists keeps its binding -- it is the interpreter's assignment,
+  not a fresh declaration -- and a name read afterwards is typed from the item
+  it was given.
+- A count the build cannot know is checked when the program runs: the native
+  runtime writes the interpreter's `E155` with the statement's line and both
+  numbers and exits 1 (`rt_panic_destructure_count` in
+  `src/runtime/collections.rs`). A value that is statically not a list or a
+  tuple is the interpreter's `E154`, refused at build time; a tuple whose
+  length is already known to disagree is its `E155`.
+- `tests/native/fixtures/destructure.akk` compares both optimiser modes with
+  the interpreter: a list, a tuple, names that already exist, a `?:` result,
+  a parameter's collection, a tuple returned through a binding, a nested list
+  read through one of the names, mixed int/string tuple positions and the
+  Myanmar spelling. `destructure_count.akk` pins the run-time `E155` message
+  byte for byte (line included; the interpreter then adds a caret block
+  quoting the source, which a compiled program does not print because it
+  carries no source text at run time), and the analyzer's `E154`/`E155`
+  refusals have unit tests.
+
+### Changed
+
+- Version bumped to `3.1.9-alpha.3`.
+- The `destructure_forms` parity fixture now matches instead of being refused
+  by the IR (`E176`): destructuring is lowered to a MIR instruction of its own
+  (`MirInst::Destructure`) rather than an opaque statement.
+- `E154`/`E155` moved to `src/shared/errors.rs`, so the interpreter, the VM
+  and the native build spell a destructuring failure the same way.
+- Constant folding records every name a destructuring writes, so `x = 0;`
+  before `[x, y] = ...` no longer folds a later read of `x` to its old value.
+
+## 3.1.8-alpha.3
+
+### Added
+
+- `join(xs, sep)` in compiled programs now accepts a collection of
+  collections. An element that is itself a list, tuple, set or dict is spelled
+  with the interpreter's printed form -- brackets, strings quoted inside the
+  collection, `, ` between elements and `key: value` for a dict -- so
+  `join([[1, 2], [3]], ";")` is `[1, 2];[3]`, `join([(1, 2), (3, 4)], " / ")`
+  is `(1, 2) / (3, 4)` and a dict element keeps its `{"a": 1}` form. A
+  heterogeneous collection joins too: each element is spelled by its stored tag.
+- A string builder in the native runtime (`rt_sb_init`, `rt_sb_append`,
+  `rt_sb_finish` in `src/runtime/string.rs`): a block in the collection arena
+  that doubles and copies when full, and copies once more into a string of the
+  exact length at the end. `join` uses it, so building a long result no longer
+  allocates a fresh string per piece (the old `rt_concat_str` chain was
+  quadratic), and a run that outgrows the 256 KiB arena still reports the
+  documented `E177` and exits 1.
+- `tests/native/fixtures/join_split.akk` gains nested joins in both optimiser
+  modes: lists of lists, tuples, sets and dicts, floats and bools, an empty
+  nested collection and a three-level list.
+
+### Changed
+
+- Version bumped to `3.1.8-alpha.3`.
+- The `join_of_collections` `E177` refusal is gone, and with it the last
+  run-time-only `E177` limit other than arena exhaustion: the
+  `native_only_limits_end_with_a_documented_e177` test is removed because the
+  program it built now runs and prints the interpreter's answer.
+
+## 3.1.7-alpha.3
+
+### Added
+
+- `lower(text)` in compiled programs: the text with every scalar replaced by
+  its Unicode lowercase mapping, which is the interpreter's
+  `str::to_lowercase`, including the one contextual rule Unicode's case data
+  has. A word-final capital sigma becomes a final sigma (`ΑΣ` is `ας`) and one
+  inside a word stays `σ` (`ΑΣΑ` is `ασα`), decided from the text around it: a
+  cased scalar before it, case-ignorable scalars in between, and no cased
+  scalar after the ignorables. So `1Σ` is `1σ`, a sigma followed only by a
+  combining mark still ends the word, and `ΐ`/`İ` keep their multi-scalar
+  mappings while `ß` and Myanmar are unchanged. The mapping table is generated
+  at build time from the host's `char::to_lowercase`; `σ` and `ς` are both two
+  bytes, so the length walk needs no context and `rt_lower_str` copies exactly
+  the bytes it sized.
+- The `Cased` and `Case_Ignorable` ranges the rule needs are generated from the
+  host's own `str::to_lowercase` by a test that regenerates
+  `src/runtime/case_table.rs` (`AKKHARA_DUMP_CASE_TABLE=1`) and fails when the
+  checked-in table is stale, so the runtime cannot drift from the interpreter.
+- `tests/native/fixtures/lower.akk` compares both optimiser modes with the
+  interpreter: ASCII, Greek word-final and in-word sigmas, Cyrillic, `İ`, `ß`,
+  Myanmar, a binding, a parameter, a list element and a join, plus
+  `lower_arity`/`lower_of_int` pinning the `E110` refusals.
+
+### Changed
+
+- Version bumped to `3.1.7-alpha.3`.
+- The `E177` summary now names `lower`.
+- The `lower_text` `E177` refusal is gone. `eng_builtin` now refuses at its
+  catch clause for `E111`, which the runtime's square root writes and exits
+  instead of raising, so parity stays at match 16 / refuse 42.
+
+## 3.1.6-alpha.3
+
+### Added
+
+- Grapheme-cluster text in compiled programs. `len(text)`, `text[i]`, `slice`,
+  `reverse`, `enumerate`, `split(text, "")` and the new `find`/`index_of` count
+  and cut by character, so `len("မြန်မာ")` is 3, `"မြန်မာ"[1]` is `န်`,
+  `slice("မြန်မာ", 1, 3)` is `န်မာ`, `reverse("မြန်မာ")` is `မာန်မြ` and
+  `find("မြန်မာ", "မာ")` is 2, exactly as the interpreter answers. This works
+  for a literal and for a text that only arrives at run time.
+- The rules are the interpreter's own, generated rather than typed:
+  `src/runtime/text.rs` holds a class table and packed transition rows probed at
+  build time from the host's `unicode-segmentation` (Unicode 16, GB9c), plus the
+  interpreter's Myanmar overlay. `rt_cluster_walk` applies them,
+  `rt_cluster_scan` keeps the interpreter's ASCII fast path, and
+  `rt_clusters_list` reuses the list routines, so `E049` and `E110` read the
+  same as before (`E049` still carries the source line). `split(text, "")` at
+  run time no longer ends with `E177`; it answers the cluster list.
+
+### Changed
+
+- Version bumped to `3.1.6-alpha.3`.
+- The `E177` summary now names `find`/`index_of`.
+- `lower(text)` is still refused on purpose: a final sigma depends on the
+  word's context.
+
+## 3.1.5-alpha.3
+
+### Added
+
+- `upper(text)` in compiled programs: the text with every scalar replaced by
+  its Unicode uppercase mapping, which is the interpreter's
+  `str::to_uppercase`. The mapping is generated at build time from the host's
+  own `char::to_uppercase` and written to the constant pool as sorted 16-byte
+  records (code point, mapped length, mapped bytes); `rt_upper_char` halves the
+  range for each scalar and `rt_upper_str` walks the text twice -- once for the
+  exact length, once to copy -- so a mapping that is longer than its input
+  (`ß` to `SS`) or that grows past one scalar (a Greek `ΐ`) answers exactly as
+  the interpreter does, with no bound ever assumed. Myanmar, having no case, is
+  unchanged, and an empty text is the empty string. `lower` stays refused by
+  its own `E177`: `str::to_lowercase` turns a word-final capital sigma into a
+  final sigma (`ΑΣ` is `ας`), which needs the word's context.
+  `tests/native/fixtures/upper.akk` covers both optimiser modes, and
+  `upper_arity`/`upper_of_int` pin the `E110` refusals while `lower_text` pins
+  the refusal.
+
+### Changed
+
+- Version bumped to `3.1.5-alpha.3`.
+- The `E177` summary now names `upper`.
+
 ## 3.1.4-alpha.3
 
 ### Added
 
+- `upper(text)` in compiled programs: the text with every scalar replaced by
+  its Unicode uppercase mapping, which is the interpreter's
+  `str::to_uppercase`. The mapping is generated at build time from the host's
+  own `char::to_uppercase` and written to the constant pool as sorted records
+  (code point, mapped bytes); `rt_upper_char` halves the range for each scalar
+  and `rt_upper_str` walks the text twice -- once for the exact length, once to
+  copy -- so a mapping that is longer than its input (`ß` to `SS`) or that
+  grows past one scalar (a Greek `ΐ`) answers exactly as the interpreter does,
+  with no bound ever assumed. Myanmar, having no case, is unchanged. `lower`
+  stays refused by its own `E177`: `str::to_lowercase` turns a word-final
+  capital sigma into a final sigma (`ΑΣ` is `ας`), which needs the word's
+  context. `tests/native/fixtures/upper.akk` covers both optimiser modes, and
+  `upper_arity`/`upper_of_int` pin the `E110` refusals while `lower_text` pins
+  the refusal.
 - `trim(text)` in compiled programs: the text without the Unicode whitespace at
   either end, which is the interpreter's `str::trim`. The runtime walks the
   UTF-8 forwards and backwards one scalar at a time through `rt_trim_str`, and

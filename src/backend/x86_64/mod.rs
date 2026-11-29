@@ -64,7 +64,11 @@
 //! drops the Unicode whitespace at either end: the runtime's `rt_trim_str`
 //! walks the UTF-8 backwards and forwards and `rt_ws_len` recognises the
 //! scalars `char::is_whitespace` names, so the interpreter's `str::trim` is
-//! reproduced exactly and a Myanmar syllable is never cut. Text reverse, a
+//! reproduced exactly and a Myanmar syllable is never cut. `lower(text)` is
+//! that runtime's mapping table again, with Unicode's `Final_Sigma` rule: a
+//! word-final capital sigma becomes `ς` and one inside a word stays `σ`, which
+//! `rt_lower_str` decides from the scalars around each sigma, so `ΑΣ` is `ας`
+//! exactly as `str::to_lowercase` answers. Text reverse, a
 //! `push` whose value does not fit the list's element shape, a sort of any
 //! other element kind, and a slice of text (its characters need the Unicode
 //! tables) are refused rather than guessed. Anything else -- a closure, a class -- is refused with `E177`,
@@ -117,6 +121,15 @@ pub(crate) enum Kind {
     /// compared, copied, lengthened and written into, but an element read out
     /// of it has no static kind and is refused where it is read.
     Dynamic,
+    /// `null`: the one kind that is nothing but its tag. Its word is zero, so
+    /// it compares equal to another `null` and to nothing else -- and a
+    /// comparison against a float is answered from the kinds, because `0.0`
+    /// keeps the same zero word.
+    Null,
+    /// A function value: the address of a routine, or of a closure descriptor
+    /// whose first word is that address. Which routines a value may hold is
+    /// tracked beside the kind, so a call's arity and result are known.
+    Fn,
 }
 
 impl Kind {
@@ -191,8 +204,17 @@ pub(crate) enum Builtin {
     Replace,
     /// `enumerate`: one `(index, value)` tuple per element, as a list.
     Enumerate,
+    /// `find`/`index_of`: the cluster index of the first occurrence of one
+    /// text in another, or -1.
+    Find,
     /// `trim`: text without its leading and trailing Unicode whitespace.
     Trim,
+    /// `upper`: text with every scalar replaced by its Unicode uppercase
+    /// mapping (`str::to_uppercase`).
+    Upper,
+    /// `lower(text)` -- text with every scalar's lowercase mapping, with the
+    /// `Final_Sigma` rule applied to a capital sigma.
+    Lower,
 }
 
 /// The builtin called `name`, if the slice emits it. A user function of the
@@ -226,7 +248,10 @@ pub(crate) fn builtin(name: &str) -> Option<Builtin> {
         "ends_with" => Some(Builtin::EndsWith),
         "replace" => Some(Builtin::Replace),
         "enumerate" => Some(Builtin::Enumerate),
+        "find" | "index_of" => Some(Builtin::Find),
         "trim" => Some(Builtin::Trim),
+        "upper" => Some(Builtin::Upper),
+        "lower" => Some(Builtin::Lower),
         _ => None,
     }
 }
@@ -269,6 +294,18 @@ pub(crate) struct Typed {
     /// nothing is settled yet.
     pub(crate) elems: HashMap<Temp, Shape>,
     pub(crate) var_elems: HashMap<VarId, Shape>,
+    /// Which routines each temporary's function value may be. A set, because
+    /// one call site can pass two different lambdas to the same parameter.
+    pub(crate) fns: HashMap<Temp, std::collections::BTreeSet<usize>>,
+    /// The same, for a binding.
+    pub(crate) var_fns: HashMap<VarId, std::collections::BTreeSet<usize>>,
+    /// What callers have passed for each parameter's function value.
+    learned_fns: Vec<Option<std::collections::BTreeSet<usize>>>,
+    /// Which routines a returned function value may be.
+    pub(crate) result_fns: std::collections::BTreeSet<usize>,
+    /// Resolved once the fixpoint has settled, for the code generator.
+    pub(crate) fn_shapes: HashMap<Temp, FnShape>,
+    pub(crate) var_fn_shapes: HashMap<VarId, FnShape>,
     /// What callers have told each parameter, while the fixpoint runs.
     learned: Vec<Option<Kind>>,
     /// The element shape callers have told each parameter, while the fixpoint
@@ -293,6 +330,29 @@ pub(crate) struct Typed {
 pub(crate) struct TypedProgram {
     pub(crate) functions: Vec<Typed>,
     pub(crate) names: Vec<String>,
+    /// How many parameters and captures each routine takes, by index.
+    pub(crate) fn_meta: Vec<FnMeta>,
+    /// The libraries the program imported, with their aliases, so a library
+    /// call's name is resolved the way the interpreter resolves it.
+    pub(crate) libraries: Vec<(String, Option<String>)>,
+}
+
+/// What every call of a routine has to get right, whatever value it arrives
+/// through.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FnMeta {
+    pub(crate) arity: usize,
+    pub(crate) captures: usize,
+}
+
+/// A function value's calling convention, resolved once the results have
+/// settled: what a `CallValue` has to check and what it produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FnShape {
+    pub(crate) arity: usize,
+    pub(crate) captures: usize,
+    /// `Some` when the routine returns a value.
+    pub(crate) result: Option<Kind>,
 }
 
 impl TypedProgram {
@@ -318,6 +378,8 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
         MirInst::ToStr { .. } => "str()",
         MirInst::StoreIndex { .. } => "a store into an element",
         MirInst::StoreField { .. } => "a store into a field",
+        MirInst::Destructure { .. } => "a destructuring assignment",
+        MirInst::CallValue { .. } => "a call through a value",
         MirInst::Call { .. }
         | MirInst::Binary { .. }
         | MirInst::Compare { .. }
@@ -386,20 +448,102 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             raised.extend(codes);
         }
     }
+    // A run-time panic is a pending error too, so a clause may name the code
+    // the runtime raises for a call this program makes: `sqrt` of a negative
+    // number is `E111` and `pop` of an empty list is `E110`. A user function
+    // of the same name shadows the builtin, so it raises neither.
+    let user_functions: HashSet<&str> = program
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .collect();
+    for instruction in program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.insts)
+    {
+        if let MirInst::Call { name, .. } = instruction {
+            if user_functions.contains(name.as_str()) {
+                continue;
+            }
+            match builtin(name) {
+                Some(Builtin::Sqrt) => {
+                    raised.insert("E111");
+                }
+                Some(Builtin::Pop) => {
+                    raised.insert("E110");
+                }
+                _ => {}
+            }
+        }
+        // A compiled library function raises too: `ကျပ်ကျန်း ၏ ကိန်း` with an
+        // empty range is `E064`, and `တန်ဖိုး` of an empty collection is
+        // `E091`, so a clause may name either.
+        if let MirInst::LibCall { lib, func, .. } = instruction {
+            if let Some(canonical) = crate::stdlib::resolve_library(lib, &program.libraries) {
+                if let Some((name, _)) = crate::stdlib::native_library_function(canonical, func) {
+                    match name {
+                        "int" => {
+                            raised.insert("E064");
+                        }
+                        // `ဒဿမ` with an empty range is `E065`.
+                        "float" => {
+                            raised.insert("E065");
+                        }
+                        "value" => {
+                            raised.insert("E091");
+                        }
+                        // `စောင့်` refuses a negative or non-finite amount.
+                        "wait" => {
+                            raised.insert("E061");
+                        }
+                        // A function has no JSON form.
+                        "stringify" | "pretty" => {
+                            raised.insert("E133");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     let functions = program
         .functions
         .iter()
         .map(|function| Typed {
             learned: vec![None; function.params.len()],
             learned_elems: vec![None; function.params.len()],
+            learned_fns: vec![None; function.params.len()],
             param_vars: function.params.clone(),
             ..Typed::default()
         })
         .collect();
-    let mut typed = TypedProgram { functions, names };
+    let fn_meta: Vec<FnMeta> = program
+        .functions
+        .iter()
+        .map(|function| FnMeta {
+            arity: function.params.len(),
+            captures: function.captures.len(),
+        })
+        .collect();
+    let mut typed = TypedProgram {
+        functions,
+        names,
+        fn_meta,
+        libraries: program.libraries.clone(),
+    };
     for (index, function) in program.functions.iter().enumerate() {
+        // The interpreter has one shared environment, not lexical capture: a
+        // captured name is looked up when the lambda runs, so two closures made
+        // by one function alias the same binding (`adder(5)` then `adder(9)`
+        // both read 5 afterwards) and a returned local is gone (`E030`). A
+        // compiled copy would answer differently, so capture is refused until
+        // that model is reproduced exactly.
         if !function.captures.is_empty() {
-            return Err(unsupported("a closure (`fn` that captures a variable)"));
+            return Err(unsupported(
+                "a lambda that closes over a binding (the interpreter shares one binding, so a copy could differ)",
+            ));
         }
         if index == 0 && !function.params.is_empty() {
             return Err(unsupported("a `<main>` with parameters"));
@@ -416,10 +560,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             for instruction in &block.insts {
                 if matches!(
                     instruction,
-                    MirInst::LibCall { .. }
-                        | MirInst::Field { .. }
-                        | MirInst::IsType { .. }
-                        | MirInst::StoreField { .. }
+                    MirInst::Field { .. } | MirInst::IsType { .. } | MirInst::StoreField { .. }
                 ) {
                     return Err(unsupported(name_instruction(instruction)));
                 }
@@ -470,6 +611,17 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                                 }
                                 result.result = Some(kind);
                                 changed = true;
+                            }
+                        }
+                        // A returned function value carries its routines to
+                        // the caller, so `add5 = adder(5)` can be called.
+                        if kind_of(value, &typed.functions[index]) == Some(Kind::Fn) {
+                            if let Some(set) = fn_set(value, &typed.functions[index]) {
+                                let before = typed.functions[index].result_fns.len();
+                                typed.functions[index].result_fns.extend(set);
+                                if typed.functions[index].result_fns.len() != before {
+                                    changed = true;
+                                }
                             }
                         }
                         // A returned collection's element shape is what a
@@ -528,6 +680,50 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         if !default_numbers(program, &mut typed) {
             break;
         }
+    }
+
+    // A call through a value whose routine returns nothing has no value to
+    // give: the interpreter reports `E114`, so a compiled program refuses the
+    // shape instead of handing back whatever the routine left in a register.
+    for (index, function) in program.functions.iter().enumerate() {
+        for block in &function.blocks {
+            for instruction in &block.insts {
+                if let MirInst::CallValue { callee, .. } = instruction {
+                    if let Some(set) = fn_set(callee, &typed.functions[index]) {
+                        if fn_shape(&typed, &set)?.result.is_none() {
+                            return Err(unsupported(
+                                "a call through a value whose body yields nothing",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Each function value's set of routines becomes the calling convention the
+    // code generator emits, now that every result has settled.
+    for index in 0..typed.functions.len() {
+        let sets: Vec<(Temp, std::collections::BTreeSet<usize>)> = typed.functions[index]
+            .fns
+            .iter()
+            .map(|(temp, set)| (*temp, set.clone()))
+            .collect();
+        let mut shapes = Vec::with_capacity(sets.len());
+        for (temp, set) in sets {
+            shapes.push((temp, fn_shape(&typed, &set)?));
+        }
+        let var_sets: Vec<(VarId, std::collections::BTreeSet<usize>)> = typed.functions[index]
+            .var_fns
+            .iter()
+            .map(|(var, set)| (*var, set.clone()))
+            .collect();
+        let mut var_shapes = Vec::with_capacity(var_sets.len());
+        for (var, set) in var_sets {
+            var_shapes.push((var, fn_shape(&typed, &set)?));
+        }
+        typed.functions[index].fn_shapes = shapes.into_iter().collect();
+        typed.functions[index].var_fn_shapes = var_shapes.into_iter().collect();
     }
 
     // Every parameter and every value the generated code will read has to have
@@ -626,7 +822,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         && !raised.contains(identity.as_str())
                     {
                         return Err(unsupported(&format!(
-                            "a catch clause for `{}` (a compiled program can only catch an error it raises itself)",
+                            "a catch clause for `{}` (this program never produces that error)",
                             identity
                         )));
                     }
@@ -638,7 +834,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         continue;
                     }
                     match operand {
-                        Operand::Const(Const::Null) => return Err(unsupported("null")),
                         Operand::Const(_) => {}
                         Operand::Temp(temp) => {
                             if !typed_fn.temps.contains_key(temp) {
@@ -659,7 +854,8 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         Operand::Name(name) => {
                             return Err(unsupported(&format!("the run-time name \"{}\"", name)))
                         }
-                        Operand::Fn(_) => return Err(unsupported("a function value")),
+                        // A function literal is typed by its own index.
+                        Operand::Fn(_) => {}
                     }
                 }
             }
@@ -728,6 +924,32 @@ fn set_callee_param(
         Some(_) => Ok(false),
         None => {
             *slot = Some(kind);
+            Ok(true)
+        }
+    }
+}
+
+fn set_callee_param_fns(
+    program: &mut TypedProgram,
+    typed: &mut Typed,
+    callee: usize,
+    index: usize,
+    position: usize,
+    set: &std::collections::BTreeSet<usize>,
+) -> Result<bool, String> {
+    let slot = if callee == index {
+        &mut typed.learned_fns[position]
+    } else {
+        &mut program.functions[callee].learned_fns[position]
+    };
+    match slot {
+        Some(existing) => {
+            let before = existing.len();
+            existing.extend(set.iter().copied());
+            Ok(existing.len() != before)
+        }
+        None => {
+            *slot = Some(set.clone());
             Ok(true)
         }
     }
@@ -902,6 +1124,19 @@ fn default_numbers(program: &MirProgram, typed: &mut TypedProgram) -> bool {
                     changed = true;
                 }
             }
+            if let Some(set) = typed.functions[index]
+                .learned_fns
+                .get(position)
+                .cloned()
+                .flatten()
+            {
+                let entry = typed.functions[index].var_fns.entry(*param).or_default();
+                let before = entry.len();
+                entry.extend(set);
+                if entry.len() != before {
+                    changed = true;
+                }
+            }
             // A collection's element shape travels the same way as its kind:
             // what a caller passes describes the parameter's elements, so the
             // body's reads through them are typed on the next round.
@@ -1043,6 +1278,9 @@ fn learn_instruction(
             if let Some(kind) = kind_of(value, typed) {
                 changed |= learn_temp(&mut typed.temps, *dest, kind)?;
             }
+            if let Some(set) = fn_set(value, typed) {
+                changed |= learn_fn(&Operand::Temp(*dest), &set, typed)?;
+            }
             // The other direction: a destination that is already used as an
             // int says the value moved into it is an int.
             if let Some(kind) = typed.temps.get(dest).copied() {
@@ -1115,6 +1353,12 @@ fn learn_instruction(
             let ordered = !matches!(op.as_str(), "==" | "!=");
             let left = kind_of(lhs, typed);
             let right = kind_of(rhs, typed);
+            if left == Some(Kind::Fn) || right == Some(Kind::Fn) {
+                // Two routines are the same only if they are the same code,
+                // which the interpreter never says; refuse instead of comparing
+                // addresses that no program can see.
+                return Err(unsupported("comparing a function value"));
+            }
             if left.into_iter().chain(right).any(Kind::is_collection) {
                 // `==`/`!=` compare the printed forms, which the runtime does
                 // structurally over the descriptors. Ordering a collection is
@@ -1139,7 +1383,18 @@ fn learn_instruction(
                     }
                 }
             } else if let (Some(left), Some(right)) = (left, right) {
-                if left != right && !(left.is_number() && right.is_number()) {
+                // `null` is equal to a `null` and to nothing else, whatever
+                // the other side holds, so it is the one kind that need not
+                // agree with its partner. A value read out of a mixed
+                // collection is the exception: it may itself be `null`, which
+                // only the run time could tell.
+                let null_pair = (left == Kind::Null) != (right == Kind::Null);
+                if null_pair && (left == Kind::Dynamic || right == Kind::Dynamic) {
+                    return Err(unsupported(
+                        "comparing a value read out of a mixed collection with null",
+                    ));
+                }
+                if left != right && !(left.is_number() && right.is_number()) && !null_pair {
                     return Err(unsupported(&format!(
                         "comparing a {} with a {}",
                         left.name(),
@@ -1147,8 +1402,13 @@ fn learn_instruction(
                     )));
                 }
             } else if let Some(kind) = left.or(right) {
-                changed |= learn_operand(lhs, kind, typed)?;
-                changed |= learn_operand(rhs, kind, typed)?;
+                // A `null` beside an unknown operand says nothing about it:
+                // leaving it unknown refuses the program where it is read,
+                // instead of typing it `null` and refusing an int use later.
+                if kind != Kind::Null {
+                    changed |= learn_operand(lhs, kind, typed)?;
+                    changed |= learn_operand(rhs, kind, typed)?;
+                }
             }
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
         }
@@ -1227,6 +1487,9 @@ fn learn_instruction(
                     }
                 }
             }
+            if let Some(set) = fn_set(value, typed) {
+                changed |= learn_fn(&Operand::Var(*var), &set, typed)?;
+            }
         }
         MirInst::Call { dest, name, args } => {
             let Some(callee) = program.index_of(name) else {
@@ -1259,6 +1522,9 @@ fn learn_instruction(
                 if let Some(kind) = kind_of(arg, typed) {
                     changed |=
                         set_callee_param(program, typed, callee, index, position, kind, name)?;
+                }
+                if let Some(set) = fn_set(arg, typed) {
+                    changed |= set_callee_param_fns(program, typed, callee, index, position, &set)?;
                 }
                 // The other direction: a parameter that is already used as an
                 // int types the argument passed to it.
@@ -1372,6 +1638,210 @@ fn learn_instruction(
             let values = value_shape.unwrap_or(Shape::Unsettled);
             changed |= learn_collection(*dest, Shape::Dict(Box::new(values)), typed)?;
         }
+        // `<lib> ၏ <fn>(args)`: a call into a compiled library. The library
+        // name is resolved through the program's imports, so the alias a `use`
+        // named works too, and the result's kind comes from the function:
+        // `ကျပ်ကျန်း ၏ ကိန်း` is an int, `တန်ဖိုး` whatever the collection holds.
+        MirInst::LibCall {
+            dest,
+            lib,
+            func,
+            args,
+        } => {
+            let Some(canonical) = crate::stdlib::resolve_library(lib, &program.libraries) else {
+                return Err(unsupported(&format!(
+                    "a library call to \"{lib}\" (that library is not imported in this file)"
+                )));
+            };
+            let Some((name, arity)) = crate::stdlib::native_library_function(canonical, func)
+            else {
+                return Err(unsupported(&format!(
+                    "a library call to \"{canonical}\" ၏ \"{func}\""
+                )));
+            };
+            if args.len() != arity {
+                return Err(unsupported(&format!(
+                    "a library call to \"{func}\" with {} argument(s)",
+                    args.len()
+                )));
+            }
+            match name {
+                "int" => {
+                    changed |= learn_operand(&args[0], Kind::Int, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Int, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+                }
+                // `ဒဿမ` reads both ends through the interpreter's `as_f64`,
+                // so an int and a float are both accepted and the answer is
+                // always a float.
+                "float" => {
+                    for arg in args.iter() {
+                        if let Some(kind) = kind_of(arg, typed) {
+                            if !kind.is_number() {
+                                return Err(unsupported(&format!(
+                                    "a library call to \"ဒဿမ\" with a {} (it wants a number)",
+                                    kind.name()
+                                )));
+                            }
+                        }
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Float)?;
+                }
+                "value" => {
+                    let kind = match kind_of(&args[0], typed) {
+                        Some(Kind::Str) => Some(Kind::Str),
+                        Some(kind) if kind.is_collection() => {
+                            let element = elems_of(&args[0], typed).map(|shape| shape.step(None));
+                            match element {
+                                // A collection whose elements differ keeps a tag
+                                // per element, which this call answers as a word:
+                                // a read that needs the tag is refused, as it is
+                                // for `str` and arithmetic.
+                                Some(element) if element.is_mixed() => {
+                                    return Err(unsupported(
+                                        "a library call to \"တန်ဖိုး\" with a collection whose element kind varies",
+                                    ))
+                                }
+                                Some(element) if !element.is_unknown() => Some(element.kind()),
+                                // Nothing describes the elements, so the
+                                // picked value would have no kind to compile:
+                                // an empty or never-written collection.
+                                Some(_) | None => {
+                                    return Err(unsupported(
+                                        "a library call to \"တန်ဖိုး\" with a collection whose element kind is not settled",
+                                    ))
+                                }
+                            }
+                        }
+                        Some(other) => {
+                            return Err(unsupported(&format!(
+                                "a library call to \"တန်ဖိုး\" with a {} (it wants a list, tuple, set or text)",
+                                other.name()
+                            )))
+                        }
+                        None => None,
+                    };
+                    if let Some(kind) = kind {
+                        changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+                    }
+                }
+                // `အချိန် ၏ ယခု`: whole seconds since the Unix epoch.
+                "now" => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+                }
+                // `စောင့်` answers nothing; a use of its value is refused where
+                // it is read, as the interpreter's `E117` does.
+                "wait" => {}
+                "stringify" | "pretty" => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
+                }
+                // `json.get`: the member's kind, which has to agree with the
+                // default's so the answer has one static kind; a container that
+                // is not a dict answers the default.
+                "get" => {
+                    if let Some(kind) = kind_of(&args[1], typed) {
+                        if kind != Kind::Str {
+                            return Err(unsupported(&format!(
+                                "a library call to \"json.get\" with a {} key (it wants text)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                    let default_kind = kind_of(&args[2], typed);
+                    match kind_of(&args[0], typed) {
+                        Some(Kind::Dict) => {
+                            let element = elems_of(&args[0], typed).map(|shape| shape.step(None));
+                            match element {
+                                // The member kinds differ, so the answer has no
+                                // static kind: it is a dynamic value, the pair
+                                // the dict stores. Printing or writing it as
+                                // JSON works; a read that needs a kind is
+                                // refused where it happens.
+                                Some(element) if element.is_mixed() => {
+                                    match default_kind {
+                                        Some(Kind::Dynamic) | None => {
+                                            return Err(unsupported(
+                                                "a library call to \"json.get\" whose default kind is not settled",
+                                            ))
+                                        }
+                                        Some(_) => {
+                                            changed |= learn_temp(
+                                                &mut typed.temps,
+                                                *dest,
+                                                Kind::Dynamic,
+                                            )?;
+                                        }
+                                    }
+                                }
+                                Some(element) if !element.is_unknown() => {
+                                    let kind = element.kind();
+                                    match default_kind {
+                                        Some(Kind::Dynamic) | None => {
+                                            return Err(unsupported(
+                                                "a library call to \"json.get\" whose default kind is not settled",
+                                            ))
+                                        }
+                                        // The default is only the answer when the
+                                        // key is missing, so a different kind is
+                                        // fine: the answer is then the pair the
+                                        // dict holds (or a pair around the
+                                        // default), and printing or writing it
+                                        // as JSON works.
+                                        Some(default) if default != kind => {
+                                            changed |=
+                                                learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                                        }
+                                        Some(_) => {
+                                            changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+                                        }
+                                    }
+                                }
+                                // No member shape is settled: the dict holds
+                                // nothing the compiler can see, so the lookup
+                                // answers the default and its kind can be the
+                                // answer's kind.
+                                Some(_) => match default_kind {
+                                    Some(Kind::Dynamic) | None => {
+                                        return Err(unsupported(
+                                            "a library call to \"json.get\" whose default kind is not settled",
+                                        ))
+                                    }
+                                    Some(kind) => {
+                                        changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+                                    }
+                                },
+                                None => {
+                                    return Err(unsupported(
+                                        "a library call to \"json.get\" whose container kind is not settled",
+                                    ))
+                                }
+                            }
+                        }
+                        Some(_) => {
+                            if let Some(kind) = default_kind {
+                                changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+                            }
+                        }
+                        None => return Err(unsupported(
+                            "a library call to \"json.get\" whose container kind is not settled",
+                        )),
+                    }
+                }
+                // `json.parse` of a known text: the compiler reads it with the
+                // interpreter's own parser, so the tree and its kinds are the
+                // ones an interpreting run would build.
+                "parse" => {
+                    let Operand::Const(Const::Str(text)) = &args[0] else {
+                        return Err(unsupported(
+                            "`json.parse` of text that is not a known constant (the run-time parser is not in the slice)",
+                        ));
+                    };
+                    let tree = crate::stdlib::json::parse(text).map_err(json_parse_error)?;
+                    changed |= learn_collection(*dest, json_shape(&tree), typed)?;
+                }
+                other => return Err(unsupported(&format!("a library call to \"{other}\""))),
+            }
+        }
         MirInst::Index {
             dest,
             base,
@@ -1393,7 +1863,13 @@ fn learn_instruction(
                     changed |= learn_operand(index, Kind::Str, typed)?;
                     changed |= learn_indexed(*dest, base, index, typed)?;
                 }
-                Some(Kind::Str) => return Err(unsupported("an index into a string")),
+                // A text indexes by cluster: `s[i]` is the i-th character, so
+                // `မြန်မာ` is `မြ`, `န်` and `မာ` rather than six scalars. The
+                // runtime builds the cluster list and reads it like any list.
+                Some(Kind::Str) => {
+                    changed |= learn_operand(index, Kind::Int, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
+                }
                 Some(other) => {
                     return Err(unsupported(&format!("an index into a {}", other.name())))
                 }
@@ -1405,7 +1881,9 @@ fn learn_instruction(
         // rendered into a buffer, so that is refused by name.
         MirInst::ToStr { dest, value } => {
             match kind_of(value, typed) {
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str) => {}
+                // `str(null)` is the text `null`, the interpreter's
+                // `display` of it.
+                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null) => {}
                 Some(other) => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
                 None => {}
             }
@@ -1415,10 +1893,68 @@ fn learn_instruction(
             Some(kind) if kind.is_collection() => {
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
             }
-            Some(Kind::Str) => return Err(unsupported("len() of a string")),
+            // A text's length is its cluster count, which the runtime builds
+            // from the syllable rules.
+            Some(Kind::Str) => {
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+            }
             Some(other) => return Err(unsupported(&format!("len() of a {}", other.name()))),
             None => {}
         },
+        // `[a, b] = value`: one binding per item. The value has to be a list
+        // or a tuple, so its items are the shape's elements -- a tuple keeps
+        // one shape per position, which is what lets `[n, s] = (1, "x")`
+        // type both names. Anything else is the interpreter's `E154`, and a
+        // tuple whose length is already known to disagree is its `E155`.
+        MirInst::Destructure { names, value, line } => {
+            let Some(shape) = shape_of(value, typed) else {
+                // Nothing describes the value yet -- a parameter's shape
+                // arrives from its call sites on a later round.
+                return Ok(changed);
+            };
+            let positions: Vec<Shape> = match &shape {
+                Shape::Seq(Kind::List, inner) => vec![(**inner).clone(); names.len()],
+                Shape::Tuple(items) => {
+                    if items.len() != names.len() {
+                        return Err(crate::shared::errors::destructure_count_err(
+                            *line,
+                            names.len(),
+                            items.len(),
+                        ));
+                    }
+                    items.clone()
+                }
+                // An empty literal says nothing yet, so its names wait too.
+                Shape::Unsettled => return Ok(changed),
+                // A value that only carries its tag at run time cannot be
+                // promised to be a list or a tuple.
+                Shape::Mixed => return Err(unsupported(
+                    "a destructuring assignment of a value that only carries its tag at run time",
+                )),
+                other => {
+                    let kind = other.kind();
+                    if kind == Kind::Dynamic {
+                        return Err(unsupported(
+                            "a destructuring assignment of a value that only carries its tag at run time",
+                        ));
+                    }
+                    return Err(crate::shared::errors::destructure_not_collection_err(
+                        *line,
+                        kind.mm_name(),
+                    ));
+                }
+            };
+            for (var, position) in names.iter().zip(positions) {
+                // An element of more than one kind has no static kind, so a
+                // read of that name is refused where it happens -- the same
+                // rule every other heterogeneous read follows.
+                let kind = position.kind();
+                if kind == Kind::Dynamic {
+                    continue;
+                }
+                changed |= learn_var(&mut typed.vars, *var, kind)?;
+            }
+        }
         MirInst::StoreIndex {
             base,
             indices,
@@ -1476,7 +2012,11 @@ fn learn_instruction(
             Some(Kind::Dict) => {
                 changed |= learn_collection(*dest, Shape::list(Shape::Scalar(Kind::Str)), typed)?;
             }
-            Some(Kind::Str) => return Err(unsupported("iteration over a string")),
+            // A text iterates its clusters: the runtime turns them into a
+            // list of strings, which is exactly what the loop then walks.
+            Some(Kind::Str) => {
+                changed |= learn_collection(*dest, Shape::list(Shape::Scalar(Kind::Str)), typed)?;
+            }
             // The interpreter's auto-range: a numeric source walks the ints
             // `0, 1, ...` below it, so the loop variable is always an int.
             Some(Kind::Int | Kind::Float) => {
@@ -1485,13 +2025,51 @@ fn learn_instruction(
             Some(other) => return Err(unsupported(&format!("iteration over a {}", other.name()))),
             None => {}
         },
+        // `callee(args)` where the callee is a value. Its set of possible
+        // routines settles the arity the call must match and the kind it
+        // produces; every candidate has to agree, because one site has one
+        // calling convention.
+        MirInst::CallValue { dest, callee, args } => {
+            if kind_of(callee, typed).is_none() {
+                changed |= learn_operand(callee, Kind::Fn, typed)?;
+            }
+            let Some(set) = fn_set(callee, typed) else {
+                // Nothing says which function it holds yet; a later round may.
+                return Ok(changed);
+            };
+            let shape = fn_shape(program, &set)?;
+            if args.len() != shape.arity {
+                return Err(unsupported(&format!(
+                    "a call through a value with {} argument(s) where the function takes {}",
+                    args.len(),
+                    shape.arity
+                )));
+            }
+            if args.len() > MAX_ARGS {
+                return Err(unsupported(&format!(
+                    "a call with {} arguments (at most {} are supported)",
+                    args.len(),
+                    MAX_ARGS
+                )));
+            }
+            if let Some(kind) = shape.result {
+                changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+            }
+            if shape.result == Some(Kind::Fn) {
+                let mut fns = std::collections::BTreeSet::new();
+                for index in &set {
+                    fns.extend(program.functions[*index].result_fns.iter().copied());
+                }
+                if !fns.is_empty() {
+                    changed |= learn_fn(&Operand::Temp(*dest), &fns, typed)?;
+                }
+            }
+            return Ok(changed);
+        }
         other => {
             if matches!(
                 other,
-                MirInst::LibCall { .. }
-                    | MirInst::Field { .. }
-                    | MirInst::IsType { .. }
-                    | MirInst::StoreField { .. }
+                MirInst::Field { .. } | MirInst::IsType { .. } | MirInst::StoreField { .. }
             ) {
                 return Err(unsupported(name_instruction(other)));
             }
@@ -1572,6 +2150,27 @@ fn learn_builtin(
                 None => Ok(false),
             }
         }
+        // `upper` takes one text and answers a fresh text in which every
+        // scalar is replaced by its Unicode uppercase mapping -- the
+        // interpreter's `str::to_uppercase`. The runtime's table is generated
+        // from `char::to_uppercase` at build time, so a mapping that is longer
+        // than its input (`ß` to `SS`) is the interpreter's answer too.
+        // `lower` is the same table with the `Final_Sigma` rule: a word-final
+        // capital sigma becomes `ς`, which the runtime decides from the text
+        // around it, so `ΑΣ` is `ας` exactly as the interpreter answers.
+        Builtin::Upper | Builtin::Lower => {
+            if args.len() != 1 {
+                return Err(one_arg_error(name, args.len()));
+            }
+            match kind_of(&args[0], typed) {
+                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                Some(other) => Err(builtin_error(
+                    name,
+                    &format!("စာသား လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
+                )),
+                None => Ok(false),
+            }
+        }
         // `sqrt` takes one number and answers a float whatever the argument
         // is: the interpreter converts an int to a double and takes its root,
         // so `sqrt(16)` is `4.0` rather than `4`.
@@ -1594,7 +2193,9 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             match kind_of(&args[0], typed) {
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str) => {}
+                // `str(null)` is the text `null`, the interpreter's
+                // `display` of it.
+                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null) => {}
                 Some(other) => {
                     return Err(unsupported(&format!("a `{}` of a {}", name, other.name())))
                 }
@@ -1611,7 +2212,7 @@ fn learn_builtin(
             }
             match kind_of(&args[0], typed) {
                 Some(kind) if kind.is_collection() => learn_temp(&mut typed.temps, dest, Kind::Int),
-                Some(Kind::Str) => Err(unsupported("len() of a string")),
+                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(other) => Err(unsupported(&format!("len() of a {}", other.name()))),
                 None => Ok(false),
             }
@@ -1736,9 +2337,16 @@ fn learn_builtin(
                     changed |= learn_collection(dest, Shape::list(elements), typed)?;
                     Ok(changed)
                 }
-                Some(Kind::Str) => Err(unsupported(
-                    "slice of a string (its characters need the Unicode tables)",
-                )),
+                // A text slices by cluster, and the pieces are joined back
+                // into one string of exactly those characters.
+                Some(Kind::Str) => {
+                    let mut changed = false;
+                    for arg in &args[1..] {
+                        changed |= learn_operand(arg, Kind::Int, typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, dest, Kind::Str)?;
+                    Ok(changed)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -1801,11 +2409,9 @@ fn learn_builtin(
         // the separator between them, for a list, tuple or set. The
         // interpreter checks the separator first, so this does too, and its
         // `E110` for a first argument that is not a collection is kept word
-        // for word. An element that is itself a collection would need the
-        // interpreter's nested rendering, which the runtime has no string
-        // builder for, so such a collection is refused by name; a
-        // heterogeneous collection that hands the runtime one anyway ends in a
-        // documented `E177` instead of a wrong spelling.
+        // for word. An element that is itself a collection joins too: the
+        // runtime's string builder appends the interpreter's `repr` form, so a
+        // list of lists, tuples or dicts needs no special case here.
         Builtin::Join => {
             if args.len() != 2 {
                 return Err(builtin_error(
@@ -1832,15 +2438,6 @@ fn learn_builtin(
             }
             match kind_of(&args[0], typed) {
                 Some(Kind::List | Kind::Tuple | Kind::Set) => {
-                    let element = elems_of(&args[0], typed).map(|shape| shape.element());
-                    if let Some(element) = element {
-                        if element.kind().is_collection() {
-                            return Err(unsupported(&format!(
-                                "a `join` of a collection of {}",
-                                element.kind().mm_name()
-                            )));
-                        }
-                    }
                     learn_temp(&mut typed.temps, dest, Kind::Str)
                 }
                 // The runtime tag decides what the value is, so a value that
@@ -1963,9 +2560,13 @@ fn learn_builtin(
                     let pair = Shape::Tuple(vec![Shape::Scalar(Kind::Int), elements]);
                     learn_collection(dest, Shape::list(pair), typed)
                 }
-                Some(Kind::Str) => Err(unsupported(
-                    "enumerate of a string (its characters need the Unicode tables)",
-                )),
+                // A text enumerates its clusters, one `(index, cluster)`
+                // tuple each, like any other sequence.
+                Some(Kind::Str) => {
+                    let pair =
+                        Shape::Tuple(vec![Shape::Scalar(Kind::Int), Shape::Scalar(Kind::Str)]);
+                    learn_collection(dest, Shape::list(pair), typed)
+                }
                 Some(Kind::Dynamic) => Err(unsupported(
                     "an `enumerate` of a value whose kind is only known at run time",
                 )),
@@ -2157,15 +2758,40 @@ fn learn_builtin(
                     };
                     learn_collection(dest, shape, typed)
                 }
-                Some(Kind::Str) => Err(unsupported(
-                    "reverse of a string (its characters need the Unicode tables)",
-                )),
+                // A text reverses by cluster: `မာ` becomes `မာ` itself, not
+                // `ာမ` with the vowel sign in front.
+                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
                 Some(other) => Err(builtin_error(
                     name,
                     &reverse_value_needed_detail(other.mm_name()),
                 )),
                 None => Ok(false),
             }
+        }
+        // `find(text, needle)` answers in clusters, not bytes: the runtime
+        // finds the bytes and counts the clusters of the text before the hit,
+        // which is the number `s[i]` and `len` use. Both arguments have to be
+        // text, and the interpreter reports one `E110` sentence otherwise.
+        Builtin::Find => {
+            if args.len() != 2 {
+                return Err(builtin_error(
+                    name,
+                    &crate::shared::errors::two_args_needed_detail(args.len()),
+                ));
+            }
+            for arg in args {
+                match kind_of(arg, typed) {
+                    Some(Kind::Str) => {}
+                    Some(_) => {
+                        return Err(builtin_error(
+                            name,
+                            "ရှာဖွေမည့် စာသား နှင့် ရှာရမည့် စာသား နှစ်ခု လိုအပ်ပါသည်",
+                        ))
+                    }
+                    None => return Ok(false),
+                }
+            }
+            learn_temp(&mut typed.temps, dest, Kind::Int)
         }
         Builtin::Min | Builtin::Max => {
             if args.is_empty() {
@@ -2236,6 +2862,8 @@ impl Kind {
             Kind::Set => "set",
             Kind::Dict => "dict",
             Kind::Dynamic => "dynamic",
+            Kind::Null => "null",
+            Kind::Fn => "function",
         }
     }
 
@@ -2244,10 +2872,17 @@ impl Kind {
     /// because their word decides how to print them.
     pub(crate) fn tag(self) -> u64 {
         use crate::runtime::value::{
-            TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_SET, TAG_STR, TAG_TUPLE,
+            TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_SET, TAG_STR, TAG_TUPLE,
         };
         match self {
             Kind::Int => TAG_INT,
+            // `null` is the tag with no payload; the printer already writes
+            // `null` for it.
+            Kind::Null => TAG_NULL,
+            // A function value only reaches a collection if the analyzer let
+            // one through, which it does not: the tag is here for the dump and
+            // for a future object runtime.
+            Kind::Fn => crate::runtime::value::TAG_FUNCTION,
             Kind::Float => TAG_FLOAT,
             Kind::Bool => TAG_BOOL,
             Kind::Str => TAG_STR,
@@ -2275,6 +2910,8 @@ impl Kind {
             Kind::Set => "အုပ်စု",
             Kind::Dict => "အဘိဓာန်",
             Kind::Dynamic => "အမျိုးမျိုးသော တန်ဖိုး",
+            Kind::Null => "null",
+            Kind::Fn => "လုပ်ဆောင်ချက်",
         }
     }
 }
@@ -2526,6 +3163,41 @@ fn widen_shape(a: &Shape, b: &Shape) -> Shape {
     }
 }
 
+/// The interpreter's `E132` sentence without its line clause: a JSON text the
+/// compiler reads still names what went wrong and where.
+pub(crate) fn json_parse_error(e: crate::stdlib::json::ParseError) -> String {
+    format!("E132 JSON စာသားကို ဖတ်၍မရပါ - {} (အက္ခရာအမှတ် {})", e.what, e.at)
+}
+
+/// The shape of a parsed JSON constant, so the value's kind (and its elements')
+/// is known exactly where an interpreting run would know it from the values.
+fn json_shape(value: &crate::stdlib::json::Json) -> Shape {
+    use crate::stdlib::json::Json;
+    match value {
+        Json::Null => Shape::Scalar(Kind::Null),
+        Json::Bool(_) => Shape::Scalar(Kind::Bool),
+        Json::Int(_) => Shape::Scalar(Kind::Int),
+        Json::Float(_) => Shape::Scalar(Kind::Float),
+        Json::Str(_) => Shape::Scalar(Kind::Str),
+        Json::Arr(items) => {
+            let inner = items
+                .iter()
+                .map(json_shape)
+                .reduce(|a, b| widen_shape(&a, &b))
+                .unwrap_or(Shape::Unsettled);
+            Shape::list(inner)
+        }
+        Json::Obj(members) => {
+            let inner = members
+                .iter()
+                .map(|(_, member)| json_shape(member))
+                .reduce(|a, b| widen_shape(&a, &b))
+                .unwrap_or(Shape::Unsettled);
+            Shape::Dict(Box::new(inner))
+        }
+    }
+}
+
 /// Record that a collection operand holds `shape`, without contradicting a
 /// shape some other instruction already settled.
 fn learn_element(operand: &Operand, shape: Shape, typed: &mut Typed) {
@@ -2774,6 +3446,8 @@ fn kind_of(operand: &Operand, typed: &Typed) -> Option<Kind> {
         Operand::Const(Const::Float(_)) => Some(Kind::Float),
         Operand::Const(Const::Bool(_)) => Some(Kind::Bool),
         Operand::Const(Const::Str(_)) => Some(Kind::Str),
+        Operand::Const(Const::Null) => Some(Kind::Null),
+        Operand::Fn(_) => Some(Kind::Fn),
         Operand::Temp(temp) => typed.temps.get(temp).copied(),
         Operand::Var(var) => typed.vars.get(var).copied(),
         _ => None,
@@ -2789,7 +3463,7 @@ fn learn_operand(operand: &Operand, kind: Kind, typed: &mut Typed) -> Result<boo
                 Const::Bool(_) => Kind::Bool,
                 Const::Str(_) => Kind::Str,
                 Const::Float(_) => Kind::Float,
-                Const::Null => return Err(unsupported("null")),
+                Const::Null => Kind::Null,
             };
             if actual == kind {
                 Ok(false)
@@ -2804,7 +3478,11 @@ fn learn_operand(operand: &Operand, kind: Kind, typed: &mut Typed) -> Result<boo
         Operand::Temp(temp) => learn_temp(&mut typed.temps, *temp, kind),
         Operand::Var(var) => learn_var(&mut typed.vars, *var, kind),
         Operand::Name(name) => Err(unsupported(&format!("the run-time name \"{}\"", name))),
-        Operand::Fn(_) => Err(unsupported("a function value")),
+        Operand::Fn(_) if kind == Kind::Fn => Ok(false),
+        Operand::Fn(_) => Err(unsupported(&format!(
+            "using a function where a {} is needed",
+            kind.name()
+        ))),
     }
 }
 
@@ -2847,6 +3525,93 @@ fn learn<K: std::hash::Hash + Eq + Copy>(
     }
 }
 
+/// Which routines a value may be, when it is a function value at all.
+fn fn_set(operand: &Operand, typed: &Typed) -> Option<std::collections::BTreeSet<usize>> {
+    match operand {
+        Operand::Fn(index) => Some(std::iter::once(*index).collect()),
+        Operand::Temp(temp) => typed.fns.get(temp).cloned(),
+        Operand::Var(var) => typed.var_fns.get(var).cloned(),
+        _ => None,
+    }
+}
+
+/// Record that `operand` may hold any of `set`; `true` when the set grew.
+fn learn_fn(
+    operand: &Operand,
+    set: &std::collections::BTreeSet<usize>,
+    typed: &mut Typed,
+) -> Result<bool, String> {
+    match operand {
+        Operand::Temp(temp) => {
+            let entry = typed.fns.entry(*temp).or_default();
+            let before = entry.len();
+            entry.extend(set.iter().copied());
+            Ok(entry.len() != before)
+        }
+        Operand::Var(var) => {
+            let entry = typed.var_fns.entry(*var).or_default();
+            let before = entry.len();
+            entry.extend(set.iter().copied());
+            Ok(entry.len() != before)
+        }
+        // A function literal is already exactly one routine.
+        _ => Ok(false),
+    }
+}
+
+/// What every candidate in `set` agrees on, or a refusal when they differ.
+fn fn_shape(
+    typed: &TypedProgram,
+    set: &std::collections::BTreeSet<usize>,
+) -> Result<FnShape, String> {
+    let mut shape: Option<FnShape> = None;
+    for index in set {
+        let meta = typed
+            .fn_meta
+            .get(*index)
+            .ok_or_else(|| format!("internal: fn#{} is not a function", index))?;
+        let candidate = FnShape {
+            arity: meta.arity,
+            captures: meta.captures,
+            result: typed.functions[*index].result,
+        };
+        shape = Some(match shape {
+            None => candidate,
+            Some(existing) => {
+                if existing.arity != candidate.arity {
+                    return Err(unsupported(&format!(
+                        "one call site reaching functions with {} and {} parameters",
+                        existing.arity, candidate.arity
+                    )));
+                }
+                if existing.captures != candidate.captures {
+                    return Err(unsupported(
+                        "one call site reaching a function that captures and one that does not",
+                    ));
+                }
+                match (existing.result, candidate.result) {
+                    (Some(left), Some(right)) if left != right => {
+                        return Err(unsupported(&format!(
+                            "one call site reaching functions returning a {} and a {}",
+                            left.name(),
+                            right.name()
+                        )))
+                    }
+                    (Some(kind), _) => FnShape {
+                        result: Some(kind),
+                        ..candidate
+                    },
+                    (None, _) => FnShape {
+                        result: candidate.result,
+                        ..existing
+                    },
+                }
+            }
+        });
+    }
+    shape.ok_or_else(|| "internal: a function value with no routine".to_string())
+}
+
 fn read_operands(instruction: &MirInst) -> Vec<&Operand> {
     match instruction {
         MirInst::Binary { lhs, rhs, .. }
@@ -2867,6 +3632,7 @@ fn read_operands(instruction: &MirInst) -> Vec<&Operand> {
             std::iter::once(base).chain(indices.iter()).collect()
         }
         MirInst::Len { value, .. } | MirInst::Items { value, .. } => vec![value],
+        MirInst::Destructure { value, .. } => vec![value],
         MirInst::StoreIndex {
             base,
             indices,
@@ -2892,7 +3658,10 @@ mod tests {
     }
 
     fn program_of(functions: Vec<MirFn>) -> MirProgram {
-        MirProgram { functions }
+        MirProgram {
+            functions,
+            libraries: Vec::new(),
+        }
     }
 
     #[test]
@@ -3479,6 +4248,40 @@ mod tests {
         let error = analyze(&program_of(vec![function])).expect_err("text is fixed");
         assert!(error.contains("E177"), "{}", error);
         assert!(error.contains("write into a string"), "{}", error);
+    }
+
+    #[test]
+    fn destructuring_a_string_is_refused_with_the_interpreters_code() {
+        let function = function(|builder| {
+            builder.emit(MirInst::Destructure {
+                names: vec![VarId(0), VarId(1)],
+                value: Operand::Const(Const::Str("text".to_string())),
+                line: 4,
+            });
+            builder.terminate(Terminator::Exit);
+        });
+        let error = analyze(&program_of(vec![function])).expect_err("text has no items");
+        assert!(error.contains("E154"), "{error}");
+        assert!(error.contains("လိုင်း 4"), "{error}");
+    }
+
+    #[test]
+    fn a_tuple_with_the_wrong_number_of_names_is_refused() {
+        let function = function(|builder| {
+            let pair = builder.temp();
+            builder.emit(MirInst::Tuple {
+                dest: pair,
+                items: vec![Operand::Const(Const::Int(1)), Operand::Const(Const::Int(2))],
+            });
+            builder.emit(MirInst::Destructure {
+                names: vec![VarId(0), VarId(1), VarId(2)],
+                value: Operand::Temp(pair),
+                line: 3,
+            });
+            builder.terminate(Terminator::Exit);
+        });
+        let error = analyze(&program_of(vec![function])).expect_err("three names, two items");
+        assert!(error.contains("E155"), "{error}");
     }
 
     #[test]

@@ -16,11 +16,12 @@
 # failure, not a refusal.
 #
 # Index-based mutation (`xs[i] = v`) does not flip any fixture here: no
-# fixture in tests/fixtures/ writes through an index (destructure_forms.akk
-# assigns a whole list to a pattern, not to an element), and the collection
+# fixture in tests/fixtures/ writes through an index, and the collection
 # fixtures stay refused for other constructs. The native-only fixture
 # tests/native/fixtures/mutation.akk covers the write forms and is compared
 # with the interpreter by tests/native/main.rs under both optimiser modes.
+# Destructuring is compiled too, so destructure_forms.akk matches (its names
+# take a list's and a tuple's items, including through a function parameter).
 hello	match
 eng_control	match
 eng_declare	match
@@ -38,17 +39,18 @@ app_run_closed	refuse	E176	a library import
 collections	refuse	E177	used as a float and as a string
 control_flow	match
 defaults	refuse	E177	the run-time name "seen"
-destructure_forms	refuse	E176	destructuring into
+destructure_forms	match
 div_zero	match
 eng_break_error	refuse	E176	a break outside a loop
-# `sqrt` is compiled now, so the first refusal this fixture reaches is the
-# `find` call after it (and the `E111` catch clause after that).
-eng_builtin	refuse	E177	a function call to "find"
+# `sqrt`, `find`, `trim`, `upper` and `lower` are compiled now, and so is the
+# catch clause that takes a negative square root's `E111`: the runtime raises it
+# as a pending error instead of writing and exiting, so the clause matches.
+eng_builtin	match
 eng_catch	refuse	E177	a catch clause for `E104`
 eng_fn	refuse	E177	returning a value on one path and nothing
 eng_input	refuse	E177	a function call to "input"
-eng_lib	refuse	E176	a library import
-eng_lib_catch	refuse	E176	a library import
+eng_lib	match
+eng_lib_catch	refuse	E177	a library call
 eng_loop	refuse	E176	a loop used as a value
 eng_loop_catch	refuse	E176	a break outside a loop
 eng_parse_error	refuse	E100
@@ -56,26 +58,27 @@ eng_print	match
 eng_return_error	refuse	E177	a return from the top-level program
 eng_type_error	refuse	E101
 eng_use_error	refuse	E118
-error_catch	refuse	E176	a library import
+error_catch	refuse	E176	the aliases
 file_lib	refuse	E176	a library import
-functions	refuse	E177	kind could not be worked out
-json_lib	refuse	E176	a library import
-lambda_arg	refuse	E177	a function call to "f"
-lambda_capture	refuse	E177	closure
-lambda_return	refuse	E177	a closure (`fn` that captures a variable)
-lambda_stmt_error	refuse	E177	a function call to "f"
-lambda_value	refuse	E177	a function call to "twice"
-lib_alias	refuse	E176	a library import
-lib_call_forms	refuse	E176	a library import
+functions	match
+json_lib	refuse	E177	json.parse
+json_values	match
+lambda_arg	match
+lambda_capture	refuse	E177	a lambda that closes over a binding (the interpreter shares one binding, so a copy could differ)
+lambda_return	refuse	E177	a lambda that closes over a binding (the interpreter shares one binding, so a copy could differ)
+lambda_stmt_error	refuse	E177	a call through a value
+lambda_value	match
+lib_alias	refuse	E176	the aliases
+lib_call_forms	match
 mod_zero	match
 mutating	match
-native_import	refuse	E176	a library import
+native_import	match
 native_interpolation	match
 parse_alias_missing	refuse	E093
 parse_missing_period	refuse	E002
 parse_syntax_error	refuse	E001
 raise_catch	refuse	E177	a raise whose message is
-remaining_forms	refuse	E177	reverse
+remaining_forms	refuse	E177	used as a string and as a int
 request_not_imported	refuse	E176	an HTTP get through "request"
 runtime_uncaught	refuse	E177	a function call to "nosuchfunction"
 shorthand	refuse	E177	a function call

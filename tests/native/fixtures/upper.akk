@@ -1,0 +1,28 @@
+# `upper` in compiled programs: every scalar replaced by its Unicode
+# uppercase mapping. ASCII, German ß (which becomes two letters), a ligature,
+# Greek, Cyrillic and Myanmar (which has no case, so it is unchanged).
+print(upper("Akkhara"));
+print(upper("akk"));
+print(upper("straße"));
+print(upper("ﬀ ﬁ ﬃ"));
+print(upper("Ϊΐ"));
+print(upper("привет"));
+print(upper("မြန်မာ"));
+
+# An empty text and a text that is already uppercase.
+print("[" + upper("") + "]");
+print(upper("Aa ẞ"));
+
+# A binding, a parameter, a list element and a join of two results.
+s မှာ "eng" ဖြစ်၏။
+print(upper(s));
+
+fn shout(text) {
+    return upper(text);
+}
+print(shout("hello"));
+
+xs မှာ ["one", "two"] ဖြစ်၏။
+print(upper(xs[1]));
+
+print(upper("abc") + upper("DEF"));
