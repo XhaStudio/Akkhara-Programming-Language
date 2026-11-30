@@ -1,5 +1,41 @@
 # Changelog
 
+## 3.1.9-alpha.4
+
+### Added
+
+- Classes and objects in compiled programs: `ပုံသေ Point(x, y) သည် … ပြီး။`
+  with its constructor (the class's first method), `အတု x သည် x ဖြစ်၏။`
+  inside it, `p သည် Point(3, 4) ဖြစ်၏။`, and `p ၏ x` field reads, which
+  answer a dynamic pair exactly as a heterogeneous collection's element does.
+  An object is one four-word heap block (`tag`, class name, first field, last
+  field) and its fields a linked list in the order the constructor set them,
+  so `print`, `str(object)` and `{object}` interpolation all write the
+  interpreter's `repr` (`Point {x: 3, y: 4}`, with a nested string quoted)
+  byte for byte; that repr is built into a string once and reused by all
+  three. A field the object does not hold raises the interpreter's `E082` and
+  a field read off a value that is not an object raises its `E083`, both as
+  catchable raises at the read's own `CheckError`, and an uncaught one keeps
+  the interpreter's sentence, `လိုင်း N တွင်` clause and exit 1. Arithmetic on
+  a field's dynamic value, calling a method by name, and putting an object in
+  a collection or comparing one with `==` are refused with `E177` instead of
+  guessed at.
+- `objects.akk` and `object_errors.akk` under `tests/fixtures/`, both marked
+  `match` in `tests/parity/expectations.txt` (match 27, refuse 32, fixtures
+  59), plus an `objects` case in `tests/native/main.rs` (both optimiser
+  modes) and `objects`/`object_errors` cases in `tests/cli.rs`.
+- `src/runtime/object.rs`: `rt_obj_new`, `rt_obj_get`, `rt_obj_set`,
+  `rt_obj_append_repr`, `rt_obj_to_str` and the two printers.
+
+### Changed
+
+- `src/backend/x86_64/mod.rs` gains `Kind::Object`; `MirInst::Field` and
+  `MirInst::StoreField` are no longer refused, and `str` of an object is one
+  more accepted argument.
+- `rt_join_repr`, `rt_print_value` and `rt_print_dynamic` print an object's
+  `repr` when one reaches them, so a collection holding one displays the same
+  text.
+
 ## 3.1.9-alpha.3
 
 ### Added

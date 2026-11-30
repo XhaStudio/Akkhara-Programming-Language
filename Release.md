@@ -1,7 +1,7 @@
-# Akkhara `v3.1.9-alpha.3` — ထွက်ရှိမှု မှတ်တမ်း
+# Akkhara `v3.1.9-alpha.4` — ထွက်ရှိမှု မှတ်တမ်း
 
-**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ နိုဝင်ဘာ ၂၉
-**အထူးအဆင့် (tag):** `v3.1.9-alpha.3`
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ နိုဝင်ဘာ ၃၀
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.4`
 
 ဤဗားရှင်းသည် native `akk build` backend တွင် **destructuring**
 (`[a, b] = value` နှင့် `(a, b) = value`) ကို ထည့်သွင်းပါသည်။ ယခင်
@@ -12,10 +12,17 @@ run-time `E155` တွင် error စာကြောင်းကို အတ�
 ထို့နောက် ထပ်ဆောင်း ပြသော source ကိုးကားချက် အကွက်ကို မရေးပါ
 (compiled program တွင် run time ၌ source စာသား မပါသဖြင့်)။
 
+ထို့အပြင် ဤဗားရှင်းတွင် native backend သည် **class နှင့် အရာဝတ္ထု**ကို
+ပံ့ပိုးပါသည် — `ပုံသေ` class၊ constructor၊ `အတု field သည် value ဖြစ်၏။`၊
+`obj ၏ field` ဖတ်ခြင်း၊ `print`/`str`/`{…}` တွင် interpreter ၏ repr အတိအကျ
+နှင့် အကွက် မရှိလျှင် `E082`၊ အရာဝတ္ထု မဟုတ်လျှင် `E083`။ အသေးစိတ်ကို
+အပိုင်း ၈ တွင် ဖတ်ပါ။
+
 ထို့အပြင် ဤဗားရှင်းတွင် native backend သည် **`အချိန်`** (နာရီနှင့်
-စောင့်ခြင်း) နှင့် **`ဂျေဆန်`** (JSON ဖတ်ခြင်း၊ ရေးခြင်း၊ အလှဆင်ခြင်း၊
-member ရယူခြင်း) library နှစ်ခုကို ပံ့ပိုးပါသည် — ယခင်က ဤ import
-နှစ်ခုကို `E176` ဖြင့် ငြင်းခဲ့သည်။ အသေးစိတ်ကို အပိုင်း ၇ တွင် ဖတ်ပါ။
+စောင့်ခြင်း)၊ **`ဂျေဆန်`** (JSON ဖတ်ခြင်း၊ ရေးခြင်း၊ အလှဆင်ခြင်း၊
+member ရယူခြင်း) နှင့် **`ဖိုင်`** (ဖိုင်ဖတ်ခြင်း၊ ရေးခြင်း၊ စာရင်းခြင်း)
+library သုံးခုကို ပံ့ပိုးပါသည် — ယခင်က ဤ import များကို `E176` ဖြင့်
+ငြင်းခဲ့သည်။ အသေးစိတ်ကို အပိုင်း ၇ တွင် ဖတ်ပါ။
 
 ---
 
@@ -122,7 +129,7 @@ run time ၌ source စာသား မပါသဖြင့် ထို အက
   ဒြပ်စင်) ကို destructure လုပ်လျှင် မှန်းဆပြီး မလုပ်ဘဲ documented
   `E177` ဖြင့် ရပ်သည်။
 - ကျန်ငြင်းဆိုမှုများ — closure/function value/`map`/`filter`/`reduce`၊
-  class၊ library (`E176`)၊ `input()`၊ parameter ၆ ခုထက် ပို၊ `null`၊
+  method အမည်ဖြင့် ခေါ်ခြင်း၊ library (`E176`)၊ `input()`၊ parameter ၆ ခုထက် ပို၊ `null`၊
   စာသားထဲ အက္ခရာ ရေးခြင်း၊ အလွတ် ခွဲခြားစာသားဖြင့် `split` စသည် —
   ယခင်အတိုင်း `E177` ဖြင့် ဆက်လက် ငြင်းဆဲ ဖြစ်သည်။
 
@@ -131,7 +138,8 @@ run time ၌ source စာသား မပါသဖြင့် ထို အက
 - `tests/fixtures/destructure_forms.akk` သည် ယခင် `refuse E176` မှ
   **match** သို့ ပြောင်းလာသည် — ယခု corpus fixture တွင် native build နှင့်
   interpreter ကွာဟမှု မရှိပါ။ `tests/parity/expectations.txt` တွင်
-  match ၁၉၊ refuse ၄၀ (fixture ၅၉)။
+  match ၂၇၊ refuse ၃၂ (fixture ၅၉) — `objects` နှင့် `object_errors`
+  နှစ်ခုလည်း match အဖြစ် ပါသည်။
 - `tests/native/fixtures/destructure.akk` သည် `--opt`/`--no-opt`
   နှစ်မျိုးလုံးတွင် interpreter output နှင့် တိုက်ရိုက် နှိုင်းယှဉ်သည် —
   စာရင်း၊ အုပ်စု၊ ရှိပြီးသား အမည်၊ `?:` ရလဒ်၊ parameter ၏ စုစည်းမှု၊
@@ -144,12 +152,13 @@ run time ၌ source စာသား မပါသဖြင့် ထို အက
 - `cargo fmt --all -- --check` — clean (exit 0)။
 - `cargo test --all-targets` — unit ၃၂၅၊ `tests/bundle.rs` ၄၂၊
   `tests/cli.rs` ၈၊ `tests/cli_project.rs` ၁၃၊ `tests/docs_collections.rs` ၂၊
-  `tests/native/` ၂၄၊ `tests/parity/` ၃ — စုစုပေါင်း **၄၁၇** အားလုံး
+  `tests/native/` ၂၅၊ `tests/parity/` ၃ — စုစုပေါင်း **၄၁၈** အားလုံး
   အောင်မြင်၊ ကျရှုံးမှု မရှိ။
 - Native fixture အသစ် ၂ ခု (`destructure.akk`၊ `destructure_count.akk`)
-  ဖြင့် စုစုပေါင်း fixture အရေအတွက် ၅၃ မှ **၅၅** သို့ တက်သည်။
+  ဖြင့် စုစုပေါင်း fixture အရေအတွက် ၅၃ မှ **၅၅** သို့ တက်ပြီး၊ ယခု
+  `objects.akk` ဖြင့် **၅၆** ဖြစ်သည်။
   `tests/native/fixtures/` တွင် stray `.exe` သို့မဟုတ် `build/`
-  directory မကျန်ပါ။ `akk --version` သည် `akk 3.1.9-alpha.3` ဟု
+  directory မကျန်ပါ။ `akk --version` သည် `akk 3.1.9-alpha.4` ဟု
   ပြသည်။
 
 ## ၆။ သိထားရန် ကန့်သတ်ချက်များ
@@ -276,14 +285,137 @@ print(ဂျေဆန်.လှပစွာ([1, 2]));
 - `src/backend/x86_64/mod.rs` — analyzer ၏ LibCall arms နှင့် `json_shape`။
 - `src/stdlib/mod.rs` — library whitelist နှင့် function များ။
 
+### ၇.၇ `ဖိုင်` (file)
+
+ယခင်က `ဖိုင်` ကို တင်သွင်းလျှင် `E176` ဖြင့် ငြင်းခဲ့သည်။ ယခု function
+ရှစ်ခုလုံး native တွင် အလုပ်လုပ်ပြီး interpreter နှင့် stdout၊ stderr၊
+exit status တူညီသည်။
+
+- `ဖတ်(လမ်း)` — ဖိုင်တစ်ခုလုံးကို UTF-8 စာသားအဖြစ်။
+- `လိုင်းများ(လမ်း)` — စာကြောင်းများ၏ စာရင်း (`\n` နှင့် `\r\n` နှစ်မျိုးလုံး)။
+- `ရေး(လမ်း၊ တန်ဖိုး)` — ဖိုင်ကို အသစ်ဖန်တီး သို့မဟုတ် ဖြတ်ပြီး ရေးသည်။
+- `ထပ်(လမ်း၊ တန်ဖိုး)` — ရှိပြီးသား ဖိုင်တွင် ဆက်ရေးသည်။
+- `ရှိ(လမ်း)` — ရှိ/မရှိ (`True`/`False`)။
+- `စာရင်း(ဖိုဒါ)` — ဖိုဒါထဲက အမည်များ၊ အစီအစဉ်တကျ (`.` နှင့် `..` မပါ)။
+- `အရွယ်(လမ်း)` — ဘိုက်အရေအတွက်။
+- `ဖျက်(လမ်း)` — ဖိုင်ကို ဖျက်သည်။
+
+မြန်မာစာ ဖိုင်အမည်များ တကယ် အလုပ်လုပ်သည် — Windows တွင် လမ်းကြောင်းကို
+UTF-16 အဖြစ် ပြောင်းပြီး `CreateFileW`/`FindFirstFileW` ကို ခေါ်သည်။
+Linux တွင် `open`၊ `read`၊ `write`၊ `stat`၊ `access`၊ `unlink` နှင့်
+`getdents64` syscall များကို တိုက်ရိုက် ခေါ်သည်။ ဖိုင်စာသားကို UTF-8
+အဖြစ် တိုက်ရိုက် စစ်ဆေးသည်။
+
+မအောင်မြင်လျှင် interpreter ၏ စာကြောင်းအတိုင်း အတိအကျ ရေးသည် —
+`E140` (ဖတ်)၊ `E141` (ရေး/ထပ်)၊ `E142` (ဖျက်၊ အဆုံးတွင် `(လမ်း)` ပါ)၊
+`E143` (စာရင်း)၊ `E145` (အရွယ်)။ လိုင်းနံပါတ်၊ ကိုးကားထားသော
+လမ်းကြောင်းနှင့် စနစ်၏ အကြောင်းရင်း ပါသည် — Windows တွင်
+`FormatMessageW` စာသား (Rust ၏ `std::io::Error` ပြသည့် အတိုင်း)၊
+Linux တွင် `strerror` စာသား။ UTF-8 မဟုတ်သော ဖိုင်ကို
+`"<လမ်း> is not valid UTF-8 text"` ဖြင့် ငြင်းသည်။ ဤ error များကို
+`စမ်းရန်`/`E140 ကို ဖမ်းပါ` ဖြင့် ဖမ်းနိုင်သည်။
+
+ငြင်းဆိုမှုများ — လမ်းကြောင်းသည် စာသား မဟုတ်လျှင်၊ ရေးမည့် တန်ဖိုးသည်
+စာရင်း/အစု/အဘိဓာန် ဖြစ်နေလျှင် (interpreter က ၎င်းတို့ကို `display`
+ဖြင့် ရေးသည်)၊ သို့မဟုတ် တန်ဖိုး၏ kind ကို build အချိန်တွင် မသိလျှင်
+build က `E177` ဖြင့် ရိုးသားစွာ ငြင်းသည်။
+
+`MirInst::LibCall` တွင် ယခု မူရင်း လိုင်းနံပါတ် ပါလာသည် — အထက်ပါ
+error စာကြောင်းများတွင် `လိုင်း N` ပါနိုင်ရန်။
+
+စမ်းသပ်မှု — `tests/native/main.rs` ၏
+`the_file_library_matches_the_interpreter` (case ၆ ခု × `--opt`/`--no-opt`:
+round-trip၊ မြန်မာ အမည်၊ ဖိုဒါစာရင်း၊ `E140`၊ `E142`၊ UTF-8 မမှန်)။
+`tests/parity/expectations.txt` တွင် `file_lib` သည် ယခု **match**
+(`ဖိုင်` ကို native က ကိုင်တွယ်သည်)။ ဖိုင်အသစ်—
+`src/runtime/file.rs`၊ `src/stdlib/mod.rs` နှင့် `src/ir/{hir,mir,lower}.rs`
+(လိုင်း slot)။
+
+---
+
+## ၈။ class နှင့် အရာဝတ္ထု (native)
+
+ယခင်က `ပုံသေ` class နှင့် ၎င်း၏ အရာဝတ္ထုကို native build တွင် `E176`/`E177`
+ဖြင့် ငြင်းခဲ့သည်။ ယခု အောက်ပါ အရာများ အလုပ်လုပ်ပြီး interpreter နှင့်
+stdout၊ stderr နှင့် exit status တိုက်ရိုက် တူညီသည်။
+
+- `ပုံသေ Point(x, y) သည် အလုပ် Point သည် … ပြီး။ ပြီး။` — class နှင့်
+  ၎င်း၏ constructor (class ၏ ပထမ method)။
+- `p သည် Point(3, 4) ဖြစ်၏။` — constructor ခေါ်ခြင်းသည် အရာဝတ္ထုကို
+  ပြန်ပေးသည်။
+- `အတု x သည် x ဖြစ်၏။` — constructor အတွင်းမှ အကွက် သတ်မှတ်ခြင်း။
+  `အတု` ကို MIR တွင် constructor ၏ ပထမ parameter အဖြစ် ကိုင်တွယ်သည်။
+- `x = p ၏ x;`၊ `print(p ၏ y);` — အကွက် ဖတ်ခြင်း။
+- `p ကို ဖော်ပြပါ။`၊ `print(p)`၊ `str(p)`၊ `"… {p}"` — interpreter ၏
+  repr၊ ဥပမာ `Point {x: 3, y: 4}`။ အကွက်များသည် သတ်မှတ်သည့် အစီအစဉ်
+  အတိုင်း ထွက်ပြီး အကွက်ထဲက စာသားကို `"…"` ဖြင့် ရေးသည်။
+
+error နှစ်ခုကို run time တွင် အတိအကျ ရေးသည် (interpreter ၏ စာကြောင်း
+ဘိုက်တိုင်း တူညီ၊ `စမ်းရန်`/ဖမ်းပါ ဖြင့်လည်း ဖမ်းနိုင်သည်) —
+
+```
+E082 လိုင်း 7 တွင် အရာဝတ္ထု ၌ "z" ဆိုသော အကွက် မရှိပါ။
+E083 လိုင်း 2 တွင် ကိန်းပြည့် အပေါ် "၏" / "." ဖြင့် အကွက် ဖတ်၍မရပါ (Object တစ်ခု ဖြစ်ရပါမည်)။
+```
+
+### ၈.၁ ဒီဇိုင်း
+
+- **ကိုယ်စားပြုပုံ။** အရာဝတ္ထုတစ်ခုသည် လေးလုံးသော heap block —
+  `[tag=TAG_OBJECT][class အမည် descriptor][ပထမ အကွက်][နောက်ဆုံး အကွက်]`။
+  အကွက်တစ်ခုသည် နောက်တစ်ခုကို ညွှန်သော လေးလုံး block —
+  `[next][အကွက် အမည် descriptor][tag][word]`။ ထို့ကြောင့် အကွက်များ၏
+  အစီအစဉ်သည် သတ်မှတ်သည့် အစီအစဉ်အတိုင်း ရှိပြီး repr လည်း ထိုအတိုင်း
+  ထွက်သည်။ အမည်သည် သာမန် string descriptor ဖြစ်သဖြင့် မြန်မာ အမည်များကို
+  `rt_cmp_str` က ဘိုက်အလိုက် နှိုင်းယှဉ်သည် — သီးခြား ဇယား မလိုပါ။
+- **IR။** `src/ir/hir.rs` တွင် `HirExpr::Field` နှင့်
+  `HirStmt::NewObject`၊ `src/ir/mir.rs` တွင် `MirInst::NewObject`၊
+  `MirInst::Field` နှင့် `MirInst::StoreField`။ `src/ir/lower.rs` က
+  class တစ်ခုလျှင် constructor ကို `<Class>` အမည်ရှိ function အဖြစ်
+  ချပြီး `အတု` ကို ပထမ parameter အဖြစ် ဖြတ်ပေးသည်။
+- **Analyzer။** `Kind::Object` အသစ်။ အကွက် ဖတ်ခြင်း၏ ရလဒ်သည်
+  **dynamic pair** ဖြစ်သည် (အကွက်ထဲမှာ ဘာရှိသည်ကို run time မှသာ သိ)။
+  ထို pair ကို `print`၊ `str`၊ နှိုင်းယှဉ်ခြင်း မဟုတ်သော နေရာများတွင်
+  သုံးသည်။
+- **Codegen။** `rt_obj_new`၊ `rt_obj_get`၊ `rt_obj_set`၊ `rt_obj_to_str`။
+  အကွက် ဖတ်ပြီးတိုင်း `CheckError` ကို ချသည် — `E082`/`E083` သည်
+  ထို နေရာတွင် ဖြစ်ပေါ်သော raise ဖြစ်သဖြင့် `စမ်းရန်`/`ဖမ်းပါ`
+  အတိုင်း unwind ဖြစ်သည်။
+- **Runtime။** `src/runtime/object.rs` အသစ်။ repr ကို string builder ထဲ
+  ရေးပြီး `print`၊ `str(obj)` နှင့် `{obj}` သုံးမျိုးလုံး တူညီသော
+  စာသားကို ရသည်။ စုစည်းမှုထဲ ပါနေသော အရာဝတ္ထုကိုလည်း
+  `rt_join_repr`/`rt_print_value` က ထို repr ဖြင့် ရေးသည်။
+
+### ၈.၂ ငြင်းဆိုမှုများ
+
+- **အကွက် တန်ဖိုးအပေါ် တွက်ချက်မှု** — အကွက် ဖတ်ခြင်းသည် dynamic
+  pair ဖြစ်သဖြင့် `p ၏ x + 1` ကို `E177` ဖြင့် ငြင်းသည် (dynamic
+  တန်ဖိုးအပေါ် တွက်ချက်မှုကို ဤ slice တွင် မထည့်ရသေး)။ ဖတ်ပြီး
+  `print`/`str`/စာသား အဖြစ် ပြခြင်းသာ ရသည်။
+- **method အမည်ဖြင့် ခေါ်ခြင်း** — interpreter ကလည်း class ၏ ပထမ
+  method (constructor) ကိုသာ သုံးသည်။ ထို့ကြောင့် native တွင်လည်း
+  ထို အတိုင်း ဖြစ်သည်။
+- အရာဝတ္ထုကို စာရင်း/အစု/dict ထဲ ထည့်ခြင်းနှင့် `==` ဖြင့်
+  နှိုင်းယှဉ်ခြင်းကို ယခင် စည်းမျဉ်းအတိုင်း `E177` ဖြင့် ငြင်းသည်။
+
+### ၈.၃ စမ်းသပ်မှု
+
+- `tests/fixtures/objects.akk` — parity တွင် **match**။ class နှစ်ခု၊
+  constructor၊ အကွက်ဖတ်ခြင်း၊ `print`၊ `str` နှင့် `{…}`။
+- `tests/fixtures/object_errors.akk` — parity တွင် **match**; အကွက်
+  မရှိလျှင် `E082` စာကြောင်းနှင့် exit 1 ကို ဘိုက်တိုင်း တိုက်စစ်သည်။
+- `tests/native/main.rs` ၏ `objects` case — `--opt`/`--no-opt` နှစ်မျိုးလုံး
+  interpreter output နှင့် တိုက်ရိုက် နှိုင်းယှဉ်သည်။
+- `tests/cli.rs` ၏ `objects`/`object_errors` case — interpreter ၏ exit code၊
+  stdout နှင့် error code ကို စစ်သည်။
+
 ---
 
 ## အဆင့်မြှင့်နည်း
 
 ```bash
 akk update            # နောက်ဆုံး ဗားရှင်းသို့
-akk update v3.1.9-alpha.3
-akk --version         # akk 3.1.9-alpha.3
+akk update v3.1.9-alpha.4
+akk --version         # akk 3.1.9-alpha.4
 ```
 
 > ယခင် ထွက်ရှိမှု မှတ်တမ်းများ —

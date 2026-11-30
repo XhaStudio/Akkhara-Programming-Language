@@ -73,6 +73,13 @@ pub(crate) enum HirStmt {
         value: HirExpr,
         line: usize,
     },
+    /// A fresh object of `class`, bound to `var`: the object a class's
+    /// constructor fills before answering it.
+    NewObject {
+        var: VarId,
+        class: String,
+        line: usize,
+    },
     Print {
         value: HirExpr,
         line: usize,
@@ -225,7 +232,9 @@ pub(crate) enum HirExpr {
     Set(Vec<HirExpr>),
     Dict(Vec<(HirExpr, HirExpr)>),
     Index(Box<HirExpr>, Vec<HirExpr>),
-    Field(Box<HirExpr>, String),
+    /// `object.field`, with the line of the `.` / `၏` so a missing field
+    /// reports the interpreter's `E082`/`E083` on the same line.
+    Field(Box<HirExpr>, String, usize),
     /// `name(args)`: the parser's one call-shaped node, so this is a class
     /// construction, a user function or a builtin -- decided at run time.
     Call(String, Vec<HirExpr>),
@@ -237,6 +246,9 @@ pub(crate) enum HirExpr {
         lib: String,
         func: String,
         args: Vec<HirExpr>,
+        /// The source line, so the file library's run-time errors can carry
+        /// the same `လိုင်း N` clause the interpreter writes.
+        line: usize,
     },
     /// An anonymous function, by index into `HirProgram::functions`.
     Lambda(usize),

@@ -29,8 +29,8 @@
 use crate::backend::x86_64::encode::*;
 use crate::backend::x86_64::{Code, Data};
 use crate::runtime::value::{
-    TAG_BOOL, TAG_DICT, TAG_FALSE, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_SET, TAG_STR,
-    TAG_TRUE, TAG_TUPLE,
+    TAG_BOOL, TAG_DICT, TAG_FALSE, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT, TAG_SET,
+    TAG_STR, TAG_TRUE, TAG_TUPLE,
 };
 
 /// Emit the collection helpers. Every descriptor they build comes from
@@ -1853,6 +1853,7 @@ fn emit_join(code: &mut Code, data: &mut Data) {
         (TAG_SET, "jr_seq"),
         (TAG_DICT, "jr_dict"),
         (TAG_NULL, "jr_null"),
+        (TAG_OBJECT, "jr_object"),
     ] {
         code.load(R11, -24);
         code.cmp_imm32(R11, tag as i32);
@@ -1864,6 +1865,12 @@ fn emit_join(code: &mut Code, data: &mut Data) {
     code.call("rt_panic_message");
     code.ud2();
 
+    code.label("jr_object");
+    code.load(RDI, -8);
+    code.load(RSI, -32);
+    code.call("rt_obj_append_repr");
+    code.leave();
+    code.ret();
     code.label("jr_null");
     code.load(RDI, -8);
     code.mov_data_address(RSI, null);
@@ -2883,6 +2890,7 @@ fn emit_print_value(code: &mut Code, null: u32, question: u32) {
         (TAG_SET, "pv_set"),
         (TAG_DICT, "pv_dict"),
         (TAG_NULL, "pv_null"),
+        (TAG_OBJECT, "pv_object"),
     ] {
         code.load(RDI, -8);
         code.cmp_imm32(RDI, tag as i32);
@@ -2892,6 +2900,12 @@ fn emit_print_value(code: &mut Code, null: u32, question: u32) {
     code.leave();
     code.ret();
 
+    code.label("pv_object");
+    code.load(RDI, -16);
+    code.call("rt_obj_to_str");
+    code.call("rt_write_str");
+    code.leave();
+    code.ret();
     code.label("pv_null");
     write(code, null, 4, false);
     code.leave();
@@ -2948,6 +2962,7 @@ fn emit_print_dynamic(code: &mut Code) {
         (TAG_TUPLE, "pd_tuple"),
         (TAG_SET, "pd_set"),
         (TAG_DICT, "pd_dict"),
+        (TAG_OBJECT, "pd_object"),
     ] {
         code.load(RDI, -16);
         code.cmp_imm32(RDI, tag as i32);
@@ -2978,6 +2993,15 @@ fn emit_print_dynamic(code: &mut Code) {
         code.leave();
         code.ret();
     }
+    // An object read out of a heterogeneous collection prints its `repr`, the
+    // form the interpreter gives a top-level object too.
+    code.label("pd_object");
+    code.load(RDI, -8);
+    code.call("rt_obj_to_str");
+    code.call("rt_write_str");
+    code.call("rt_write_newline");
+    code.leave();
+    code.ret();
 }
 
 #[allow(clippy::too_many_arguments)]

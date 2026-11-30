@@ -40,13 +40,21 @@ pub(crate) fn hir(stmts: &[Stmt]) -> HirProgram {
 struct Lower {
     resolver: Resolver,
     functions: Vec<HirFn>,
+    /// The object a class's constructor is filling, while its body is lowered.
+    /// `အတု` is a keyword, so this hidden binding cannot collide with a name a
+    /// program writes.
+    class_self: Option<VarId>,
 }
+
+/// The hidden binding a class constructor keeps its object in.
+const SELF_NAME: &str = "အတု";
 
 impl Lower {
     fn new() -> Lower {
         Lower {
             resolver: Resolver::new(),
             functions: Vec::new(),
+            class_self: None,
         }
     }
 
@@ -324,6 +332,7 @@ impl Lower {
                     lib: lib.clone(),
                     func: fn_name.clone(),
                     args: self.exprs(args),
+                    line: *line,
                 },
                 line: *line,
             }),
@@ -339,6 +348,7 @@ impl Lower {
                     lib: lib.clone(),
                     func: fn_name.clone(),
                     args: self.exprs(args),
+                    line: *line,
                 };
                 out.push(HirStmt::Store {
                     var,
@@ -356,15 +366,27 @@ impl Lower {
                 &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
                 *line,
             )),
-            Stmt::ClassDef { name, line, .. } => {
-                out.push(opaque(&format!("class \"{}\"", name), *line))
+            Stmt::ClassDef {
+                name,
+                params,
+                body,
+                line,
+            } => self.class_def(name, params.as_deref(), body, *line),
+            Stmt::SelfFieldSet { field, value, line } => {
+                // Inside a constructor this is a store into the object being
+                // built; anywhere else the name stays dynamic, which is the
+                // interpreter's `E035`.
+                let object = match self.class_self {
+                    Some(var) => HirExpr::Var(var),
+                    None => HirExpr::Name("self".to_string()),
+                };
+                out.push(HirStmt::SetField {
+                    object,
+                    field: field.clone(),
+                    value: self.expr(value),
+                    line: *line,
+                })
             }
-            Stmt::SelfFieldSet { field, value, line } => out.push(HirStmt::SetField {
-                object: HirExpr::Name("self".to_string()),
-                field: field.clone(),
-                value: self.expr(value),
-                line: *line,
-            }),
             Stmt::Raise {
                 identity,
                 value,
@@ -410,10 +432,26 @@ impl Lower {
                 line: 0,
             }),
             Stmt::HttpSend { line, .. } => out.push(opaque("an HTTP send", *line)),
-            Stmt::EngReturn { value, line } => out.push(HirStmt::Return {
-                value: value.as_ref().map(|value| self.expr(value)),
-                line: *line,
-            }),
+            Stmt::EngReturn { value, line } => match self.class_self {
+                // A `return` inside a constructor ends construction; the object
+                // is still the answer, exactly as the interpreter has it.
+                Some(var) => {
+                    if let Some(value) = value {
+                        out.push(HirStmt::Eval {
+                            value: self.expr(value),
+                            line: *line,
+                        });
+                    }
+                    out.push(HirStmt::Return {
+                        value: Some(HirExpr::Var(var)),
+                        line: *line,
+                    });
+                }
+                None => out.push(HirStmt::Return {
+                    value: value.as_ref().map(|value| self.expr(value)),
+                    line: *line,
+                }),
+            },
             Stmt::EngAssign { name, value, line } => {
                 let var = self.resolver.declare_or_resolve(name, *line);
                 out.push(HirStmt::Store {
@@ -603,17 +641,18 @@ impl Lower {
                 body,
                 line,
             } => HirExpr::Lambda(self.function("<lambda>", params, defaults, body, *line)),
-            Expr::LibCall(lib, func, args, _) => HirExpr::LibCall {
+            Expr::LibCall(lib, func, args, line) => HirExpr::LibCall {
                 lib: lib.clone(),
                 func: func.clone(),
                 args: self.exprs(args),
+                line: *line,
             },
             Expr::LibFnRef(lib, func, _) => HirExpr::LibFnRef {
                 lib: lib.clone(),
                 func: func.clone(),
             },
-            Expr::FieldAccess(object, field, _) => {
-                HirExpr::Field(Box::new(self.expr(object)), field.clone())
+            Expr::FieldAccess(object, field, line) => {
+                HirExpr::Field(Box::new(self.expr(object)), field.clone(), *line)
             }
             Expr::HttpGet(lib, url, _) => HirExpr::HttpGet {
                 lib: lib.clone(),
@@ -776,6 +815,56 @@ impl Lower {
             captures: frame.captures,
         });
         self.functions.len() - 1
+    }
+
+    /// `ပုံသေ Name(params) သည် ... ပြီး။`: a class becomes one function named
+    /// after it, which builds the object, runs the constructor body with that
+    /// object as `self`, and answers it -- what `construct_object` does in the
+    /// interpreter. Only the first method is the constructor (the interpreter's
+    /// other methods have no call spelling), and a header parameter list wins
+    /// over the constructor's own, exactly as there.
+    fn class_def(&mut self, name: &str, header: Option<&[String]>, body: &[Stmt], line: usize) {
+        let (method_params, method_body) = match body.first() {
+            Some(Stmt::FuncDef { params, body, .. }) => (params.clone(), body.clone()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let params: Vec<String> = match header {
+            Some(header) => header.to_vec(),
+            None => method_params,
+        };
+        self.resolver.enter(&params, line);
+        let self_var = self.declare(SELF_NAME, SymbolKind::Var, line, None);
+        let outer = self.class_self.replace(self_var);
+        let mut stmts = Vec::with_capacity(method_body.len() + 2);
+        stmts.push(HirStmt::NewObject {
+            var: self_var,
+            class: name.to_string(),
+            line,
+        });
+        stmts.extend(self.stmts(&method_body));
+        stmts.push(HirStmt::Return {
+            value: Some(HirExpr::Var(self_var)),
+            line,
+        });
+        self.class_self = outer;
+        let frame = self.resolver.leave();
+        let params = frame
+            .params
+            .iter()
+            .zip(params.iter())
+            .map(|(var, name)| HirParam {
+                var: *var,
+                name: name.clone(),
+                default: None,
+            })
+            .collect();
+        self.functions.push(HirFn {
+            name: name.to_string(),
+            params,
+            body: stmts,
+            line,
+            captures: frame.captures,
+        });
     }
 }
 
@@ -970,6 +1059,18 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 names: names.clone(),
                 value,
                 line: *line,
+            });
+        }
+        HirStmt::NewObject { var, class, .. } => {
+            let dest = builder.temp();
+            builder.emit(MirInst::NewObject {
+                dest,
+                class: class.clone(),
+            });
+            builder.emit(MirInst::StoreVar {
+                var: *var,
+                op: None,
+                value: Operand::Temp(dest),
             });
         }
         HirStmt::SetField {
@@ -1562,14 +1663,20 @@ fn operand(
             });
             Operand::Temp(dest)
         }
-        HirExpr::Field(object, field) => {
-            let base = operand(builder, ctx, object, line)?;
+        HirExpr::Field(object, field, of_line) => {
+            let base = operand(builder, ctx, object, *of_line)?;
             let dest = builder.temp();
             builder.emit(MirInst::Field {
                 dest,
                 base,
                 field: field.clone(),
+                line: *of_line,
             });
+            // A missing field is `E082` and a read off a value that is not an
+            // object is `E083`: both are raised by the object layer, so the
+            // read is followed by the same pending-error check a call carries.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
             Operand::Temp(dest)
         }
         HirExpr::Call(name, args) => {
@@ -1596,7 +1703,12 @@ fn operand(
             builder.emit(MirInst::CheckError { target });
             Operand::Temp(dest)
         }
-        HirExpr::LibCall { lib, func, args } => {
+        HirExpr::LibCall {
+            lib,
+            func,
+            args,
+            line: call_line,
+        } => {
             let args = operands(builder, ctx, args, line)?;
             let dest = builder.temp();
             builder.emit(MirInst::LibCall {
@@ -1604,6 +1716,7 @@ fn operand(
                 lib: lib.clone(),
                 func: func.clone(),
                 args,
+                line: *call_line,
             });
             // A library function can raise (`ကျပန်း ၏ ကိန်း` with a range that
             // is empty is `E064`), so the call is followed by the same check a

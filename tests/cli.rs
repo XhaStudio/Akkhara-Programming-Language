@@ -387,6 +387,33 @@ const CASES: &[Case] = &[
         stderr_code: None,
         stdin: &[],
     },
+    // A class and its object: the constructor's fields in the order they were
+    // set, the interpreter's `repr` through `print`, `str` and `{…}`, and field
+    // reads that answer a dynamic value.
+    Case {
+        name: "objects",
+        exit: 0,
+        stdout: &[
+            "Point {x: 3, y: 4}",
+            "3",
+            "4",
+            "Person {name: \"အောင်မိုး\", age: 30}",
+            "အောင်မိုး",
+            "30",
+            "Point {x: 3, y: 4}",
+            "အရာဝတ္ထု Point {x: 3, y: 4}",
+        ],
+        stderr_code: None,
+        stdin: &[],
+    },
+    // A field the object does not hold: the interpreter's `E082` sentence, exit 1.
+    Case {
+        name: "object_errors",
+        exit: 1,
+        stdout: &[],
+        stderr_code: Some("E082"),
+        stdin: &[],
+    },
     Case {
         name: "file_lib",
         exit: 0,

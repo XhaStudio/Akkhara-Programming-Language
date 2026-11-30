@@ -59,7 +59,7 @@ eng_return_error	refuse	E177	a return from the top-level program
 eng_type_error	refuse	E101
 eng_use_error	refuse	E118
 error_catch	refuse	E176	the aliases
-file_lib	refuse	E176	a library import
+file_lib	match
 functions	match
 json_lib	refuse	E177	json.parse
 json_values	match
@@ -74,6 +74,8 @@ mod_zero	match
 mutating	match
 native_import	match
 native_interpolation	match
+object_errors	match
+objects	match
 parse_alias_missing	refuse	E093
 parse_missing_period	refuse	E002
 parse_syntax_error	refuse	E001

@@ -12,9 +12,11 @@
 pub(crate) mod alloc;
 pub(crate) mod case;
 pub(crate) mod collections;
+pub(crate) mod file;
 pub(crate) mod float;
 pub(crate) mod heap;
 pub(crate) mod json;
+pub(crate) mod object;
 pub(crate) mod panic;
 pub(crate) mod print;
 pub(crate) mod raise;
@@ -64,6 +66,7 @@ pub(crate) fn emit(
     // The import slots are reserved before any string, so they stay one
     // contiguous `FirstThunk` array for the Windows import descriptor.
     let platform = print::declare_imports(data, imports, target);
+    let file_api = file::declare_imports(data, imports, target);
     print::emit_write_and_exit(code, &platform);
     // The two raise routines first: a run-time failure is a pending error, and
     // every panic below marks it through `rt_raise_panic`.
@@ -93,4 +96,6 @@ pub(crate) fn emit(
     random::emit(code, data);
     time::emit(code, data, platform.sleep, platform.now);
     json::emit(code, data);
+    file::emit(code, data, target, file_api);
+    object::emit(code, data);
 }

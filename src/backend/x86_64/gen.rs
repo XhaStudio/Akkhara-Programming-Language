@@ -27,6 +27,7 @@ use super::encode::*;
 use super::unsupported;
 use super::{builtin, Builtin, Kind, Shape, TypedProgram, MAX_ARGS};
 use crate::ir::mir::*;
+use crate::runtime::value::TAG_OBJECT;
 use crate::runtime::{self, Target};
 use crate::scope::symbol::VarId;
 
@@ -1268,6 +1269,10 @@ impl Gen {
                         code.mov_data_address(RAX, text);
                         code.call("rt_print_str");
                     }
+                    Kind::Object => {
+                        code.mov_rr(RDI, RAX);
+                        code.call("rt_obj_print");
+                    }
                     Kind::List | Kind::Tuple | Kind::Set | Kind::Dict => {
                         // The collection printer writes the `repr` form; the
                         // top-level `print` adds the statement newline.
@@ -1285,6 +1290,74 @@ impl Gen {
                         code.call("rt_print_dynamic");
                     }
                 }
+            }
+            // `obj.field`: the runtime walks the object's fields by name and
+            // answers a `{tag, word}` pair (`E082`/`E083` when it cannot).
+            MirInst::Field {
+                dest,
+                base,
+                field,
+                line,
+            } => {
+                let name = data.intern(field);
+                match self.kind(base)? {
+                    Kind::Object => {
+                        self.load(code, data, base);
+                        code.mov_imm32(RSI, TAG_OBJECT as i32);
+                    }
+                    // A dynamic value is the pair itself, so its tag and word
+                    // come out of the pair.
+                    Kind::Dynamic => {
+                        self.load(code, data, base);
+                        code.mov_rr(R11, RAX);
+                        code.load_ptr_disp32(RSI, R11, 0);
+                        code.load_ptr_disp32(RAX, R11, 8);
+                    }
+                    // Any other value is not an object: the runtime raises the
+                    // interpreter's `E083`, naming the kind the tag says, so a
+                    // program that reads a field off a number fails the same
+                    // way it does when interpreted.
+                    kind => {
+                        self.load(code, data, base);
+                        code.mov_imm32(RSI, kind.tag() as i32);
+                    }
+                }
+                code.mov_data_address(RCX, name);
+                code.mov_imm32(RDX, *line as i32);
+                code.call("rt_obj_get");
+                self.store(code, &Operand::Temp(*dest));
+            }
+            // The class constructor's own object, before its body fills it.
+            MirInst::NewObject { dest, class, .. } => {
+                let name = data.intern(class);
+                code.mov_data_address(RDI, name);
+                code.call("rt_obj_new");
+                self.store(code, &Operand::Temp(*dest));
+            }
+            // `self.field = value`: the runtime finds (or appends) the field.
+            MirInst::StoreField {
+                base, field, value, ..
+            } => {
+                let name = data.intern(field);
+                self.load(code, data, base);
+                code.push(RAX);
+                code.push(RAX);
+                self.load(code, data, value);
+                match self.kind(value)? {
+                    Kind::Dynamic => {
+                        code.mov_rr(R11, RAX);
+                        code.load_ptr_disp32(RCX, R11, 8);
+                        code.load_ptr_disp32(RDX, R11, 0);
+                    }
+                    kind => {
+                        code.mov_rr(RCX, RAX);
+                        code.mov_imm32(RDX, kind.tag() as i32);
+                    }
+                }
+                code.mov_data_address(RSI, name);
+                code.pop(RDI);
+                code.pop(RDI);
+                code.call("rt_obj_set");
             }
             MirInst::ToStr { dest, value } => {
                 self.to_str(code, data, value)?;
@@ -1365,6 +1438,7 @@ impl Gen {
                 lib,
                 func,
                 args,
+                line,
             } => {
                 // A compiled library function: its arguments travel in the
                 // calling-convention registers exactly as a named call's do,
@@ -1480,6 +1554,82 @@ impl Gen {
                     // `json.parse` of a text written where the call is: the
                     // compiler's own parser reads it, so the tree is exactly
                     // the one an interpreting run would build.
+                    // `file`: the disk work is a runtime routine per call.
+                    // The path is always text (the analyzer refuses anything
+                    // else), and a written value is spelled with the same
+                    // display rules `print` uses.
+                    "read" => {
+                        code.mov_imm32(RSI, *line as i32);
+                        code.call("rt_file_read");
+                    }
+                    "lines" => {
+                        code.mov_imm32(RSI, *line as i32);
+                        code.call("rt_file_lines");
+                    }
+                    "list" => {
+                        code.mov_imm32(RSI, *line as i32);
+                        code.call("rt_file_list");
+                    }
+                    "size" => {
+                        code.mov_imm32(RSI, *line as i32);
+                        code.call("rt_file_size");
+                    }
+                    "delete" => {
+                        code.mov_imm32(RSI, *line as i32);
+                        code.call("rt_file_delete");
+                    }
+                    "exists" => code.call("rt_file_exists"),
+                    "write" | "append" => {
+                        match self.kind(&args[1])? {
+                            Kind::Str => {}
+                            Kind::Int => {
+                                // The writers use the argument registers
+                                // themselves, so the path is kept across the
+                                // conversion (an even number of pushes keeps
+                                // the stack 16-byte aligned for the call).
+                                code.push(RDI);
+                                code.push(RDI);
+                                code.mov_rr(RAX, RSI);
+                                code.call("rt_str_int");
+                                code.mov_rr(RSI, RAX);
+                                code.pop(RDI);
+                                code.pop(RDI);
+                            }
+                            Kind::Float => {
+                                code.push(RDI);
+                                code.push(RDI);
+                                code.mov_rr(RAX, RSI);
+                                code.call("rt_str_float");
+                                code.mov_rr(RSI, RAX);
+                                code.pop(RDI);
+                                code.pop(RDI);
+                            }
+                            Kind::Bool => {
+                                // The interpreter's display writes `True` /
+                                // `False` for a boolean.
+                                let yes = data.intern("True");
+                                let no = data.intern("False");
+                                let false_at = format!("file_text_false{}", self.next_site());
+                                let done = format!("file_text_done{}", self.next_site());
+                                code.test_rr(RSI, RSI);
+                                code.jcc(CC_E, &false_at);
+                                code.mov_data_address(RSI, yes);
+                                code.jmp(&done);
+                                code.label(&false_at);
+                                code.mov_data_address(RSI, no);
+                                code.label(&done);
+                            }
+                            other => {
+                                return Err(unsupported(&format!(
+                                    "a file write of a {} (only text, numbers and true/false are in the slice)",
+                                    other.name()
+                                )))
+                            }
+                        }
+                        code.mov_imm32(RDX, *line as i32);
+                        code.mov_imm32_zero(RCX, u32::from(name == "append"));
+                        code.call("rt_file_store");
+                    }
                     "parse" => {
                         let Operand::Const(Const::Str(text)) = &args[0] else {
                             return Err(unsupported(
@@ -1805,6 +1955,12 @@ impl Gen {
             Kind::Null => {
                 let text = data.intern("null");
                 code.mov_data_address(RAX, text);
+            }
+            // `str(object)` and `{object}` interpolation are the object's
+            // `repr`, the same text `print` writes.
+            Kind::Object => {
+                code.mov_rr(RDI, RAX);
+                code.call("rt_obj_to_str");
             }
             other => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
         }

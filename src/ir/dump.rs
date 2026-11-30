@@ -149,6 +149,9 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
                 line
             );
         }
+        HirStmt::NewObject { var, class, line } => {
+            let _ = writeln!(out, "{}new {} -> {}  (line {})", pad, class, var, line);
+        }
         HirStmt::Print { value, line } => {
             let _ = writeln!(out, "{}print {}  (line {})", pad, expr(value), line);
         }
@@ -386,10 +389,12 @@ fn expr(value: &HirExpr) -> String {
             format!("{{{}}}", pairs.join(", "))
         }
         HirExpr::Index(base, indices) => format!("{}[{}]", expr(base), join(indices)),
-        HirExpr::Field(object, field) => format!("{}.{}", expr(object), field),
+        HirExpr::Field(object, field, _) => format!("{}.{}", expr(object), field),
         HirExpr::Call(name, args) => format!("{}({})", name, join(args)),
         HirExpr::CallValue(var, args) => format!("{}({})", var, join(args)),
-        HirExpr::LibCall { lib, func, args } => {
+        HirExpr::LibCall {
+            lib, func, args, ..
+        } => {
             format!("{}.{}({})", lib, func, join(args))
         }
         HirExpr::Lambda(index) => format!("fn#{}", index),
@@ -496,6 +501,7 @@ fn inst_text(inst: &MirInst) -> String {
             lib,
             func,
             args,
+            ..
         } => format!("t{} = call {}.{}({})", dest, lib, func, operands(args)),
         MirInst::Index {
             dest,
@@ -503,7 +509,12 @@ fn inst_text(inst: &MirInst) -> String {
             indices,
             ..
         } => format!("t{} = {}[{}]", dest, base, operands(indices)),
-        MirInst::Field { dest, base, field } => format!("t{} = {}.{}", dest, base, field),
+        MirInst::Field {
+            dest, base, field, ..
+        } => format!("t{} = {}.{}", dest, base, field),
+        MirInst::NewObject { dest, class, .. } => {
+            format!("t{} = new {}", dest, class)
+        }
         MirInst::List { dest, items } => format!("t{} = [{}]", dest, operands(items)),
         MirInst::Tuple { dest, items } => format!("t{} = ({})", dest, operands(items)),
         MirInst::Set { dest, items } => format!("t{} = {{{}}}", dest, operands(items)),
@@ -530,7 +541,9 @@ fn inst_text(inst: &MirInst) -> String {
             value,
             ..
         } => format!("{}[{}] = {}", base, operands(indices), value),
-        MirInst::StoreField { base, field, value } => {
+        MirInst::StoreField {
+            base, field, value, ..
+        } => {
             format!("{}.{} = {}", base, field, value)
         }
         MirInst::Destructure { names, value, .. } => {

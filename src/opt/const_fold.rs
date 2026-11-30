@@ -209,6 +209,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         | MirInst::LibCall { dest, .. }
         | MirInst::Index { dest, .. }
         | MirInst::Field { dest, .. }
+        | MirInst::NewObject { dest, .. }
         | MirInst::List { dest, .. }
         | MirInst::Tuple { dest, .. }
         | MirInst::Set { dest, .. }

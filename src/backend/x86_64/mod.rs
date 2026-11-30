@@ -112,6 +112,10 @@ pub(crate) enum Kind {
     Tuple,
     Set,
     Dict,
+    /// An object: the value a class's constructor answers and the three
+    /// library value types carry. A field read off one is `Dynamic`, because
+    /// what a field holds is only known when the program runs.
+    Object,
     /// An element whose kind is not the same from one position to the next.
     ///
     /// The runtime descriptor already carries a tag beside every element word,
@@ -368,6 +372,7 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
         MirInst::LibCall { .. } => "a library call",
         MirInst::Index { .. } => "an index",
         MirInst::Field { .. } => "a field access",
+        MirInst::NewObject { .. } => "a new object",
         MirInst::List { .. } => "a list",
         MirInst::Tuple { .. } => "a tuple",
         MirInst::Set { .. } => "a set",
@@ -558,10 +563,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
         for block in &function.blocks {
             for instruction in &block.insts {
-                if matches!(
-                    instruction,
-                    MirInst::Field { .. } | MirInst::IsType { .. } | MirInst::StoreField { .. }
-                ) {
+                if matches!(instruction, MirInst::IsType { .. }) {
                     return Err(unsupported(name_instruction(instruction)));
                 }
             }
@@ -1287,6 +1289,28 @@ fn learn_instruction(
                 changed |= learn_operand(value, kind, typed)?;
             }
         }
+        // An object a class's constructor makes: its fields are set one by
+        // one, and a field read answers a dynamic pair because what the field
+        // holds is only known when the program runs.
+        MirInst::NewObject { dest, .. } => {
+            changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+        }
+        MirInst::Field { dest, .. } => {
+            // A field read is a dynamic pair whatever the object holds, and a
+            // read off a value that is not an object is the interpreter's
+            // run-time `E083`, so no kind is refused here.
+            changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+        }
+        MirInst::StoreField { base, .. } => {
+            if let Some(kind) = kind_of(base, typed) {
+                if kind != Kind::Object {
+                    return Err(unsupported(&format!(
+                        "a store into a field of {}",
+                        kind.mm_name()
+                    )));
+                }
+            }
+        }
         MirInst::Binary { dest, op, lhs, rhs } => {
             if !matches!(op, '+' | '-' | '*' | '%' | '/') {
                 return Err(unsupported("that arithmetic operator"));
@@ -1647,6 +1671,7 @@ fn learn_instruction(
             lib,
             func,
             args,
+            ..
         } => {
             let Some(canonical) = crate::stdlib::resolve_library(lib, &program.libraries) else {
                 return Err(unsupported(&format!(
@@ -1839,6 +1864,43 @@ fn learn_instruction(
                     let tree = crate::stdlib::json::parse(text).map_err(json_parse_error)?;
                     changed |= learn_collection(*dest, json_shape(&tree), typed)?;
                 }
+                // `file`: the path and the written value are checked here,
+                // so the runtime only ever sees the kinds it can spell.
+                "read" => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
+                }
+                "lines" | "list" => {
+                    changed |=
+                        learn_collection(*dest, Shape::list(Shape::Scalar(Kind::Str)), typed)?;
+                }
+                "write" | "append" => {
+                    if let Some(kind) = kind_of(&args[0], typed) {
+                        if kind != Kind::Str {
+                            return Err(unsupported(&format!(
+                                "a file call whose path is a {} (it wants text)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                    if let Some(kind) = kind_of(&args[1], typed) {
+                        match kind {
+                            Kind::Str | Kind::Int | Kind::Float | Kind::Bool => {}
+                            other => {
+                                return Err(unsupported(&format!(
+                                    "a file write of a {} (only text, numbers and true/false are in the slice)",
+                                    other.name()
+                                )))
+                            }
+                        }
+                    }
+                }
+                "exists" => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+                }
+                "size" => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+                }
+                "delete" => {}
                 other => return Err(unsupported(&format!("a library call to \"{other}\""))),
             }
         }
@@ -1883,7 +1945,11 @@ fn learn_instruction(
             match kind_of(value, typed) {
                 // `str(null)` is the text `null`, the interpreter's
                 // `display` of it.
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null) => {}
+                // An object's display text is its `repr`, which the object
+                // layer renders into a builder, so it is `str`-able too.
+                Some(
+                    Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null | Kind::Object,
+                ) => {}
                 Some(other) => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
                 None => {}
             }
@@ -2067,10 +2133,7 @@ fn learn_instruction(
             return Ok(changed);
         }
         other => {
-            if matches!(
-                other,
-                MirInst::Field { .. } | MirInst::IsType { .. } | MirInst::StoreField { .. }
-            ) {
+            if matches!(other, MirInst::IsType { .. }) {
                 return Err(unsupported(name_instruction(other)));
             }
         }
@@ -2193,9 +2256,11 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             match kind_of(&args[0], typed) {
-                // `str(null)` is the text `null`, the interpreter's
-                // `display` of it.
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null) => {}
+                // `str(null)` is the text `null`, and `str(obj)` an object's
+                // `repr`; both are the interpreter's `display` form.
+                Some(
+                    Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null | Kind::Object,
+                ) => {}
                 Some(other) => {
                     return Err(unsupported(&format!("a `{}` of a {}", name, other.name())))
                 }
@@ -2861,6 +2926,7 @@ impl Kind {
             Kind::Tuple => "tuple",
             Kind::Set => "set",
             Kind::Dict => "dict",
+            Kind::Object => "object",
             Kind::Dynamic => "dynamic",
             Kind::Null => "null",
             Kind::Fn => "function",
@@ -2872,7 +2938,8 @@ impl Kind {
     /// because their word decides how to print them.
     pub(crate) fn tag(self) -> u64 {
         use crate::runtime::value::{
-            TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_SET, TAG_STR, TAG_TUPLE,
+            TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT, TAG_SET,
+            TAG_STR, TAG_TUPLE,
         };
         match self {
             Kind::Int => TAG_INT,
@@ -2890,6 +2957,7 @@ impl Kind {
             Kind::Tuple => TAG_TUPLE,
             Kind::Set => TAG_SET,
             Kind::Dict => TAG_DICT,
+            Kind::Object => TAG_OBJECT,
             // A dynamic element is never written with one tag: every element
             // keeps its own kind's tag, and the analyzer refuses a value whose
             // kind varies before this can be asked.
@@ -2909,6 +2977,7 @@ impl Kind {
             Kind::Tuple => "အစု",
             Kind::Set => "အုပ်စု",
             Kind::Dict => "အဘိဓာန်",
+            Kind::Object => "class object",
             Kind::Dynamic => "အမျိုးမျိုးသော တန်ဖိုး",
             Kind::Null => "null",
             Kind::Fn => "လုပ်ဆောင်ချက်",

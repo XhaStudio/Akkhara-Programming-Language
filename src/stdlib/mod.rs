@@ -22,6 +22,9 @@ pub(crate) fn native_library(name: &str) -> Option<&'static str> {
         "ကျပန်း" => Some("random"),
         "အချိန်" | "time" => Some("time"),
         "json" | "ဂျေဆန်" => Some("json"),
+        // The interpreter knows this library by both spellings, so a compiled
+        // program accepts both too.
+        "file" | "ဖိုင်" => Some("file"),
         _ => None,
     }
 }
@@ -48,6 +51,17 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
             "ရေးပါ" | "stringify" => Some(("stringify", 1)),
             "လှပစွာ" | "pretty" => Some(("pretty", 1)),
             "ရယူ" | "get" => Some(("get", 3)),
+            _ => None,
+        },
+        "file" => match func {
+            "ဖတ်" | "read" => Some(("read", 1)),
+            "လိုင်းများ" | "lines" => Some(("lines", 1)),
+            "ရေး" | "write" => Some(("write", 2)),
+            "ထပ်" | "append" => Some(("append", 2)),
+            "ရှိ" | "exists" => Some(("exists", 1)),
+            "စာရင်း" | "list" => Some(("list", 1)),
+            "အရွယ်" | "size" => Some(("size", 1)),
+            "ဖျက်" | "delete" => Some(("delete", 1)),
             _ => None,
         },
         _ => None,

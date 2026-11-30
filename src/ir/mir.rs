@@ -169,6 +169,8 @@ pub(crate) enum MirInst {
         lib: String,
         func: String,
         args: Vec<Operand>,
+        /// The source line: the file library's errors quote it.
+        line: usize,
     },
     Index {
         dest: Temp,
@@ -183,6 +185,14 @@ pub(crate) enum MirInst {
         dest: Temp,
         base: Operand,
         field: String,
+        /// The source line: a missing field reports the interpreter's `E082`,
+        /// and a value that is not an object its `E083`, both quoting it.
+        line: usize,
+    },
+    /// A fresh object of `class`, made by the runtime's object layer.
+    NewObject {
+        dest: Temp,
+        class: String,
     },
     List {
         dest: Temp,

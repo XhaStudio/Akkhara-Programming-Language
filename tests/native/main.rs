@@ -828,6 +828,22 @@ const CASES: &[Case] = &[
             "[\"a\", \"b\"]",
         ],
     },
+    // A class and its object: the constructor's fields in the order they were
+    // set, the interpreter's `repr`, and field reads that answer a dynamic
+    // pair (an int and a string here).
+    Case {
+        name: "objects",
+        stdout: &[
+            "Point {x: 3, y: 4}",
+            "3",
+            "4",
+            "Person {name: \"အောင်မိုး\", age: 30}",
+            "အောင်မိုး",
+            "30",
+            "Point {x: 3, y: 4}",
+            "အရာဝတ္ထု Point {x: 3, y: 4}",
+        ],
+    },
 ];
 
 fn akk() -> &'static Path {
@@ -1546,10 +1562,12 @@ const REFUSED: &[Refused] = &[
         mentions: "closes over a binding",
         source: "fn outer() {\n    n သည် 1 ဖြစ်၏။\n    fn inner() {\n        return n;\n    }\n    return inner();\n}\nouter() ကို ဖော်ပြပါ။\n",
     },
+    // A class builds an object now, but what a field holds is only known at
+    // run time, so arithmetic on a field is still refused by name.
     Refused {
-        name: "class",
-        mentions: "E177",
-        source: "ပုံသေ Point သည်\n    fn sum() {\n        return 1;\n    }\nပြီး။\np သည် Point() ဖြစ်၏။\np ကို ဖော်ပြပါ။\n",
+        name: "class_field_arithmetic",
+        mentions: "arithmetic on a dynamic value",
+        source: "ပုံသေ Point(x) သည်\n    အလုပ် Point သည်\n        အတု x သည် x ဖြစ်၏။\n    ပြီး။\nပြီး။\np သည် Point(1) ဖြစ်၏။\nprint(p ၏ x + 1);\n",
     },
     // `sum` totals numbers only, and `keys` reads a dict only: the interpreter
 ];
@@ -3090,4 +3108,149 @@ print(d);
         "stderr was {stderr}"
     );
     assert!(stderr.contains("အက္ခရာအမှတ် 6"), "stderr was {stderr}");
+}
+
+/// The `file` library against the disk: the text read back, the lines, the
+/// folder listing, a Myanmar file name, and the interpreter's own sentences
+/// when a file is missing or is not UTF-8. Each case runs in its own folder,
+/// so the two engines see the same files and neither run's leftovers reach
+/// the other.
+#[test]
+fn the_file_library_matches_the_interpreter() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let cases = [
+        (
+            "file_round_trip",
+            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+
+ဖိုင် ၏ ရေး("notes.txt", "line one\nline two\n") ကို လုပ်ပါ။
+print(ဖိုင်.ရှိ("notes.txt"));
+print(ဖိုင်.အရွယ်("notes.txt"));
+print(ဖိုင်.ဖတ်("notes.txt"));
+print(ဖိုင်.လိုင်းများ("notes.txt"));
+ဖိုင် ၏ ထပ်("notes.txt", "three") ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("notes.txt"));
+ဖိုင် ၏ ရေး("number.txt", 42) ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("number.txt"));
+ဖိုင် ၏ ရေး("flag.txt", true) ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("flag.txt"));
+ဖိုင် ၏ ဖျက်("notes.txt") ကို လုပ်ပါ။
+print(ဖိုင်.ရှိ("notes.txt"));
+"#,
+        ),
+        (
+            "file_myanmar_name",
+            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+
+ဖိုင် ၏ ရေး("မြန်မာ.txt", "မင်္ဂလာပါ\nဒုတိယ") ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("မြန်မာ.txt"));
+print(ဖိုင်.အရွယ်("မြန်မာ.txt"));
+print(ဖိုင်.လိုင်းများ("မြန်မာ.txt"));
+ဖိုင် ၏ ဖျက်("မြန်မာ.txt") ကို လုပ်ပါ။
+print(ဖိုင်.ရှိ("မြန်မာ.txt"));
+"#,
+        ),
+        (
+            "file_list",
+            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+
+print(ဖိုင်.စာရင်း("folder"));
+"#,
+        ),
+        (
+            "file_missing",
+            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+
+print("before");
+print(ဖိုင်.ဖတ်("မရှိသော.txt"));
+print("after");
+"#,
+        ),
+        (
+            "file_delete_missing",
+            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+
+ဖိုင် ၏ ဖျက်("မရှိသော.txt") ကို လုပ်ပါ။
+"#,
+        ),
+        (
+            "file_invalid_utf8",
+            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+
+print(ဖိုင်.ဖတ်("bad.bin"));
+"#,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let case = format!("{name} ({label})");
+            let dir = work_dir(name, label);
+            match name {
+                "file_list" => {
+                    let folder = dir.join("folder");
+                    fs::create_dir_all(&folder).expect("the folder");
+                    fs::write(folder.join("b.txt"), "b\n").expect("b.txt");
+                    fs::write(folder.join("a.txt"), "a\n").expect("a.txt");
+                }
+                "file_invalid_utf8" => {
+                    fs::write(dir.join("bad.bin"), [0xFFu8, 0xFE, b'b']).expect("bad bytes");
+                }
+                _ => {}
+            }
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            // Both ends run inside the case folder, so the relative paths the
+            // program names reach the files this test prepared.
+            let reference = run(&mut Command::new(akk()).arg(&source).current_dir(&dir));
+            let reference_stdout = program_output(text(&reference.stdout));
+            let reference_stderr = text(&reference.stderr);
+            let reference_exit = reference.status.code().unwrap_or(-1);
+
+            let mut command = Command::new(akk());
+            command.arg("build").arg(&source).current_dir(&dir);
+            if !optimize {
+                command.arg("--no-opt");
+            }
+            let built = run(&mut command);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{case}: `akk build` failed with {}\n    stderr: {}",
+                    built.status,
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = run(&mut Command::new(executable_for(&source)).current_dir(&dir));
+            let native_stdout = text(&native.stdout);
+            let native_stderr = text(&native.stderr);
+            if native_stdout != reference_stdout {
+                failures.push(format!(
+                    "{case}: stdout was {native_stdout:?}, the interpreter wrote {reference_stdout:?}"
+                ));
+            }
+            if native_stderr != reference_stderr {
+                failures.push(format!(
+                    "{case}: stderr was {native_stderr:?}, the interpreter wrote {reference_stderr:?}"
+                ));
+            }
+            let exit = native.status.code().unwrap_or(-1);
+            if exit != reference_exit {
+                failures.push(format!(
+                    "{case}: exit was {exit}, the interpreter exited {reference_exit}"
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} file check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
 }
