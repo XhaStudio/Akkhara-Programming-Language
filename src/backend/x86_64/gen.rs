@@ -90,6 +90,15 @@ pub(crate) struct Data {
 /// this one is full, so the size here is no longer a limit on a program.
 pub(crate) const ARENA_SIZE: u32 = 256 * 1024;
 
+#[cfg(test)]
+impl Data {
+    /// The image's bytes and the data words that name other offsets, for a
+    /// test that assembles its own program instead of compiling one.
+    pub(crate) fn into_parts(self) -> (Vec<u8>, Vec<(u32, u32)>) {
+        (self.bytes, self.pointers)
+    }
+}
+
 impl Data {
     /// Reserve `size` zeroed bytes and return their offset. The collection
     /// runtime writes descriptors here at run time.
@@ -129,6 +138,14 @@ impl Data {
         offset
     }
 
+    /// Mark the eight-byte word at `at` as naming `target`, another offset in
+    /// the pool: the image writer turns it into an address once it knows where
+    /// the data section lands. `at` has to be eight-byte aligned.
+    pub(crate) fn add_pointer(&mut self, at: u32, target: u32) {
+        debug_assert!(at % 8 == 0);
+        self.pointers.push((at, target));
+    }
+
     /// Reserve an eight-byte slot for a value the loader fills in.
     pub(crate) fn reserve_slot(&mut self) -> u32 {
         while self.bytes.len() % 8 != 0 {
@@ -155,6 +172,12 @@ impl Data {
 /// Compile a whole MIR program into one image.
 pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, String> {
     let typed = analyze(program)?;
+    // The route table is a build-time product: every registration is read and
+    // checked here, with the interpreter's own rules and sentences, before a
+    // byte is emitted, and the checked table goes into the image. Step 4's
+    // dispatch matches against it; the registrations themselves carry no
+    // run-time work.
+    let routes = crate::backend::routes::collect(program)?;
 
     let mut code = Code::new();
     let mut data = Data::default();
@@ -177,6 +200,7 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         arena,
         arena_size: ARENA_SIZE,
     };
+    let _route_table = crate::backend::routes::emit_table(&mut data, &routes);
     let mut imports = Vec::new();
     // Label names must be unique across the whole image: `finish` resolves a
     // branch to the first label that matches, so a per-function counter would
@@ -1449,13 +1473,27 @@ impl Gen {
                         "a library call to \"{lib}\" (that library is not imported in this file)"
                     )));
                 };
-                let Some((name, _)) = crate::stdlib::native_library_function(canonical, func)
+                let Some((name, arity)) = crate::stdlib::native_library_function(canonical, func)
                 else {
                     return Err(unsupported(&format!(
                         "a library call to \"{canonical}\" ၏ \"{func}\""
                     )));
                 };
+                // `server.reply` and `server.redirect` take one optional
+                // trailing argument, as they do when interpreted.
+                let optional = crate::stdlib::native_library_optional_last(canonical, func);
+                if args.len() != arity && !(optional && args.len() == arity + 1) {
+                    return Err(unsupported(&format!(
+                        "a library call to \"{func}\" with {} argument(s)",
+                        args.len()
+                    )));
+                }
+                // A `server` call reads its own arguments: its routines take
+                // them in their own order, with a value's tag beside its word.
                 for (position, arg) in args.iter().enumerate() {
+                    if canonical == "server" {
+                        break;
+                    }
                     self.load(code, data, arg);
                     if position == 0 && name == "value" && self.kind(arg)? == Kind::Str {
                         code.call("rt_clusters_list");
@@ -1551,6 +1589,83 @@ impl Gen {
                             code.mov_rr(RAX, RDX);
                         }
                     }
+                    // `server.reply(status, body[, content_type])`: the status
+                    // and the content type go straight through, and the body is
+                    // a `{tag, word}` pair so the runtime can spell anything it
+                    // holds. The answer is the response object a handler
+                    // returns.
+                    "reply" => {
+                        let fname = data.intern(func);
+                        self.load(code, data, &args[0]);
+                        code.mov_rr(RDI, RAX);
+                        self.load(code, data, &args[1]);
+                        match self.kind(&args[1])? {
+                            Kind::Dynamic => {
+                                code.mov_rr(R11, RAX);
+                                code.load_ptr_disp32(RDX, R11, 0);
+                                code.load_ptr_disp32(RSI, R11, 8);
+                            }
+                            kind => {
+                                code.mov_rr(RSI, RAX);
+                                code.mov_imm32(RDX, kind.tag() as i32);
+                            }
+                        }
+                        match args.get(2) {
+                            Some(content_type) => {
+                                self.load(code, data, content_type);
+                                code.mov_rr(RCX, RAX);
+                            }
+                            None => {
+                                let text = data.intern("text/plain; charset=utf-8");
+                                code.mov_data_address(RCX, text);
+                            }
+                        }
+                        code.mov_imm32(R8, *line as i32);
+                        code.mov_data_address(R9, fname);
+                        code.call("rt_server_reply");
+                    }
+                    // `server.redirect(url[, status])`: a 302 unless the
+                    // program names another 3xx status.
+                    "redirect" => {
+                        let fname = data.intern(func);
+                        match args.get(1) {
+                            Some(status) => {
+                                self.load(code, data, status);
+                                code.mov_rr(RDI, RAX);
+                            }
+                            None => code.mov_imm32(RDI, 302),
+                        }
+                        self.load(code, data, &args[0]);
+                        code.mov_rr(RSI, RAX);
+                        code.mov_imm32(R8, *line as i32);
+                        code.mov_data_address(R9, fname);
+                        code.call("rt_server_redirect");
+                    }
+                    // `server.header(response, name, value)`: the runtime adds
+                    // the header to a copy of the response, which is what the
+                    // interpreter hands back.
+                    "header" => {
+                        let fname = data.intern(func);
+                        self.load(code, data, &args[0]);
+                        code.mov_rr(RDI, RAX);
+                        self.load(code, data, &args[1]);
+                        code.mov_rr(RSI, RAX);
+                        self.load(code, data, &args[2]);
+                        match self.kind(&args[2])? {
+                            Kind::Dynamic => {
+                                code.mov_rr(R11, RAX);
+                                code.load_ptr_disp32(RDX, R11, 0);
+                                code.load_ptr_disp32(RCX, R11, 8);
+                            }
+                            kind => {
+                                code.mov_rr(RCX, RAX);
+                                code.mov_imm32(RDX, kind.tag() as i32);
+                            }
+                        }
+                        code.mov_imm32(R8, *line as i32);
+                        code.mov_data_address(R9, fname);
+                        code.call("rt_server_header");
+                    }
                     // `json.parse` of a text written where the call is: the
                     // compiler's own parser reads it, so the tree is exactly
                     // the one an interpreting run would build.
@@ -1639,6 +1754,14 @@ impl Gen {
                         let tree =
                             crate::stdlib::json::parse(text).map_err(super::json_parse_error)?;
                         json_constant(code, data, &tree);
+                    }
+                    // A route registration was read by `routes::collect` before
+                    // this function ran; the table it built is what step 4's
+                    // dispatch will match against, and the call itself answers
+                    // nothing, exactly as it does when interpreted.
+                    "route_get" | "route_post" | "route_put" | "route_delete" | "route_patch"
+                    | "route" => {
+                        code.mov_imm32_zero(RAX, 0);
                     }
                     other => return Err(unsupported(&format!("a library call to \"{other}\""))),
                 }

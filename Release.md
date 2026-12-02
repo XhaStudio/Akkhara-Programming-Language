@@ -1,7 +1,200 @@
-# Akkhara `v3.1.9-alpha.4` — ထွက်ရှိမှု မှတ်တမ်း
+# Akkhara `v3.1.9-alpha.6` — ထွက်ရှိမှု မှတ်တမ်း
 
-**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ နိုဝင်ဘာ ၃၀
-**အထူးအဆင့် (tag):** `v3.1.9-alpha.4`
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.6`
+
+ဤဗားရှင်းတွင် native backend သည် **HTTP server ၏ အခြေခံ နှစ်ဆင့်** ကို
+ပြီးစီးပါသည် — HTTP/1.1 request parser (အဆင့် ၂) နှင့် `server-request`
+object နှင့် build-time route table (အဆင့် ၃)။ `ဆာဗာ ၏ ရယူ`/`ပို့`/
+`အစားထိုး`/`ဖျက်`/`ပြင်ဆင်`/`လမ်းကြောင်း` ကို `akk build` က ယခု လက်ခံပြီး
+interpreter ၏ စည်းမျဉ်းအတိုင်း build time တွင် စစ်ဆေးပါသည်။
+`ဆောင်ရွက်`/`serve` ကို ယခုတိုင် `E177` ဖြင့် ရိုးသားစွာ ငြင်းဆဲ ဖြစ်သည် —
+dispatch နှင့် response writer သည် နောက်အဆင့် (အဆင့် ၄) ဖြစ်သည်။
+ထို့ကြောင့် ဤဗားရှင်းသည် server တစ်ခု မဖွင့်နိုင်သေးပါ; ဖွင့်သည့်ဟန်
+မဆောင်ပါ။
+
+ယခင်ဗားရှင်း (alpha.5) တွင် native backend သည် `ဆာဗာ` library ၏ တန်ဖိုးပိုင်း
+(`အဖြေ`၊ `ခေါင်းစီးထည့်`၊ `ပြန်ညွှန်း`)၊ class/object၊ destructuring၊
+`အချိန်`၊ `ဂျေဆန်` နှင့် `ဖိုင်` တို့ကို ပံ့ပိုးခဲ့သည်။ ဤဗားရှင်းက ထို
+အပေါ်တွင် OS I/O လမ်းကြောင်း (socket → HTTP → route table → request object)
+ကို ဆက်လက် တည်ဆောက်သည်။
+
+---
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **HTTP/1.1 request parser** (`src/runtime/http.rs`): `rt_http_request` သည်
+  connection တစ်ခုမှ request တစ်ခုကို ဖတ်ပြီး စကားလုံး ၆ လုံးပါ record
+  ပြန်သည် — `method`၊ `path`၊ `query`၊ `body`၊ `headers` နှင့် status
+  (`0`၊ `400` သို့ `413`)။ head ကို `\r\n\r\n` တွင် ရပ်၊ method သည်
+  စာလုံးကြီး ASCII၊ target သည် `/` ဖြင့် စ၊ query ကို ပထမ `?` တွင် ခွဲ၊
+  body သည် `Content-Length` ဘိုက်အတိအကျ (အမည်ကို case မခွဲ)။ head မဆံ့လျှင်
+  `400`၊ body buffer ထဲ မဆံ့လျှင် `413`။ header ဘလောက်ကို `CR` ဖယ်၍
+  `Name: value\n` အဖြစ် ပြောင်းသည် — interpreter ၏ request object က
+  ထိုပုံစံအတိုင်း သယ်သည်။
+- **Route registration** (`src/backend/routes.rs`): `ရယူ`/`ပို့`/`အစားထိုး`/
+  `ဖျက်`/`ပြင်ဆင်`/`လမ်းကြောင်း` ကို MIR မှ ဖတ်၍ build-time ဇယား တည်ဆောက်သည်။
+  Method စာလုံးကြီး၊ path က `/` ဖြင့် စ၊ handler သည် program ထဲတွင် ရှိရမည်၊
+  `:name` တစ်ခုတည်း တစ်ခါ၊ shape တူ route နှစ်ခု မဖြစ်ရ — ချိုးဖောက်လျှင်
+  interpreter ၏ `E130` စာကြောင်း (လိုင်းနံပါတ်နှင့်တကွ)။ Argument များ
+  literal မဟုတ်လျှင် `E177`။ Registration ကိုယ်တိုင် run-time တွင် ဘာမှ
+  မလုပ်သဖြင့် code တစ်လုံး မထုတ်ပါ။
+- **`server-request` object** (`src/runtime/request.rs`): `rt_server_request`
+  သည် အကွက် ၇ ခု (`method`/`နည်းလမ်း`၊ `path`/`လမ်း`၊ `query`/`မေးခွန်း`၊
+  `query_params`/`မေးခွန်းအပိုင်း`၊ `path_params`/`လမ်းအပိုင်း`၊
+  `body`/`ကိုယ်ထည်`၊ `headers`/`ခေါင်းစီး`) ကို interpreter ၏ အစီအစဉ်အတိုင်း
+  တည်ဆောက်သည်။ `rt_server_decode_range`/`rt_server_decode` က `%XX` ကို
+  ပြန်ဖြေပြီး query အတွက် `+` ကို space အဖြစ် ယူသည်။
+  `rt_server_query_pairs` က query ကို `&`/`=` ဖြင့် ခွဲ၍ နှစ်ဖက်လုံး decode
+  လုပ်သည်။ `rt_server_dict_from_pairs` က pair block ကို dict အဖြစ် ပြောင်း
+  သည် (အမည် ထပ်လျှင် နေရာ မပြောင်း၊ တန်ဖိုး အသစ် — `pairs_to_dict` အတိုင်း)။
+
+## ၂။ ဘယ်လို လုပ်ဆောင်သနည်း
+
+Interpreter တွင် route တစ်ခုသည် run-time ဇယား ထဲ ဝင်သည်။ Compiled
+program တွင် ဇယား မရှိသေးသဖြင့် route များကို **build time** တွင်
+စုစည်းသည်။ `akk build` သည် MIR ကို ဖတ်ပြီး `routes::collect` ကို
+မည်သည့် code မဆို မထုတ်မီ ခေါ်သည်; ထို function သည် interpreter ၏
+`add_server_route` စစ်ဆေးမှုအားလုံးကို အတိအကျ ပြန်လုပ်သည်။ ထို့ကြောင့်
+ငြင်းဆိုမှု စာကြောင်းများသည် interpreter နှင့် စကားလုံးတိုင်း တူသည်။
+
+စစ်ပြီးသော ဇယားကို executable ၏ data အပိုင်းထဲ ထည့်သည် — route အရေအတွက်၊
+ပြီးလျှင် route တစ်ခုစီ၏ method၊ path၊ shape၊ handler နှင့် လိုင်းနံပါတ်
+(string များကို address အဖြစ်)။ ထို data ကို ယခုတိုင် မည်သည့် code မှ
+မဖတ်ရသေးပါ; အဆင့် ၄ ၏ dispatch က ဖတ်မည်။
+
+Route တစ်ခု မှတ်ခြင်းသည် run-time တွင် ဘာမှ မပြောင်းလဲပါ — `serve` သာ
+ဇယားကို ဖတ်သည်။ ထို့ကြောင့် route များ မှတ်ပြီး `serve` မခေါ်သော
+ပရိုဂရမ်သည် interpreter နှင့် compiled executable နှစ်ခုလုံးတွင် ဘာမှ
+မရေးဘဲ အတူတူ ပြီးဆုံးသည်။
+
+`server-request` object ကို ယခုတိုင် မည်သည့် language statement မှ
+မခေါ်ရသေးပါ (`serve` မရှိသေးသဖြင့်)။ သို့သော် ၎င်း၏ ပုံစံကို
+စမ်းသပ်မှုက တိုက်ရိုက် သက်သေပြသည် — request တစ်ခုကို TCP ဖြင့် ပို့ပြီး
+object ၏ `repr` ကို interpreter ၏ `server_request_value` မှ ထွက်သည့်
+စာသားနှင့် byte တိုင်း နှိုင်းယှဉ်သည်။
+
+## ၃။ ဥပမာ
+
+```akk
+နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+
+fn greeting(req) {
+    return "မင်္ဂလာပါ";
+}
+
+ဆာဗာ ၏ ရယူ("/hello", "greeting") ကို လုပ်ပါ။
+ဆာဗာ ၏ ပို့("/users/:id", "greeting") ကို လုပ်ပါ။
+ဆာဗာ ၏ လမ်းကြောင်း("GET", "/users/:id/posts/:post", "greeting") ကို လုပ်ပါ။
+```
+
+`akk build` သည် ဤပရိုဂရမ်ကို ယခု လက်ခံသည် (ယခင် `E177`)။ Run
+လုပ်လျှင် ဘာမှ မရေးဘဲ ရပ်သည် — `serve` မပါသေးပါ။
+
+Interpreter က ဤ request အတွက် ဆောက်သည့် object (compiled runtime က
+ထို byte တိုင်း ထုတ်သည်):
+
+```text
+server-request {
+  method: "GET", နည်းလမ်း: "GET",
+  path: "/a/b", လမ်း: "/a/b",
+  query: "x=1&y=2", မေးခွန်း: "x=1&y=2",
+  body: "", ကိုယ်ထည်: "",
+  headers: "Host: example\n", ခေါင်းစီး: "Host: example\n",
+  path_params: {"id": "42"}, လမ်းအပိုင်း: {"id": "42"},
+  query_params: {"x": "1", "y": "2"}, မေးခွန်းအပိုင်း: {"x": "1", "y": "2"}
+}
+```
+
+## ၄။ ငြင်းဆိုမှုများ
+
+| ရေးထားသည့် အရာ | ရလဒ် |
+|---|---|
+| `ဆာဗာ ၏ ဆောင်ရွက်(8080)` / `serve` | `E177` — dispatch နှင့် listener loop မပါသေးပါ (အဆင့် ၄) |
+| path/method/handler ကို run time တွင် တွက်ခြင်း | `E177` — ဇယားကို build time တွင် ဆောက်သည် |
+| method စာလုံးကြီး မဟုတ်ခြင်း | `E130` — interpreter ၏ စာကြောင်းအတိအကျ |
+| path က `/` ဖြင့် မစခြင်း | `E130` |
+| program ထဲ မရှိသော handler | `E130` |
+| `:name` တစ်ခုတည်း နှစ်ခါ / အမည် မပါ | `E130` |
+| shape တူ route နှစ်ခု (`/u/:id` နှင့် `/u/:name`) | `E130` |
+
+`E130` များကို build time တွင် စစ်သည် — interpreter က ထို registration
+*အလုပ်လုပ်သည့်* အချိန်တွင် ဖြစ်သည်။ ထို့ကြောင့် compiled build သည်
+ပိုတင်းကျပ်သည်; မည်သည့်အခါမျှ ကွဲပြားသော အဖြေ မပေးပါ။
+
+## ၅။ parity နှင့် စမ်းသပ်မှု
+
+- `backend::routes::table_check` — ၅ ခု: literal-vs-param၊ shape တူ route
+  ငြင်းဆိုမှု (တူညီသော shape ကို method မတူလျှင် လက်ခံ)၊ method/path/
+  handler/placeholder ငြင်းဆိုမှုများ၊ run-time path → `E177`၊ server မ
+  import လျှင် route မရှိ။
+- `runtime::request::request_check` — ၃ ခု: request တစ်ခုကို TCP ဖြင့်
+  ပို့၍ object ၏ `repr` ကို interpreter နှင့် နှိုင်းယှဉ် (path param တစ်ခု၊
+  query pair နှစ်ခု)၊ query မရှိ/param မရှိ → အလွတ် dict နှစ်ခု၊
+  `%E1%80%99` နှင့် `a+b%2Bc` ပါသော query (percent-decode နှင့် `+`)။
+- `tests/native`: `the_server_library_refuses_only_serving` — `serve` ကို
+  `E177` ဖြင့် ငြင်းဆဲ၊ route fixture (`server_routes_ok.akk`) ကို လက်ခံပြီး
+  interpreter နှင့် output/exit status တူ။
+- Runtime unit test များ (socket၊ HTTP၊ PE၊ `request`) နှင့် native
+  suite အားလုံး အောင်။
+
+## ၆။ သိထားရန် ကန့်သတ်ချက်များ
+
+- ဤဗားရှင်းတွင် server တစ်ခု **မဖွင့်နိုင်ပါ** — `serve` ကို `E177` ဖြင့်
+  ငြင်းဆဲသည်။ ထို့ကြောင့် `404`/`405`/`Allow`၊ `HEAD` ကိုင်တွယ်မှု၊
+  per-request log နှင့် response writer များ မပါသေးပါ။
+- Route များကို build time တွင် စစ်သဖြင့် ဘယ်တော့မှ မ run သည့် function
+  ထဲက ထပ်နေသော route တစ်ခုသည် build ကို ရပ်စေသည် (interpreter က မ
+  ရပ်ပါ)။ ၎င်းသည် ပိုတင်းကျပ်သော ငြင်းဆိုမှုသာ; မှားသော code မထုတ်ပါ။
+- Linux socket/HTTP path ကို ဤ Windows host တွင် compile သာ လုပ်နိုင်သည်၊
+  run-test မလုပ်နိုင်ပါ။
+- `server-request` object ကို ယခုတိုင် မည်သည့် statement မှ မခေါ်ရသေးပါ;
+  ၎င်း၏ စမ်းသပ်မှုသည် runtime ကို တိုက်ရိုက် ခေါ်သည်။
+
+## ၇။ ဖိုင် ပြောင်းလဲမှု
+
+အသစ်:
+
+- `src/runtime/http.rs` — request parser နှင့် helper လေးခု + စမ်းသပ်မှု ၄ ခု
+- `src/backend/routes.rs` — build-time route table + စမ်းသပ်မှု ၅ ခု
+- `src/runtime/request.rs` — `server-request` object + စမ်းသပ်မှု ၃ ခု
+- `tests/native/fixtures/server_routes_ok.akk`
+
+ပြောင်း:
+
+- `src/runtime/mod.rs` — `http`၊ `request` module များ ချိတ်ခြင်း
+- `src/backend/mod.rs` — `routes` module
+- `src/backend/x86_64/gen.rs` — `routes::collect` ကို code မတိုင်မီ ခေါ်ခြင်း၊
+  registration အတွက် code မထုတ်ခြင်း
+- `src/backend/x86_64/mod.rs` — registration သည် တန်ဖိုး မပေးကြောင်း
+- `src/stdlib/mod.rs` — registration ခြောက်မျိုး လက်ခံခြင်း
+- `src/interp/mod.rs` — parity အတွက် `server_request_repr` (test-only)
+- `tests/native/main.rs`၊ `src/stdlib/server/README.md`
+- `Cargo.toml`၊ `Cargo.lock` — 3.1.9-alpha.6
+
+## ၈။ အဆင့်မြှင့်နည်း
+
+```sh
+akk update v3.1.9-alpha.6
+akk --version         # akk 3.1.9-alpha.6
+```
+
+`serve` ကို ယခုတိုင် မခေါ်ပါနှင့် — `E177` ဖြင့် ငြင်းမည်။ လမ်းကြောင်း
+မှတ်ခြင်းများကို ယခု ရေးထားနိုင်ပြီး build လုပ်နိုင်သည်။
+
+---
+
+# Akkhara `v3.1.9-alpha.5` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၁
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.5`
+
+ဤဗားရှင်းတွင် native backend သည် **`ဆာဗာ` (server)** library ၏
+တန်ဖိုးပိုင်းကို ပံ့ပိုးပါသည် — `အဖြေ`၊ `ခေါင်းစီးထည့်` နှင့် `ပြန်ညွှန်း`
+(interpreter နှင့် stdout၊ stderr၊ exit status ဘိုက်တိုင်း တူညီ)။
+ယခင်က ဤ import ကို `E176` ဖြင့် ငြင်းခဲ့သည်။ `ဆောင်ရွက်`/`serve`
+အပါအဝင် လမ်းကြောင်း မှတ်ခြင်း function များကို ရိုးသားစွာ `E177` ဖြင့်
+ငြင်းဆဲ ဖြစ်သည် (socket နှင့် handler dispatch မပါသေးပါ — အပိုင်း ၉)။
 
 ဤဗားရှင်းသည် native `akk build` backend တွင် **destructuring**
 (`[a, b] = value` နှင့် `(a, b) = value`) ကို ထည့်သွင်းပါသည်။ ယခင်
@@ -139,7 +332,9 @@ run time ၌ source စာသား မပါသဖြင့် ထို အက
   **match** သို့ ပြောင်းလာသည် — ယခု corpus fixture တွင် native build နှင့်
   interpreter ကွာဟမှု မရှိပါ။ `tests/parity/expectations.txt` တွင်
   match ၂၇၊ refuse ၃၂ (fixture ၅၉) — `objects` နှင့် `object_errors`
-  နှစ်ခုလည်း match အဖြစ် ပါသည်။
+  နှစ်ခုလည်း match အဖြစ် ပါသည်။ ယခု `server_values` နှင့်
+  `server_bad_status` ပါလာသဖြင့် **match ၂၉၊ refuse ၃၂
+  (fixture ၆၁)** ဖြစ်သည်။
 - `tests/native/fixtures/destructure.akk` သည် `--opt`/`--no-opt`
   နှစ်မျိုးလုံးတွင် interpreter output နှင့် တိုက်ရိုက် နှိုင်းယှဉ်သည် —
   စာရင်း၊ အုပ်စု၊ ရှိပြီးသား အမည်၊ `?:` ရလဒ်၊ parameter ၏ စုစည်းမှု၊
@@ -152,13 +347,14 @@ run time ၌ source စာသား မပါသဖြင့် ထို အက
 - `cargo fmt --all -- --check` — clean (exit 0)။
 - `cargo test --all-targets` — unit ၃၂၅၊ `tests/bundle.rs` ၄၂၊
   `tests/cli.rs` ၈၊ `tests/cli_project.rs` ၁၃၊ `tests/docs_collections.rs` ၂၊
-  `tests/native/` ၂၅၊ `tests/parity/` ၃ — စုစုပေါင်း **၄၁၈** အားလုံး
+  `tests/native/` ၂၆၊ `tests/parity/` ၃ — စုစုပေါင်း **၄၁၉** အားလုံး
   အောင်မြင်၊ ကျရှုံးမှု မရှိ။
 - Native fixture အသစ် ၂ ခု (`destructure.akk`၊ `destructure_count.akk`)
   ဖြင့် စုစုပေါင်း fixture အရေအတွက် ၅၃ မှ **၅၅** သို့ တက်ပြီး၊ ယခု
-  `objects.akk` ဖြင့် **၅၆** ဖြစ်သည်။
+  `objects.akk` ဖြင့် **၅၆**၊ ယခု `server_values.akk` နှင့်
+  `server_bad_status.akk` ဖြင့် **၆၁** ဖြစ်သည်။
   `tests/native/fixtures/` တွင် stray `.exe` သို့မဟုတ် `build/`
-  directory မကျန်ပါ။ `akk --version` သည် `akk 3.1.9-alpha.4` ဟု
+  directory မကျန်ပါ။ `akk --version` သည် `akk 3.1.9-alpha.5` ဟု
   ပြသည်။
 
 ## ၆။ သိထားရန် ကန့်သတ်ချက်များ
@@ -410,12 +606,93 @@ E083 လိုင်း 2 တွင် ကိန်းပြည့် အပေ�
 
 ---
 
+## ၉။ `ဆာဗာ` (server) — တန်ဖိုးပိုင်း (native)
+
+ယခင်က `နည်းပညာများ ဆာဗာ ကို သုံးမည်။` ကို native build တွင် `E176`
+(import ငြင်းဆိုမှု) ဖြင့် ရပ်ခဲ့သည်။ ယခု import ကို လက်ခံပြီး library ၏
+**တန်ဖိုးပိုင်း** — handler တစ်ခု ပြန်ပေးမည့် response တန်ဖိုး — ကို
+interpreter နှင့် ဘိုက်တိုင်း တူညီစွာ ဖန်တီးသည်။
+
+- `ဆာဗာ ၏ အဖြေ(status, body[, content_type])` / `server.reply(...)` —
+  `server-response` အရာဝတ္ထု။ အကွက်များသည် interpreter ၏ အစီအစဉ်အတိုင်း၊
+  အမည် နှစ်မျိုးလုံးဖြင့် — `status`/`အခြေအနေကုဒ်`၊ `body`/`အကြောင်းအရာ`၊
+  `content_type`/`အမျိုးအစား`၊ `headers`/`ခေါင်းစီး`။ `body` သည် မည်သည့်
+  တန်ဖိုးမဆို ဖြစ်ပြီး `display` စည်းမျဉ်းအတိုင်း စာသား ဖြစ်သည်
+  (`42` သည် `"42"`)။ content type မပေးလျှင်
+  `text/plain; charset=utf-8`။
+- `ဆာဗာ ၏ ခေါင်းစီးထည့်(response, name, value)` — မူလ response ကို
+  မပြောင်းဘဲ မိတ္တူ အသစ်တစ်ခု ဖန်တီးပြီး ခေါင်းစီး တစ်ခု ထပ်ထည့်သည်။
+  အမည် ထပ်နေလျှင် နေရာ မပြောင်းဘဲ တန်ဖိုး အသစ် ဖြစ်သည် (dict ၏
+  စည်းမျဉ်းအတိုင်း)။ ထို့ကြောင့် `ခေါင်းစီး(ရလဒ်, ...)` လုပ်ပြီးနောက်
+  မူလ တန်ဖိုးတွင် ခေါင်းစီး အသစ် မပါပါ။
+- `ဆာဗာ ၏ ပြန်ညွှန်း(url[, status])` — ၃၀၂ (သို့) ပေးထားသော 3xx၊
+  ကိုယ်ထည် မရှိ၊ content type မရှိ၊ `Location` ခေါင်းစီး တစ်ခု။
+- မှားသော status (100–599 / 300–399 ပြင်ပ) သို့မဟုတ် response မဟုတ်သော
+  တန်ဖိုးကို `E129` ဖြင့် run time တွင် ငြင်းသည် — စာကြောင်းသည်
+  interpreter ၏ စာကြောင်းနှင့် ဘိုက်တိုင်း တူညီပြီး `စမ်းရန်`/`ဖမ်းပါ`
+  ဖြင့် ဖမ်းနိုင်သည် (uncaught ဖြစ်လျှင် exit 1)။
+
+### ၉.၁ ဒီဇိုင်း
+
+- **Runtime။** `src/runtime/server.rs` အသစ် — `rt_server_reply`၊
+  `rt_server_redirect` နှင့် `rt_server_header`။ သုံးခုလုံးသည်
+  `rt_obj_new`/`rt_obj_set` ဖြင့်သာ အရာဝတ္ထု တည်ဆောက်သည်
+  ဖြစ်သဖြင့် `print`၊ `str`၊ `{…}` နှင့် `r ၏ body` အားလုံး
+  ယခင် object အလွှာအတိုင်း အလုပ်လုပ်သည်။
+- **`header`။** အကွက်များကို `rt_obj_get` ဖြင့် ဖတ်ပြီး ခေါင်းစီး dict ကို
+  အရှည် တစ်ခု ပိုသော dict အသစ်အဖြစ် ကူးကာ အတွဲ တစ်ခု ထည့်သည် —
+  မူလ အတွဲများ၏ အစီအစဉ် တိတိကျကျ ကျန်သည်။
+- **Codegen။** `src/backend/x86_64/gen.rs` က ကိုယ်ထည် (သို့)
+  ခေါင်းစီး တန်ဖိုး၏ `tag` နှင့် `word` ကို အတွဲအနေဖြင့် ပေးသည် —
+  တန်ဖိုးသည် dynamic (အကွက် ဖတ်ခြင်း၏ ရလဒ်) ဖြစ်လျှင် tag ကို
+  pair ထဲမှ ဖတ်သည်။ content type မပါလျှင်
+  `text/plain; charset=utf-8` ကို intern လုပ်ပြီး ပေးသည်။
+- **Analyzer။** `reply`/`redirect`/`header` ၏ ရလဒ်သည် `Kind::Object`။
+  status နှင့် content type ၏ kind ကို ကြိုတင် သတ်မှတ်သည်။
+
+### ၉.၂ ငြင်းဆိုမှုများ
+
+- `get`၊ `post`၊ `put`၊ `delete`၊ `patch`၊ `route` နှင့် `serve`
+  (ရယူ၊ ပို့၊ အစားထိုး၊ ဖျက်၊ ပြင်ဆင်၊ လမ်းကြောင်း၊ ဆောင်ရွက်) ကို
+  `E177` ဖြင့် ငြင်းသည်။ ဤ slice တွင် listening socket မရှိသေးပြီး
+  runtime loop မှ compiled handler ကို အမည်ဖြင့် ပြန်ခေါ်သည့် လမ်း
+  မရှိပါ။ ထို့ကြောင့် route table၊ 404/405/Allow၊ 400/413၊ HEAD
+  ကိုင်တွယ်မှုနှင့် တောင်းဆိုမှု တစ်ခုလျှင် log လိုင်း — မပါသေးပါ။
+  ထို အပိုင်းကို မလုပ်နိုင်သေးကြောင်း ရိုးသားစွာ ငြင်းခြင်းက
+  တိတ်တဆိတ် မှားသော ဆာဗာ မ run စေရန် ကာကွယ်သည်။
+- `https://` နှင့် Linux GUI တို့အတွက် ယခင် ငြင်းဆိုမှုများ
+  အတိုင်း ဖြစ်သည်။
+
+### ၉.၃ စမ်းသပ်မှု
+
+- `tests/fixtures/server_values.akk` — parity တွင် **match**။ `reply`
+  နှစ်မျိုး၊ dynamic ကိုယ်ထည်၊ `header` သုံးခု (အမည် ထပ်ခြင်း အပါ) နှင့်
+  `redirect` နှစ်မျိုး။
+- `tests/fixtures/server_bad_status.akk` — parity တွင် **match**;
+  `E129` စာကြောင်းနှင့် exit 1 ကို ဘိုက်တိုင်း တိုက်စစ်သည်။
+- `tests/native/main.rs` ၏ `the_server_library_refuses_serving` — `serve`
+  နှင့် လမ်းကြောင်း မှတ်ခြင်း (`ရယူ`) ကို `E177` ဖြင့် ငြင်းကြောင်း
+  build-only စစ်သည် (interpreter သည် `serve` တွင် ရပ်စောင့်နေမည်
+  ဖြစ်သဖြင့် fixture အဖြစ် မထားပါ)။
+- `tests/native/main.rs` ၏ `server_values` case — `--opt`/`--no-opt`
+  နှစ်မျိုးလုံး interpreter output နှင့် တိုက်ရိုက် နှိုင်းယှဉ်သည်။
+- `tests/server/` — `servercheck.py` နှင့် probe နှစ်ခု (`probe_my.akk`၊
+  `probe_eng.akk`)။ အပြင်ဘက် HTTP client မှ တောင်းဆိုမှု ပုံစံ ၂၁ မျိုးကို
+  စာလုံးပေါင်း နှစ်မျိုးဖြင့် ပို့ပြီး (စုစုပေါင်း ၄၂ ခု) status၊ ကိုယ်ထည်၊
+  `Content-Type`၊ handler ၏ ကိုယ်ပိုင် ခေါင်းစီး၊ `Allow`၊ `Location`၊
+  `HEAD` ၏ `Content-Length` နှင့် ဆာဗာ၏ log လိုင်းများကို စစ်သည်။
+  စာလုံးပေါင်း နှစ်မျိုး တူညီသော အဖြေ မပေးလျှင် ကျရှုံးသည်။
+  `cargo test` ၏ အပြင်တွင် လက်ဖြင့် run သည် —
+  `python tests/server/servercheck.py` (သို့) `AKK=<akk> python …`။
+
+---
+
 ## အဆင့်မြှင့်နည်း
 
 ```bash
 akk update            # နောက်ဆုံး ဗားရှင်းသို့
-akk update v3.1.9-alpha.4
-akk --version         # akk 3.1.9-alpha.4
+akk update v3.1.9-alpha.5
+akk --version         # akk 3.1.9-alpha.5
 ```
 
 > ယခင် ထွက်ရှိမှု မှတ်တမ်းများ —

@@ -89,6 +89,10 @@ mod gen;
 
 pub(crate) use encode::{Code, CC_E, CC_NE, CC_NS};
 pub(crate) use encode::{R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI};
+/// The heap's first chunk: a runtime test that assembles its own program lays
+/// the heap out exactly as `compile` does.
+#[cfg(test)]
+pub(crate) use gen::ARENA_SIZE;
 pub(crate) use gen::{compile, Data, Image, Import};
 
 use std::collections::{HashMap, HashSet};
@@ -506,6 +510,13 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         // A function has no JSON form.
                         "stringify" | "pretty" => {
                             raised.insert("E133");
+                        }
+                        // A `server` call checks its arguments at run time:
+                        // a status out of range, a redirect status that is not
+                        // 3xx, or a `header` of something that is not a
+                        // response is the library's `E129`.
+                        "reply" | "redirect" | "header" => {
+                            raised.insert("E129");
                         }
                         _ => {}
                     }
@@ -1684,7 +1695,10 @@ fn learn_instruction(
                     "a library call to \"{canonical}\" ၏ \"{func}\""
                 )));
             };
-            if args.len() != arity {
+            // `server.reply` and `server.redirect` take one optional trailing
+            // argument, the way they do when interpreted.
+            let optional = crate::stdlib::native_library_optional_last(canonical, func);
+            if args.len() != arity && !(optional && args.len() == arity + 1) {
                 return Err(unsupported(&format!(
                     "a library call to \"{func}\" with {} argument(s)",
                     args.len()
@@ -1749,6 +1763,33 @@ fn learn_instruction(
                     if let Some(kind) = kind {
                         changed |= learn_temp(&mut typed.temps, *dest, kind)?;
                     }
+                }
+                // `server.reply(status, body[, content_type])`: the status is
+                // a whole number, the content type text when it is there, and
+                // the answer is the response object a handler returns.
+                "reply" => {
+                    changed |= learn_operand(&args[0], Kind::Int, typed)?;
+                    if let Some(content_type) = args.get(2) {
+                        changed |= learn_operand(content_type, Kind::Str, typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                // `server.redirect(url[, status])`: text, and a status that is
+                // a whole number when it is there.
+                "redirect" => {
+                    changed |= learn_operand(&args[0], Kind::Str, typed)?;
+                    if let Some(status) = args.get(1) {
+                        changed |= learn_operand(status, Kind::Int, typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                // `server.header(response, name, value)`: the response is a
+                // response object, the name is text, and the value is anything
+                // (it becomes its display text).
+                "header" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
                 }
                 // `အချိန် ၏ ယခု`: whole seconds since the Unix epoch.
                 "now" => {
@@ -1901,6 +1942,11 @@ fn learn_instruction(
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
                 }
                 "delete" => {}
+                // A route registration answers nothing, like `စောင့်`: the
+                // routes are a compile-time table (`crate::backend::routes`),
+                // so a use of the call's value is refused where it is read.
+                "route_get" | "route_post" | "route_put" | "route_delete" | "route_patch"
+                | "route" => {}
                 other => return Err(unsupported(&format!("a library call to \"{other}\""))),
             }
         }

@@ -1,5 +1,130 @@
 # Changelog
 
+## 3.1.9-alpha.6
+
+### Added
+
+- Route registrations in compiled programs, step 3 of the native plan
+  (`Step.md`): `server.get` / `ရယူ`, `post` / `ပို့`, `put` / `အစားထိုး`,
+  `delete` / `ဖျက်`, `patch` / `ပြင်ဆင်` and `route` / `လမ်းကြောင်း` are read out
+  of the MIR into a build-time table (`src/backend/routes.rs`) and checked with
+  the interpreter's `add_server_route` rules and sentences: a method in
+  capitals, a path beginning with `/`, a handler the program defines, one name
+  per placeholder, and no two routes with one shape -- a broken or duplicate
+  route is the interpreter's `E130` with its line. A path, method or handler
+  computed at run time is refused with `E177`, because a table built before the
+  program runs cannot hold what is only known later. The checked table goes
+  into the image's data -- a count, then each route's method, path, shape,
+  handler and line, the strings as addresses -- and a registration emits no
+  code, so a program that only registers routes answers byte for byte what it
+  answers interpreted.
+- `src/runtime/request.rs`, the `server-request` object a compiled handler will
+  be handed: `rt_server_request` builds it from method, path, query, body,
+  headers and the two parameter blocks, with both spellings of all seven fields
+  in the interpreter's order; `rt_server_decode_range` / `rt_server_decode`
+  undo `%XX` (and `+` as a space for query text), `rt_server_query_pairs`
+  splits a query on `&` and `=` and decodes both sides, and
+  `rt_server_dict_from_pairs` turns a parameter block into its dict. The
+  step's check parses a real request over TCP and compares the object's `repr`
+  with the interpreter's own `server_request_value`, so the field order, both
+  spellings, the two dicts and the decoding are held to the engine a program
+  runs on today.
+
+### Changed
+
+- A program that registers routes now builds (`route`, `get` and the rest were
+  `E177` before); the Native slice of the `ဆာဗာ` README lists them.
+- `akk --version` reports `3.1.9-alpha.6`.
+
+### Refused
+
+- `serve` / `ဆောင်ရွက်` stays refused with `E177`: a compiled executable has no
+  dispatcher yet (step 4), so a listener with nothing to call would be half a
+  server.
+
+## 3.1.9-alpha.5
+
+### Added
+
+- The `server` / `ဆာဗာ` library's value half in compiled programs:
+  `reply(status, body[, content_type])` / `အဖြေ`, `header(response, name,
+  value)` / `ခေါင်းစီးထည့်` and `redirect(url[, status])` / `ပြန်ညွှန်း`.
+  Each builds the interpreter's `server-response` object with both
+  spellings of every field (`status`/`အခြေအနေကုဒ်`, `body`/`အကြောင်းအရာ`,
+  `content_type`/`အမျိုးအစား`, `headers`/`ခေါင်းစီး`), so `print`, `str`,
+  `{…}` and `response ၏ body` answer byte for byte what an interpreting run
+  answers. A non-text body becomes its `display` text, `header` hands back a
+  copy with one more header (a repeated name keeps its place and takes the
+  new value), and `redirect` a bodyless response with `Location`. A status
+  outside 100-599 (300-399 for a redirect) or a `header` of something that
+  is not a response raises the interpreter's `E129` sentence with its line,
+  catchable with `စမ်းရန်`/`ဖမ်းပါ` and exit 1 when it escapes.
+- `src/runtime/server.rs`: `rt_server_reply`, `rt_server_redirect` and
+  `rt_server_header`.
+- `tests/server/servercheck.py` with `probe_my.akk` and `probe_eng.akk`: the
+  cross-check the library README used to describe as missing. It sends 21
+  request shapes in both spellings (42 requests) to two running probes and
+  checks status, body, `Content-Type`, a handler's own header, `Allow`,
+  `Location`, `HEAD`'s `Content-Length` and the server's log lines; the two
+  probes must answer alike, so the spellings cannot drift apart.
+- `server_values.akk` and `server_bad_status.akk` under `tests/fixtures/`,
+  both marked `match` in `tests/parity/expectations.txt` (match 29, refuse
+  32, fixtures 61). A `server_values` case in `tests/native/main.rs` (both
+  optimiser modes), `server_values`/`server_bad_status` cases in
+  `tests/cli.rs`, and a build-only
+  `the_server_library_refuses_serving` test for the refused half.
+
+### Added
+
+- `src/runtime/net.rs`, step 1 of the native plan (`Step.md`): the socket
+  layer a compiled `serve` will stand on. `rt_net_startup`, `rt_net_listen`,
+  `rt_net_accept`, `rt_net_recv`, `rt_net_send` and `rt_net_close` go through
+  `ws2_32.dll` (`WSAStartup`, `socket`, `bind`, `listen`, `accept`, `recv`,
+  `send`, `closesocket`) on Windows and the
+  `socket`/`bind`/`listen`/`accept`/`read`/`write`/`close` syscalls on Linux,
+  so a compiled program still needs no libc. No language feature reaches them
+  yet: `serve` stays refused with `E177` until the route table and dispatch
+  land. The step's check builds a program out of these routines, runs it,
+  connects over TCP and compares the bytes it echoes back; on this host the
+  Linux path is compiled but not run.
+- The PE writer now emits one import descriptor per DLL (`kernel32.dll` and
+  `ws2_32.dll`), each with its own contiguous `FirstThunk` run. A descriptor
+  is 20 bytes, so the old 40-byte spacing is gone -- with it, the loader read
+  the first descriptor's second half as the terminator and left every later
+  DLL unbound.
+
+### Added
+
+- `src/runtime/http.rs`, step 2 of the native plan (`Step.md`): the HTTP/1.1
+  reader a compiled `serve` will call once a connection is accepted.
+  `rt_http_request` reads the head up to `\r\n\r\n`, splits the request line
+  into method, target and query, reads the body by `Content-Length` (case
+  insensitive, decimal digits only) and answers a six-word record -- method,
+  path, query, body, headers and a status -- where a status of `400` (a head
+  or request line it cannot read) or `413` (a body larger than the buffer)
+  comes back on its own with every string empty. Helpers `rt_http_find`,
+  `rt_http_slice` (allocate and copy a byte range), `rt_http_headers` (drop
+  the `\r` of every line, one `\n` per line, as the interpreter's request
+  object carries them) and `rt_http_length`. The step's check builds a
+  program out of these routines for each of four requests -- a GET with a
+  query and a header, a POST with a `Content-Length` body, an unreadable
+  request line, and a body larger than the buffer -- runs it, sends the
+  request over TCP and compares the bytes it prints.
+
+### Changed
+
+- `ဆာဗာ` / `server` is accepted as an import (`E176` before) and
+  `native_library_function` now answers `reply`, `header` and `redirect`,
+  with one optional trailing argument for `reply` and `redirect`.
+
+### Refused
+
+- Route registration (`get`, `post`, `put`, `delete`, `patch`, `route`) and
+  `serve` are refused with `E177`: a compiled program has no listening
+  socket, and a runtime loop cannot call a compiled handler by name yet.
+  That refusal keeps a program from silently starting a server that would
+  never answer a request.
+
 ## 3.1.9-alpha.4
 
 ### Added

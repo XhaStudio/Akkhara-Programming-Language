@@ -25,6 +25,10 @@ pub(crate) fn native_library(name: &str) -> Option<&'static str> {
         // The interpreter knows this library by both spellings, so a compiled
         // program accepts both too.
         "file" | "ဖိုင်" => Some("file"),
+        // The response half of `server` is value-only work, so it compiles; the
+        // serving half is refused function by function (see
+        // `native_library_function`), rather than the whole import.
+        "server" | "ဆာဗာ" => Some("server"),
         _ => None,
     }
 }
@@ -64,8 +68,31 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
             "ဖျက်" | "delete" => Some(("delete", 1)),
             _ => None,
         },
+        // The value half, and the registrations: a route is a compile-time
+        // table entry (`crate::backend::routes`), so it needs no run-time
+        // work and emits no code. `serve` is still absent -- dispatch is step
+        // 4, and a listener with nothing to call would be half a server.
+        "server" => match func {
+            "reply" | "အဖြေ" => Some(("reply", 2)),
+            "header" | "ခေါင်းစီးထည့်" => Some(("header", 3)),
+            "redirect" | "ပြန်ညွှန်း" => Some(("redirect", 1)),
+            "get" | "ရယူ" => Some(("route_get", 2)),
+            "post" | "ပို့" => Some(("route_post", 2)),
+            "put" | "အစားထိုး" => Some(("route_put", 2)),
+            "delete" | "ဖျက်" => Some(("route_delete", 2)),
+            "patch" | "ပြင်ဆင်" => Some(("route_patch", 2)),
+            "route" | "လမ်းကြောင်း" => Some(("route", 3)),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// Whether a compiled library function takes one more argument than the table
+/// above names: `reply` an optional content type, `redirect` an optional
+/// status. The interpreter accepts both forms, and so does a build.
+pub(crate) fn native_library_optional_last(lib: &str, func: &str) -> bool {
+    lib == "server" && matches!(func, "reply" | "အဖြေ" | "redirect" | "ပြန်ညွှန်း")
 }
 
 /// Resolve a library name as written to the canonical native one, which means

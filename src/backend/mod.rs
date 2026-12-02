@@ -18,6 +18,7 @@
 
 pub(crate) mod link;
 pub(crate) mod object;
+pub(crate) mod routes;
 pub(crate) mod x86_64;
 
 use std::path::Path;

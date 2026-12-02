@@ -261,18 +261,63 @@ Kept out to keep the surface small, not because they are hard:
   until the process ends. Bind the port in the same program that registers the
   routes (no `bind`/`accept` split).
 
+## Native builds (`akk build`)
+
+A compiled program links the library's **value half** and its **route
+registrations**. These functions are compiled, with the interpreter's object,
+table and sentences:
+
+| English | Myanmar | Compiles |
+|---|---|---|
+| `reply` | `အဖြေ` | yes — the `server-response` object, both spellings of every field |
+| `header` | `ခေါင်းစီးထည့်` | yes — a copy of the response with one more header |
+| `redirect` | `ပြန်ညွှန်း` | yes — a bodyless response with `Location` |
+| `get` | `ရယူ` | yes — a build-time route (`E130` for a bad or duplicate route) |
+| `post` | `ပို့` | yes — the same, with `POST` |
+| `put` | `အစားထိုး` | yes — the same, with `PUT` |
+| `delete` | `ဖျက်` | yes — the same, with `DELETE` |
+| `patch` | `ပြင်ဆင်` | yes — the same, with `PATCH` |
+| `route` | `လမ်းကြောင်း` | yes — the same, with the method as its first argument |
+
+A registration is a table entry the compiler builds and checks before the
+program runs: the method has to be capitals, the path has to begin with `/`, the
+handler has to be a function the program defines, and two routes that would
+answer the same request are the interpreter's `E130` with its line. A path,
+method or handler computed at run time is refused with `E177`, because a table
+built at build time cannot hold what is only known later.
+
+`serve` (`ဆောင်ရွက်`) is still **refused** at `akk build` with `E177`: a compiled
+executable has no dispatcher yet, so `404`/`405`/`Allow`, `400`/`413`, `HEAD`
+handling and the per-request log line are not in the native slice. Refusing says
+so instead of starting a server that would never answer.
+
+A wrong argument is the library's `E129`, word for word what the interpreter
+writes (its `လိုင်း N` clause included) and catchable with `စမ်းရန်`/`ဖမ်းပါ`.
+
 ## Checking it
 
-**Not checked in yet.** The driver script (`servercheck.py`) and the two probe
-programs it starts — one per spelling — are not in this repository, so the
-cross-check below cannot be run from a clone.
+`tests/server/` holds the cross-check: `servercheck.py` (the driver) and the two
+probe programs it starts — `probe_my.akk` (Myanmar calls) and `probe_eng.akk`
+(english calls). It needs a built `akk` and two free ports (8791 and 8792), and
+is deliberately not part of `cargo test`:
 
-When the scripts land, the driver starts both probes and drives them with a
-real HTTP client from outside the interpreter, making 38 requests: every
-function above, in both spellings. Each request is checked on status, body,
-`Content-Type`, the handler's own header, the `Allow` of a `405`, the
-`Location` of a redirect and the `Content-Length` a `HEAD` answer must still
-announce — plus the server's own log lines, read back from its stdout. The two
-probes carry the same set of request *shapes*, and the harness requires them to
-come back with the same status, the same `Content-Type` and the same header
-names, so the two spellings cannot drift apart unnoticed.
+```
+cargo build
+python tests/server/servercheck.py          # or: AKK=/path/to/akk python ...
+```
+
+The driver starts both probes and drives them with a real HTTP client from
+outside the interpreter, making 42 requests — the same 21 request *shapes* in
+both spellings: every function above, route patterns with one and two
+parameters, percent-decoding, a literal segment beating a `:param`, a request
+body, a `405` with its `Allow`, a handler's own header, both redirect forms, a
+JSON reply, a non-text body, an empty reply, a `500` and a `404`. Each request
+is checked on status, body, `Content-Type`, the handler's own header, the
+`Allow` of a `405`, the `Location` of a redirect and the `Content-Length` a
+`HEAD` answer must still announce — plus the server's own log lines
+(`server listening on port …`, one `METHOD path -> status` per request, and the
+`handler error:` line a `500` leaves), read back from its stdout. The two
+probes carry the same request shapes, and the harness requires them to come
+back with the same status, the same `Content-Type`, the same header names and
+the same body (except the `500` text, whose line number differs), so the two
+spellings cannot drift apart unnoticed.

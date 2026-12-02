@@ -548,6 +548,31 @@ fn server_request_value(
     }))
 }
 
+/// The `server-request` object's `repr`, built by the interpreter's own
+/// `server_request_value` and `display`. The native runtime's request check
+/// compares what a compiled program prints with this, so the object's field
+/// order, both spellings, its dicts and its decoded values are held to the
+/// engine a program runs on today.
+#[cfg(test)]
+pub(crate) fn server_request_repr(
+    method: &str,
+    path: &str,
+    query: &str,
+    body: &str,
+    headers: &str,
+    path_params: &[(String, String)],
+    query_params: &[(String, String)],
+) -> String {
+    let request = crate::stdlib::server::Request {
+        method: method.to_string(),
+        path: path.to_string(),
+        query: query.to_string(),
+        body: body.to_string(),
+        headers: headers.to_string(),
+    };
+    display(&server_request_value(&request, path_params, query_params))
+}
+
 /// The value `reply(status, body[, content_type])` produces, readable the same
 /// way the `request` library's response object is (`အခြေအနေကုဒ်` /
 /// `အကြောင်းအရာ`), and carrying the headers a program added with `header`.

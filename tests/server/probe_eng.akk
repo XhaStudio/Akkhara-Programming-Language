@@ -1,0 +1,89 @@
+# The english-spelling probe for the `server` library.
+#
+# `servercheck.py` starts it beside `probe_my.akk` and sends the same set of
+# requests to both. Everything but the spelling is meant to be identical, so
+# a different status, content type or body means the two spellings have drifted
+# apart.
+use server as web;
+
+fn greeting(req) {
+    return "မင်္ဂလာပါ " + req ၏ path;
+}
+
+fn query(req) {
+    p = req ၏ query_params;
+    return "a=" + p["a"] + " b=" + p["b"];
+}
+
+fn user(req) {
+    user_id = req ၏ path_params["id"];
+    return "အသုံးပြုသူ " + user_id;
+}
+
+fn me(req) {
+    return "ငါ";
+}
+
+fn post_detail(req) {
+    user_id = req ၏ path_params["id"];
+    slug = req ၏ path_params["slug"];
+    return user_id + "/" + slug;
+}
+
+fn echo(req) {
+    return "echo: " + req ၏ body;
+}
+
+fn replace_doc(req) {
+    return "replaced";
+}
+
+fn meta(req) {
+    resp = web.reply(200, "meta");
+    with_header = web.header(resp, "X-Probe", "yes");
+    return with_header;
+}
+
+fn moved(req) {
+    return web.redirect("/hello");
+}
+
+fn moved_permanently(req) {
+    return web.redirect("/hello", 301);
+}
+
+fn json_body(req) {
+    return web.reply(201, "\{\"id\": 7\}", "application/json");
+}
+
+fn text_value(req) {
+    return 42;
+}
+
+fn empty(req) {
+    return;
+}
+
+fn boom(req) {
+    return 1 / 0;
+}
+
+web.get("/hello", "greeting");
+web.get("/q", "query");
+web.get("/users/me", "me");
+web.get("/users/:id", "user");
+web.get("/users/:id/posts/:slug", "post_detail");
+web.post("/echo", "echo");
+web.put("/doc", "replace_doc");
+web.post("/doc", "replace_doc");
+web.patch("/doc", "replace_doc");
+web.delete("/doc", "replace_doc");
+web.get("/meta", "meta");
+web.get("/old", "moved");
+web.get("/old301", "moved_permanently");
+web.get("/json", "json_body");
+web.get("/text", "text_value");
+web.get("/empty", "empty");
+web.get("/boom", "boom");
+web.route("GET", "/routed", "greeting");
+web.serve(8792);

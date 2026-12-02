@@ -414,6 +414,39 @@ const CASES: &[Case] = &[
         stderr_code: Some("E082"),
         stdin: &[],
     },
+    // The `server` library's value half: the response object `reply` builds,
+    // both spellings of each field, `header` growing a copy's headers (a
+    // repeated name keeps its place and takes the new value), and `redirect`.
+    Case {
+        name: "server_values",
+        exit: 0,
+        stdout: &[
+            "server-response {status: 200, အခြေအနေကုဒ်: 200, body: \"မင်္ဂလာပါ\", အကြောင်းအရာ: \"မင်္ဂလာပါ\", content_type: \"text/plain; charset=utf-8\", အမျိုးအစား: \"text/plain; charset=utf-8\", headers: {}, ခေါင်းစီး: {}}",
+            "server-response {status: 200, အခြေအနေကုဒ်: 200, body: \"မင်္ဂလာပါ\", အကြောင်းအရာ: \"မင်္ဂလာပါ\", content_type: \"text/plain; charset=utf-8\", အမျိုးအစား: \"text/plain; charset=utf-8\", headers: {}, ခေါင်းစီး: {}}",
+            "200",
+            "200",
+            "မင်္ဂလာပါ",
+            "text/plain; charset=utf-8",
+            "42",
+            "application/json",
+            "မင်္ဂလာပါ",
+            "{\"X-N\": \"200\"}",
+            "server-response {status: 200, အခြေအနေကုဒ်: 200, body: \"မင်္ဂလာပါ\", အကြောင်းအရာ: \"မင်္ဂလာပါ\", content_type: \"text/plain; charset=utf-8\", အမျိုးအစား: \"text/plain; charset=utf-8\", headers: {\"X-Probe\": \"no\", \"X-Try\": \"5\"}, ခေါင်းစီး: {\"X-Probe\": \"no\", \"X-Try\": \"5\"}}",
+            "{\"X-Probe\": \"yes\"}",
+            "server-response {status: 302, အခြေအနေကုဒ်: 302, body: \"\", အကြောင်းအရာ: \"\", content_type: \"\", အမျိုးအစား: \"\", headers: {\"Location\": \"/hello\"}, ခေါင်းစီး: {\"Location\": \"/hello\"}}",
+            "301",
+        ],
+        stderr_code: None,
+        stdin: &[],
+    },
+    // A status outside 100-599 is the library's `E129`, exit 1.
+    Case {
+        name: "server_bad_status",
+        exit: 1,
+        stdout: &[],
+        stderr_code: Some("E129"),
+        stdin: &[],
+    },
     Case {
         name: "file_lib",
         exit: 0,

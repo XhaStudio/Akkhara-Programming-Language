@@ -8,7 +8,7 @@
 //!
 //! Layout: `[DOS stub][PE headers][.text][.idata]`.
 
-use crate::backend::x86_64::Image;
+use crate::backend::x86_64::{Image, Import};
 
 /// Where the image is mapped; the code addresses are absolute.
 pub(crate) const BASE: u64 = 0x1_4000_0000;
@@ -123,68 +123,105 @@ fn section(
     put32(file, at + 36, characteristics);
 }
 
-/// Build one import descriptor for `kernel32.dll` over the slots the runtime
-/// reserved, and return the directory's `(RVA, size)`.
+/// Build one import descriptor per DLL over the slots the runtime reserved,
+/// and return the directory's `(RVA, size)`.
 ///
-/// `section` is the whole of `.idata`: the slots sit at the very start of the
-/// constant pool, so `FirstThunk` is `base_rva` plus the first slot's offset.
+/// `section` is the whole of `.idata`. The runtime reserves every slot before
+/// it interns a string, so one DLL's slots are one contiguous run -- that run
+/// is the DLL's `FirstThunk` array. The DLLs appear in the order their first
+/// import does (`kernel32.dll` for the printers and the file library, then
+/// `ws2_32.dll` for the sockets).
 fn import_table(image: &Image, section: &mut Vec<u8>, base_rva: u32) -> Result<(u32, u32), String> {
     if image.imports.is_empty() {
         return Ok((0, 0));
     }
-    let first = image.imports[0].slot;
-    for (index, import) in image.imports.iter().enumerate() {
-        if import.slot != first + 8 * index as u32 {
-            return Err("internal: the import slots are not one contiguous array".to_string());
-        }
-        if import.dll != "kernel32.dll" {
-            return Err(format!(
-                "internal: one import descriptor cannot hold \"{}\"",
-                import.dll
-            ));
-        }
-    }
-    let iat = base_rva + first;
 
-    align_to(section, 8);
-    let ilt_offset = section.len();
-    section.resize(ilt_offset + 8 * (image.imports.len() + 1), 0);
-    // One descriptor plus an all-zero one that ends the table.
-    let descriptor_offset = section.len();
-    section.resize(descriptor_offset + 40, 0);
-
-    let mut names = Vec::with_capacity(image.imports.len());
+    // Group by DLL, keeping first-appearance order.
+    let mut groups: Vec<(&'static str, Vec<&Import>)> = Vec::new();
     for import in &image.imports {
-        align_to(section, 2);
-        let offset = section.len();
-        section.extend_from_slice(&0u16.to_le_bytes()); // hint
-        section.extend_from_slice(import.name.as_bytes());
-        section.push(0);
-        names.push(offset);
+        match groups.iter_mut().find(|(dll, _)| *dll == import.dll) {
+            Some((_, list)) => list.push(import),
+            None => groups.push((import.dll, vec![import])),
+        }
     }
-    let dll_offset = section.len();
-    section.extend_from_slice(b"kernel32.dll\0");
+
+    // Each group's slots must be that group's one contiguous IAT run.
+    let mut iat_slots = Vec::with_capacity(groups.len());
+    for (dll, list) in &groups {
+        let first = list[0].slot;
+        for (index, import) in list.iter().enumerate() {
+            if import.slot != first + 8 * index as u32 {
+                return Err(format!(
+                    "internal: the \"{}\" import slots are not one contiguous array",
+                    dll
+                ));
+            }
+        }
+        iat_slots.push(first);
+    }
+
+    // One lookup table per DLL, then the descriptor table, then the names.
+    let mut ilt_offsets = Vec::with_capacity(groups.len());
+    for (_, list) in &groups {
+        align_to(section, 8);
+        ilt_offsets.push(section.len());
+        section.resize(section.len() + 8 * (list.len() + 1), 0);
+    }
+    align_to(section, 8);
+    let descriptor_offset = section.len();
+    // A descriptor is 20 bytes -- OriginalFirstThunk, TimeDateStamp,
+    // ForwarderChain, Name, FirstThunk -- and an all-zero one ends the table.
+    // (Forty bytes would leave the loader reading the second half of the first
+    // descriptor as the terminator, so every later DLL would go unbound.)
+    const DESCRIPTOR: usize = 20;
+    section.resize(descriptor_offset + DESCRIPTOR * (groups.len() + 1), 0);
+
+    let mut name_offsets: Vec<Vec<usize>> = Vec::with_capacity(groups.len());
+    for (_, list) in &groups {
+        let mut offsets = Vec::with_capacity(list.len());
+        for import in list {
+            align_to(section, 2);
+            let offset = section.len();
+            section.extend_from_slice(&0u16.to_le_bytes()); // hint
+            section.extend_from_slice(import.name.as_bytes());
+            section.push(0);
+            offsets.push(offset);
+        }
+        name_offsets.push(offsets);
+    }
+    let mut dll_offsets = Vec::with_capacity(groups.len());
+    for (dll, _) in &groups {
+        let offset = section.len();
+        section.extend_from_slice(dll.as_bytes());
+        section.push(0);
+        dll_offsets.push(offset);
+    }
 
     // The IAT starts out holding the same hint/name RVAs as the lookup table,
     // the way a linker lays it out. This matters: the loader leaves an
     // all-zero slot unbound, so a zeroed IAT would leave every call jumping to
     // address zero.
-    for (index, offset) in names.iter().enumerate() {
-        let rva = (base_rva + *offset as u32) as u64;
-        let at = ilt_offset + 8 * index;
-        section[at..at + 8].copy_from_slice(&rva.to_le_bytes());
-        let slot = first as usize + 8 * index;
-        section[slot..slot + 8].copy_from_slice(&rva.to_le_bytes());
+    for group in 0..groups.len() {
+        for (index, offset) in name_offsets[group].iter().enumerate() {
+            let rva = (base_rva + *offset as u32) as u64;
+            let at = ilt_offsets[group] + 8 * index;
+            section[at..at + 8].copy_from_slice(&rva.to_le_bytes());
+            let slot = iat_slots[group] as usize + 8 * index;
+            section[slot..slot + 8].copy_from_slice(&rva.to_le_bytes());
+        }
+        let descriptor = descriptor_offset + DESCRIPTOR * group;
+        let original_first_thunk = base_rva + ilt_offsets[group] as u32;
+        let name = base_rva + dll_offsets[group] as u32;
+        let iat = base_rva + iat_slots[group];
+        section[descriptor..descriptor + 4].copy_from_slice(&original_first_thunk.to_le_bytes());
+        section[descriptor + 12..descriptor + 16].copy_from_slice(&name.to_le_bytes());
+        section[descriptor + 16..descriptor + 20].copy_from_slice(&iat.to_le_bytes());
     }
 
-    let descriptor = descriptor_offset;
-    let original_first_thunk = base_rva + ilt_offset as u32;
-    let name = base_rva + dll_offset as u32;
-    section[descriptor..descriptor + 4].copy_from_slice(&original_first_thunk.to_le_bytes());
-    section[descriptor + 12..descriptor + 16].copy_from_slice(&name.to_le_bytes());
-    section[descriptor + 16..descriptor + 20].copy_from_slice(&iat.to_le_bytes());
-
-    Ok((base_rva + descriptor as u32, 40))
+    Ok((
+        base_rva + descriptor_offset as u32,
+        (DESCRIPTOR * (groups.len() + 1)) as u32,
+    ))
 }
 
 fn align(value: usize, to: usize) -> usize {
@@ -249,10 +286,16 @@ mod tests {
     }
 
     #[test]
-    fn the_import_directory_names_kernel32() {
+    fn the_import_directory_names_each_dll() {
         let mut image = image_for("1 ကို ဖော်ပြပါ။");
         let file = write(&mut image).expect("pe");
-        assert!(file.windows(13).any(|window| window == b"kernel32.dll\0"));
+        for name in [&b"kernel32.dll\0"[..], &b"ws2_32.dll\0"[..]] {
+            assert!(
+                file.windows(name.len()).any(|window| window == name),
+                "the image should import {}",
+                String::from_utf8_lossy(name)
+            );
+        }
         let directories = 0x58 + 112;
         let rva = u32::from_le_bytes(file[directories + 8..directories + 12].try_into().unwrap());
         let size = u32::from_le_bytes(file[directories + 12..directories + 16].try_into().unwrap());
@@ -261,6 +304,6 @@ mod tests {
             "import directory RVA {:#x}",
             rva
         );
-        assert_eq!(size, 40, "one descriptor plus its terminator");
+        assert_eq!(size, 60, "two 20-byte descriptors plus their terminator");
     }
 }

@@ -85,3 +85,5 @@ request_not_imported	refuse	E176	an HTTP get through "request"
 runtime_uncaught	refuse	E177	a function call to "nosuchfunction"
 shorthand	refuse	E177	a function call
 switch_forms	match
+server_values	match
+server_bad_status	match

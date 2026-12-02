@@ -15,13 +15,17 @@ pub(crate) mod collections;
 pub(crate) mod file;
 pub(crate) mod float;
 pub(crate) mod heap;
+pub(crate) mod http;
 pub(crate) mod json;
+pub(crate) mod net;
 pub(crate) mod object;
 pub(crate) mod panic;
 pub(crate) mod print;
 pub(crate) mod raise;
 pub(crate) mod random;
 pub(crate) mod rem;
+pub(crate) mod request;
+pub(crate) mod server;
 pub(crate) mod strconv;
 pub(crate) mod string;
 pub(crate) mod text;
@@ -67,6 +71,9 @@ pub(crate) fn emit(
     // contiguous `FirstThunk` array for the Windows import descriptor.
     let platform = print::declare_imports(data, imports, target);
     let file_api = file::declare_imports(data, imports, target);
+    // The socket slots come after the file ones, still before any string, so
+    // the image's `FirstThunk` array stays one contiguous run.
+    let net_api = net::declare_imports(data, imports, target);
     print::emit_write_and_exit(code, &platform);
     // The two raise routines first: a run-time failure is a pending error, and
     // every panic below marks it through `rt_raise_panic`.
@@ -97,5 +104,9 @@ pub(crate) fn emit(
     time::emit(code, data, platform.sleep, platform.now);
     json::emit(code, data);
     file::emit(code, data, target, file_api);
+    net::emit(code, data, target, net_api);
+    http::emit(code, data);
+    request::emit(code, data);
     object::emit(code, data);
+    server::emit(code, data);
 }

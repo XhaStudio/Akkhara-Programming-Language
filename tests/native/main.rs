@@ -844,6 +844,27 @@ const CASES: &[Case] = &[
             "အရာဝတ္ထု Point {x: 3, y: 4}",
         ],
     },
+    // The `server` library's response values: `reply`, `header` and
+    // `redirect` build the interpreter's object, field for field.
+    Case {
+        name: "server_values",
+        stdout: &[
+            "server-response {status: 200, အခြေအနေကုဒ်: 200, body: \"မင်္ဂလာပါ\", အကြောင်းအရာ: \"မင်္ဂလာပါ\", content_type: \"text/plain; charset=utf-8\", အမျိုးအစား: \"text/plain; charset=utf-8\", headers: {}, ခေါင်းစီး: {}}",
+            "server-response {status: 200, အခြေအနေကုဒ်: 200, body: \"မင်္ဂလာပါ\", အကြောင်းအရာ: \"မင်္ဂလာပါ\", content_type: \"text/plain; charset=utf-8\", အမျိုးအစား: \"text/plain; charset=utf-8\", headers: {}, ခေါင်းစီး: {}}",
+            "200",
+            "200",
+            "မင်္ဂလာပါ",
+            "text/plain; charset=utf-8",
+            "42",
+            "application/json",
+            "မင်္ဂလာပါ",
+            "{\"X-N\": \"200\"}",
+            "server-response {status: 200, အခြေအနေကုဒ်: 200, body: \"မင်္ဂလာပါ\", အကြောင်းအရာ: \"မင်္ဂလာပါ\", content_type: \"text/plain; charset=utf-8\", အမျိုးအစား: \"text/plain; charset=utf-8\", headers: {\"X-Probe\": \"no\", \"X-Try\": \"5\"}, ခေါင်းစီး: {\"X-Probe\": \"no\", \"X-Try\": \"5\"}}",
+            "{\"X-Probe\": \"yes\"}",
+            "server-response {status: 302, အခြေအနေကုဒ်: 302, body: \"\", အကြောင်းအရာ: \"\", content_type: \"\", အမျိုးအစား: \"\", headers: {\"Location\": \"/hello\"}, ခေါင်းစီး: {\"Location\": \"/hello\"}}",
+            "301",
+        ],
+    },
 ];
 
 fn akk() -> &'static Path {
@@ -930,6 +951,81 @@ fn build(source: &Path, optimize: bool) -> Output {
 
 fn execute(program: &Path) -> Output {
     run(&mut Command::new(program))
+}
+
+/// The serving half of `server`: `serve` itself is still refused by name -- a
+/// compiled program has no listener to dispatch from yet (step 4) -- while a
+/// route registration is a compile-time table entry (step 3), so a program that
+/// registers routes builds and runs exactly as it does when interpreted. The
+/// interpreter would block on the `serve` program, so only its build is checked.
+#[test]
+fn the_server_library_refuses_only_serving() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let mut failures = Vec::new();
+    {
+        let name = "server_serve_refused";
+        let dir = work_dir(name, "refuse");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        let stderr = text(&built.stderr);
+        if built.status.success() {
+            failures.push(format!("{name}: `akk build` succeeded, it should refuse"));
+        } else {
+            if !stderr.contains("E177") {
+                failures.push(format!(
+                    "{name}: the refusal should carry E177, got: {stderr}"
+                ));
+            }
+            if !stderr.contains("server") {
+                failures.push(format!(
+                    "{name}: the refusal should name the library, got: {stderr}"
+                ));
+            }
+            if executable_for(&source).exists() {
+                failures.push(format!("{name}: a refused build wrote an executable"));
+            }
+        }
+    }
+    // Route registration is accepted, and answers nothing on either engine.
+    {
+        let name = "server_routes_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a route registration: {}",
+                text(&built.stderr)
+            ));
+        } else {
+            let compiled = execute(&executable_for(&source));
+            let interpreted = interpret(&source);
+            if text(&compiled.stdout) != text(&interpreted.stdout)
+                || compiled.status.code() != interpreted.status.code()
+            {
+                failures.push(format!(
+                    "{name}: the two engines disagree (built: {:?}/{:?}, interpreted: {:?}/{:?})",
+                    compiled.status.code(),
+                    text(&compiled.stdout),
+                    interpreted.status.code(),
+                    text(&interpreted.stdout)
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} server check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
 }
 
 #[test]
