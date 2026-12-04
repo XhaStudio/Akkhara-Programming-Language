@@ -1,5 +1,230 @@
 # Changelog
 
+## 3.1.9-alpha.13
+
+### Fixed
+
+- A statement that starts with `<name> အတွက်` and is followed by an `if`
+  block was read as one conditional-value declaration when the block's body
+  ended with a Myanmar statement (`"ge" ကို ဖော်ပြပါ။`). The scan now refuses a
+  condition that holds a `။`, so `<name> အတွက် <statement>။` and the following
+  `အကယ်၍ ... ပြီး။` are two statements again (`E012` no longer reported on the
+  earlier line). The `random` library cases and the `အချိန်`/`ဂျေဆန်` cases in
+  `cargo test --test native` pass again.
+- Two native tests whose reference was the removed interpreter now run their
+  reference program with `akk --vm`: the unsupported-construct refusals and the
+  run-time `ဂျေဆန် ၏ ဖတ်` case. `cargo test --test native` is 26 of 27; the
+  remaining failure is the `closure` refusal case, where the VM itself reports
+  `E032` for `inner` instead of accepting the program.
+- `akk --version` reports `3.1.9-alpha.13`.
+
+## 3.1.9-alpha.12
+
+### Added
+
+- Arguments-first function calls: `<arg1>, <arg2> ကို <fn>။` calls `<fn>` with
+  the arguments written before the particle. It is the same call as
+  `<fn> ကို လုပ်ရန် <arg1>, <arg2> ဖြင့်။` (and `<fn>(<arg1>, <arg2>);`), so
+  only the parser changed: both the native backend and the bytecode VM get it
+  from the same `Stmt::FuncCall` / `Stmt::FuncCallAssign` node. The assigning
+  form puts `<var> အတွက်` in front: `<var> အတွက် <arg1>, <arg2> ကို <fn>။`. One
+  argument needs no comma: `<arg> ကို <fn>။`. The verbs that already end a
+  `... ကို <verb>။` sentence -- `ဖော်ပြပါ`, `ပြပါ`, `မေးပါ`, `ရပ်ပါ`, `ဆက်ပါ`,
+  `လုပ်ပါ`, `လုပ်ရန်` and `ပစ်ပါ` -- are not function names there, so print,
+  input, break, continue and raise sentences are unchanged.
+- A function body's last expression is its value (no `return` needed): the
+  example's `add` is `a + b` alone.
+
+### Changed
+
+- `akk build` writes compiled instructions, and `[build] mode` accepts only
+  `"bytecode"`; `bundle` and `interpreter` are refused with `E147`, because
+  the tree-walking interpreter they embedded source for is gone.
+- `akk --version` reports `3.1.9-alpha.12`.
+
+## 3.1.9-alpha.11
+
+### Added
+
+- A conditional value in a variable: `<name> အတွက် (<cond>) ဖြစ်ရင် <value>။` with
+  `မဖြစ်ရင်` / `ဖြစ်ရင်` branches and their else-if chains. The chain becomes
+  one if/elseif/else statement, so only the picked branch is evaluated, and a
+  chain with no else keeps the name's previous value. `split_statements` reads
+  the whole chain as one statement, so the `။` between its branches does not
+  end it, and the statement after it is still a statement of its own.
+
+### Changed
+
+- `akk --version` reports `3.1.9-alpha.11`.
+
+## 3.1.9-alpha.10
+
+### Added
+
+- The `App` library's window in compiled programs, step 6 of the native plan
+  (`Step.md`): `App.screen`, `title`, `label`, `button`, `run` and `close` now
+  build and run on Windows through `user32.dll` -- `RegisterClassExW` and
+  `CreateWindowExW` for the window and its controls, `GetMessageW` /
+  `TranslateMessage` / `DispatchMessageW` for the loop `App.run` blocks in,
+  and `PostMessageW` / `PostQuitMessage` for a closing window
+  (`runtime/app.rs`'s `rt_app_*` routines).
+- A button's callback is bound at build time, by the name written where the
+  button is made (`backend/app.rs`): `native_app_click` compares the control's
+  id (`100 + the callback's index`) and calls the compiled function, and the
+  window procedure ends the loop when that callback leaves a run-time failure
+  pending, so `App.run`'s generated check reports it exactly as the
+  interpreter hands a raising callback back.
+- The handles are the interpreter's objects: `App-window {id, class:
+  "window"}` and `App-widget {id, class: "widget", kind}`.
+- `tests/app/appcheck.py` with `probe_app.akk`: the compiled probe is built
+  and its button clicked headlessly -- `FindWindowW`, `FindWindowExW` for the
+  `BUTTON` control, `GetDlgCtrlID`, then the system's own `WM_COMMAND`
+  through `PostMessageW` -- and the check closes the window with `WM_CLOSE`
+  and expects the callback's line, then `done`, exit 0. No mouse and no
+  keyboard are used. `the_app_library_builds_a_window_program` (in
+  `cargo test --test native`) builds the same probe and holds a button whose
+  callback names no function to the `E177` refusal.
+
+### Changed
+
+- Linux refuses a program that uses `App` with `E177` before a byte is
+  emitted (`x86_64::compile`), rather than linking a window that cannot
+  exist. A compiled program owns **one window**: a second `App.screen` call
+  prints a line and exits 1 where the interpreter opens a second window. The
+  widgets are the system's `STATIC` and `BUTTON` controls, which Windows
+  paints itself, so `gdi32` is not imported (the interpreter draws with
+  `egui`); both differences are documented in `runtime/app.rs` and
+  `Step.md`.
+- The rest of the `App` library -- `get` / `set` / `number`, the other
+  widgets, `on_key` / `every`, colours and fonts, the canvas and the dialogs
+  -- is still refused function by function (`E177`), as is an argument whose
+  kind is not settled.
+
+## 3.1.9-alpha.9
+
+### Added
+
+- The `request` library's `get` in compiled programs, step 5 of the native
+  plan (`Step.md`): a program that writes `request ၏ "http://127.0.0.1/path"`
+  now sends that `GET` itself, over the socket layer step 1 put in place, and
+  reads the answer back as the interpreter's `request-response` object --
+  `အခြေအနေကုဒ်` (int), `အကြောင်းအရာ` (body) and `အောင်မြင်မှု` (true below
+  400). `rt_net_connect` adds the connecting half of the socket layer for both
+  targets (`ws2_32.dll`'s `connect` on Windows, the `connect` syscall on
+  Linux).
+- `backend/request_url.rs` reads the URL where the call is written and builds
+  the request line and the `sockaddr_in` before the program runs, so
+  `runtime/request_client.rs`'s `rt_http_get` only sends bytes and parses what
+  comes back. The URL checks are the interpreter's own
+  (`stdlib::request::check_url`), so a build reports the `E079` sentence a run
+  reports.
+- `tests/request/requestcheck.py` together with `probe_request.akk`: the same
+  probe is interpreted and built, and the two runs must print identical lines
+  for a `200` and a `404` (status, body, `အောင်မြင်မှု`). Its last request goes
+  to a port nothing answers, so both engines stop with `E080` and exit 1 -- the
+  network's failure path.
+
+### Changed
+
+- `https://` is still refused (no TLS stack is linked in), and so is a host
+  name that would need a resolver: a compiled URL has to name a dotted IPv4
+  address. Both refusals are `E177`, naming what to write instead
+  (`tests/native/fixtures/request_https_refused.akk`,
+  `request_dynamic_refused.akk`). A URL computed at run time is refused by the
+  middle end with the same `E177`, because the address and the request line
+  are built before the program runs.
+- The compiled client reads the answer until the server closes the connection
+  (the request sends `Connection: close`), so `Content-Length` and chunked
+  bodies are not decoded, an answer over 32 KiB fails with `E080`, and there is
+  no time limit (the interpreter's client gives up after twenty seconds).
+- `akk --version` reports `3.1.9-alpha.9`.
+
+## 3.1.9-alpha.8
+
+### Added
+
+- A compiled handler can read the request object. A route names its handler, so
+  the analyzer types that function's first parameter as the object
+  `rt_server_request` builds, and `req ၏ <field>` as the kind that field holds:
+  `method` / `path` / `query` / `body` (and `နည်းလမ်း` / `လမ်း` / `မေးခွန်း` /
+  `ကိုယ်ထည်`) are text, and `headers` / `path_params` / `query_params` (and
+  `ခေါင်းစီး` / `လမ်းအပိုင်း` / `မေးခွန်းအပိုင်း`) are dicts of text. So
+  `"မင်္ဂလာပါ " + req ၏ လမ်း`, `req ၏ လမ်းအပိုင်း["id"]` and
+  `"a=" + req ၏ မေးခွန်းအပိုင်း["a"]` compile and answer what they answer when
+  interpreted, with no interpreter in the process. A typed field read takes its
+  word out of the pair `rt_obj_get` answers (`backend/x86_64/gen.rs`), and its
+  kind is what the route's answer is tagged with.
+- `tests/server/nativecheck.py` now drives the compiled probes through the very
+  request set the interpreter's driver uses: it imports `SHAPES` and
+  `LOG_LINES` from `servercheck.py`, so both engines are held to one list of 21
+  requests -- path parameters, two parameters, a literal path beating a pattern,
+  a query, a body, a `405` with `Allow`, a redirect, JSON, a `HEAD`, a `500` --
+  and their two spellings must answer alike. 42 requests, every check passing.
+
+### Changed
+
+- `tests/server/probe_native.akk` and `probe_native_eng.akk` are now the
+  compiled twins of `probe_my.akk` and `probe_eng.akk` (same routes, handlers
+  and bodies) instead of literal-answer stand-ins.
+- A handler that reads the request object used to be refused with `E177`; it
+  builds now. A field the object does not carry is still refused, because its
+  kind is unknown (`tests/native/fixtures/server_field_refused.akk`).
+- `akk --version` reports `3.1.9-alpha.8`.
+
+## 3.1.9-alpha.7
+
+### Added
+
+- `serve` / `ဆောင်ရွက်` in compiled programs, step 4 of the native plan
+  (`Step.md`): a `ဆာဗာ` program now starts a listener and answers over TCP with
+  no interpreter in process. `src/runtime/serve.rs` owns the loop -- listen,
+  accept, parse (step 2), match a route, build the request object (step 3), call
+  the handler, write the response, log the line -- and only the two facts the
+  program itself knows are generated, in `src/backend/x86_64/dispatch.rs`:
+  `native_match(method, path)` answers the route index and its `path_params`
+  (literal paths before patterns, in registration order, like the interpreter's
+  `find_server_route`), and `native_dispatch(index, request)` calls that route's
+  compiled function and answers its word and tag, or `0xFFFF` when a run-time
+  failure is pending. The loop is emitted only for a program that calls `serve`.
+- `rt_serve_write` writes a response the way `stdlib::server::response_head`
+  does: the status line with the interpreter's reason phrases, `Content-Type`
+  when it is not empty, `Content-Length` except for `204`/`304`, the program's
+  own headers in their order, `Connection: close`, then the body -- which a
+  `HEAD` answer drops while keeping the length. `rt_serve_answer` reads a
+  handler's answer the way `server_response_of` does (nothing is an empty 200,
+  text is a 200 body, a `server-response` carries its own status, body, type and
+  headers, anything else is its display text at 200), `rt_serve_allow` builds
+  the sorted `Allow` list straight from the route table (adding `HEAD` when
+  `GET` is there), and `rt_route_match` matches a pattern the way `match_route`
+  does, decoding each captured segment.
+- `404` answers `no route: METHOD PATH` and `405` answers
+  `method not allowed: … (allowed: …)` with the same log lines the interpreter
+  writes (`server listening on port N`, `METHOD path -> status`,
+  `bad request -> N`, `handler error: …`); a raising handler answers `500` with
+  the pending error's text and the server keeps listening.
+- `tests/server/nativecheck.py` with `probe_native.akk` (Myanmar spellings) and
+  `probe_native_eng.akk` (english): each probe is built with `akk build`, the
+  executable is started, and 21 requests are checked for status, body,
+  `Content-Type`, `Allow`, `Location`, `HEAD`'s `Content-Length` and 23 log
+  lines -- 42 requests, every check passing.
+- `runtime::serve::writer_check`: three tests that build a program calling the
+  writer and read what it sends (status, headers and body; `HEAD`; `204`).
+
+### Changed
+
+- A program that calls `serve` now builds and serves; `serve` was refused with
+  `E177` before. `tests/server/servercheck.py` gained `--compiled`, which builds
+  its probes and drives the executables the same way.
+- `akk --version` reports `3.1.9-alpha.7`.
+
+### Refused
+
+- A handler that reads the request object (`req ၏ လမ်း`, `req ၏ လမ်းအပိုင်း`,
+  `req ၏ ကိုယ်ထည်`, a query pair) is still refused with `E177`: the object is
+  built at run time, and its fields have no compile-time kind, so the analyzer
+  cannot type what a handler would do with them. Routes still match and reach
+  the right handler; the handler just cannot look at what it captured yet.
+
 ## 3.1.9-alpha.6
 
 ### Added

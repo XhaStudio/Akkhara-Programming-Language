@@ -16,8 +16,10 @@
 //! disk and makes them executable, and `runtime` emits the `write`/`exit`/
 //! `print` routines that are linked in.
 
+pub(crate) mod app;
 pub(crate) mod link;
 pub(crate) mod object;
+pub(crate) mod request_url;
 pub(crate) mod routes;
 pub(crate) mod x86_64;
 

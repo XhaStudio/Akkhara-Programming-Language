@@ -42,6 +42,7 @@ English-only.
 | `လုပ်ငန်း` | `fn` (older spelling)            | `လုပ်ငန်း <name> သည် ... ပြီး။`  |
 | `လုပ်ပါ`   | `do` / call                      | `<fn> ကို လုပ်ပါ။`               |
 | `လုပ်ရန်`  | `to do` / call-with              | `<fn> ကို လုပ်ရန် <arg> ဖြင့်။`  |
+| `ကို` (arguments first) | `call` | `<arg1>, <arg2> ကို <fn>။` |
 | `ပြီး`     | `end` (closes a block)           | `... ပြီး။`                      |
 | `ပုံသေ`    | `class`                          | `ပုံသေ <name> သည် ... ပြီး။`     |
 | `အတု`      | `self`                           | `အတု <field> သည် <value> ဖြစ်၏။` |
@@ -80,6 +81,27 @@ English-only.
 | `and` / `or`                               | English `and` / `or`               | `if (a > 0 && b > 0)`                      |
 | `throw`                                    | English `throw` (raise)            | `throw <value> as <name>;`                 |
 
+### Arguments-first call
+
+In a call sentence the arguments may come first, then the `ကို` particle,
+then the function name: `<arg1>, <arg2> ကို <fn>။` is the same call as
+`<fn> ကို လုပ်ရန် <arg1>, <arg2> ဖြင့်။` (and eng's `<fn>(<arg1>, <arg2>);`).
+The assigning form puts `<var> အတွက်` in front:
+
+```
+num က [10, 20]။
+လုပ်ငန်း add(a, b) သည်
+    a + b # last expression, auto return value
+ပြီး။
+value အတွက် num[0], num[1] ကို add။
+print(value);
+```
+
+The verbs that end their own `... ကို <verb>။` sentence -- `ဖော်ပြပါ`,
+`ပြပါ`, `မေးပါ`, `ရပ်ပါ`, `ဆက်ပါ`, `လုပ်ပါ`, `လုပ်ရန်` and `ပစ်ပါ` -- are not
+function names here, so print, input, break, continue and raise sentences
+are unchanged.
+
 ### Raising and catching on the native backend (`akk build <file>`)
 
 The raise and catch spellings above are all part of the native backend's slice,
@@ -97,6 +119,31 @@ with these limits:
   running it is refused with `E177`.
 - An uncaught raise writes `E178 လိုင်း <line> တွင် [<name>] <message>` to
   stderr and exits 1, exactly as the interpreter and the VM do.
+
+### Conditional value in a variable
+
+An if/elseif/else chain can assign a variable directly — the eng
+`var = if (<cond>) { <value> } else { <value> };`:
+
+```text
+var အတွက် (x > 3) ဖြစ်ရင် "big"။
+var အတွက် (x > 3) ဖြစ်ရင် "big"။ မဖြစ်ရင် "small"။
+var အတွက် (x > 3) မဖြစ်ရင် "small"။ မဖြစ်ရင် "big"။
+var အတွက် (x > 3) ဖြစ်ရင် "big"။ (x > 1) ဖြစ်ရင် "medium"။
+```
+
+- `(<cond>) ဖြစ်ရင် <value>။` and `(<cond>) မဖြစ်ရင် <value>။` are a branch:
+  it picks its value when the condition holds / does not hold.
+- `မဖြစ်ရင် <value>။` after a branch is the chain's else, and a branch after
+  it is an else-if (with or without a space before its `(`).
+- The whole chain is one statement, and only the picked branch is evaluated: in
+  `var အတွက် (y != 0) ဖြစ်ရင် 100 / y။ မဖြစ်ရင် 0။` the division never runs when `y`
+  is zero.
+- With no else the statement is a conditional assignment: `<name>` keeps its
+  previous value when no condition holds, the same as
+  `if (<cond>) { <name> = <value>; }`. Declare the name before the chain; a
+  name that a branch never assigned has no kind on the native backend and is
+  refused with `E177`.
 
 ## 5. Arithmetic / assignment keywords
 

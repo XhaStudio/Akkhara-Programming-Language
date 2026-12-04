@@ -1782,11 +1782,29 @@ fn operand(
                 &format!("the function value \"{}.{}\"", lib, func),
             ))
         }
-        HirExpr::HttpGet { lib, .. } => {
-            return Err(unsupported(
+        HirExpr::HttpGet { lib, url } => {
+            // The request line and the socket address are built before the
+            // program runs, so the URL has to be the text written where the
+            // call is -- the same rule `json.parse` has for its text.
+            let HirExpr::Str(text) = url.as_ref() else {
+                return Err(unsupported(
+                    line,
+                    "an HTTP URL known only at run time (the request line and the address are built before the program runs)",
+                ));
+            };
+            let dest = builder.temp();
+            builder.emit(MirInst::HttpGet {
+                dest,
+                lib: lib.clone(),
+                url: text.clone(),
                 line,
-                &format!("an HTTP get through \"{}\"", lib),
-            ))
+            });
+            // A request nothing answers is the interpreter's `E080`, so the
+            // request is followed by the same pending-error check a call
+            // carries.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
+            Operand::Temp(dest)
         }
         HirExpr::Opaque(what) => return Err(unsupported(line, what)),
     })

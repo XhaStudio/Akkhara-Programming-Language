@@ -1,3 +1,305 @@
+# Akkhara `v3.1.9-alpha.13` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၄
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.13`
+
+ဤဗားရှင်းတွင် **statement နှစ်ခုကို တစ်ခုတည်းအဖြစ် ဖတ်မိသော bug** ကို
+ပြင်ပါသည်။ `<name> အတွက် <statement>။` ပြီးနောက် `အကယ်၍ ... ပြီး။`
+လာလျှင်၊ အတွင်း body သည် မြန်မာ statement (`"ge" ကို ဖော်ပြပါ။`) ဖြင့်
+ဆုံးလျှင် parser သည် ထို if block ကို conditional-value chain အဖြစ်
+မှားယွင်း သိမ်းယူပြီး `E012` ကို ယခင် လိုင်းတွင် ပြခဲ့သည်။
+
+## ၁။ ပြင်ဆင်မှု
+
+- **အကြောင်းရင်း** (`src/frontend/parser/stmt.rs` ၏ `scan_var_if_chain`):
+  conditional value ၏ condition သည် expression တစ်ခုသာ ဖြစ်ရမည်၊
+  သို့သော် scan သည် နောက်လာမည့် `ဖြစ်လျှင်` ကို ရှာရုံဖြင့် လက်ခံခဲ့သည်။
+- **ပြင်ဆိုမှု**: condition တွင် `။` (statement အဆုံး) ပါလျှင် ထို chain ကို
+  ငြင်းသည်။ ထို့ကြောင့် `<name> အတွက် <statement>။` နှင့် နောက်လာသော
+  `အကယ်၍ ... ပြီး။` သည် ယခင်အတိုင်း statement နှစ်ခု ဖြစ်သည်။
+- **ရလဒ်**: `ကျပန်း` ၏ case များနှင့် `အချိန်`/`ဂျေဆန်` case များ
+  `cargo test --test native` တွင် ပြန် အောင်သည်။
+- **စမ်းသပ်မှု reference**: interpreter မရှိတော့သဖြင့် `tests/native/main.rs`
+  တွင် `run_vm` (`akk --vm <file>`) ကို ထည့်ပြီး၊ unsupported-construct
+  ငြင်းဆိုမှုနှင့် run-time `ဂျေဆန် ၏ ဖတ်` case နှစ်ခုကို bytecode VM ကို
+  reference အဖြစ် ပြောင်းသည်။
+
+## ၂။ စစ်ဆေးမှု ရလဒ်
+
+| suite | ရလဒ် |
+|---|---|
+| `cargo test --bin akk` | ၃၃၇ အောင် |
+| `cargo test --test bundle` | ၃၈ အောင် |
+| `cargo test --test cli` | ၆ အောင် |
+| `cargo test --test parity` | ၃ အောင် |
+| `cargo test --test native` | ၂၆ အောင်၊ ၁ မအောင် |
+
+## ၃။ ရိုးသားသော ကန့်သတ်ချက်
+
+- **မအောင်သေးသည်**: `--test native` ၏
+  `unsupported_constructs_are_refused_by_name` — `closure` case တွင်
+  bytecode VM ကိုယ်တိုင် `E032 ... "inner" ဆိုသော ပုံသေကို ရှာမတွေ့ပါ`
+  ဖြင့် ငြင်းသဖြင့် reference program မအောင်ပါ။ ထို case ကို native
+  backend ၏ ငြင်းဆိုမှုအဖြစ် သတ်မှတ်ရန် ကျန်သည်။
+- `src/value/mod.rs`၊ `stdlib/app`၊ `stdlib/server`၊ `stdlib/request` တွင်
+  interpreter-only helper များအတွက် dead-code သတိပေးချက် ~၂၀၀ ကျန်သည်။
+- `akk build` သည် bytecode သာ ရေးသည်; `bundle`/`interpreter` ကို `E147`
+  ဖြင့် ဆက်လက် ငြင်းသည်။
+
+---
+
+# Akkhara `v3.1.9-alpha.12` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၄
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.12`
+
+ဤဗားရှင်းတွင် **function ကို argument များ ရှေ့ထား၍ ခေါ်နိုင်ပါပြီ** —
+`<arg1>, <arg2> ကို <fn>။` ပုံစံ၊ eng ၏ `<fn>(<arg1>, <arg2>);` အတိုင်း။
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **ပုံစံ** (`src/frontend/parser/stmt.rs`):
+  - `<arg1>, <arg2> ကို <fn>။` — statement အဖြစ် ခေါ်သည်။
+  - `<var> အတွက် <arg1>, <arg2> ကို <fn>။` — ပြန်တန်ဖိုးကို `<var>` တွင် သိမ်းသည်။
+  - တစ်ခုတည်းသော argument လည်း ရသည်: `<arg> ကို <fn>။`
+- **အဓိပ္ပာယ် တူညီမှု**: ရလဒ် AST သည် ရှိပြီးသား `<fn> ကို လုပ်ရန် <args> ဖြင့်။`
+  နှင့် တစ်ထပ်တည်း (`Stmt::FuncCall` / `Stmt::FuncCallAssign`) ဖြစ်သဖြင့်
+  native backend နှင့် bytecode VM နှစ်ခုလုံး ပြောင်းစရာ မလိုပါ။
+- **auto return**: function body ၏ နောက်ဆုံး expression သည် ၎င်း၏ တန်ဖိုး
+  ဖြစ်သည်။ ဥပမာ၏ `add` တွင် `return` မလိုပါ။
+- **ဥပမာ** (`num က [10, 20]။`): native run နှင့် `--vm` နှစ်ခုလုံးတွင် `30`
+  ကို ပြသည်။
+- **စမ်းသပ်မှု**: `cargo test --bin akk` ၏
+  `arguments_before_the_particle_call_a_function`,
+  `an_argument_first_call_stands_on_its_own` နှင့်
+  `the_argument_first_sentence_leaves_print_and_input_alone`။
+
+## ၂။ ရိုးသားသော ကန့်သတ်ချက်
+
+- callee သည် အမည်တစ်ခုသာ ဖြစ်ရသည်: `<arg>, <arg> ကို <lib> ၏ <fn>။`
+  မရသေးပါ; library function အတွက် ယခင်
+  `<lib> ၏ <fn>(<args>) ကို လုပ်ပါ။` ကို သုံးပါ။
+- `ဖော်ပြပါ`, `ပြပါ`, `မေးပါ`, `ရပ်ပါ`, `ဆက်ပါ`, `လုပ်ပါ`, `လုပ်ရန်`, `ပစ်ပါ`
+  တို့သည် ဤနေရာတွင် function အမည် မဟုတ်ပါ; ထို စကားလုံးများဖြင့်
+  ဆုံးသော စာကြောင်းများသည် ယခင် အဓိပ္ပာယ်အတိုင်း ရှိနေသည်။
+- arguments များကို comma ဖြင့် ခွဲရသည်; `num[0]`, `num[1]` ကဲ့သို့
+  index expression များ ရသည်။ expression တစ်ခုတည်းလည်း ရသည်။
+
+## ၃။ ပြောင်းလဲမှု (`akk build`)
+
+- ယခု `akk build` သည် **bytecode** ကို အမြဲ ရေးသည်; `[build] mode` တွင်
+  `"bytecode"` တစ်ခုတည်း ရသည်။ `bundle` / `interpreter` ကို `E147` ဖြင့်
+  ငြင်းသည် — source ကို run နိုင်သော tree-walking interpreter မရှိတော့ပါ။
+- `akk run` နှင့် `akk build <file>` သည် native backend အတိုင်း ရှိနေသည်။
+
+---
+
+# Akkhara `v3.1.9-alpha.11` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၄
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.11`
+
+ဤဗားရှင်းတွင် **if/else chain ကို variable တွင် တိုက်ရိုက် သတ်မှတ်နိုင်ပါပြီ** —
+`var အတွက် (<cond>) ဖြစ်ရင် <value>။` ပုံစံ၊ eng ၏
+`var = if (<cond>) { <value> } else { <value> };`။
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **ပုံစံ ၆ မျိုး** (`src/frontend/parser/stmt.rs` ၏ `scan_var_if_chain`):
+  - `var အတွက် (<cond>) ဖြစ်ရင် <value>။`
+  - `var အတွက် (<cond>) မဖြစ်ရင် <value>။`
+  - `var အတွက် (<cond>) ဖြစ်ရင် <value>။ မဖြစ်ရင် <value>။`
+  - `var အတွက် (<cond>) မဖြစ်ရင် <value>။ မဖြစ်ရင် <value>။`
+  - `var အတွက် (<cond>) မဖြစ်ရင် <value>။ (<cond>) ဖြစ်ရင် <value>။`
+  - `var အတွက် (<cond>) ဖြစ်ရင် <value>။(<cond>) ဖြစ်ရင် <value>။`
+- **တစ်ကြောင်းတည်း အဖြစ် ဖတ်သည်** (`split_statements`): ကြားရှိ `။` သည်
+  statement ကို မဆုံးစေပါ; နောက်လာသော statement သည် ကိုယ်ပိုင် statement ဖြစ်နေဆဲ။
+- **ရွေးသည့် အကိုင်းသာ အလုပ်လုပ်သည်**: chain သည် `Stmt::If` တစ်ခု ဖြစ်လာသဖြင့်
+  `var အတွက် (y != 0) ဖြစ်ရင် 100 / y။ မဖြစ်ရင် 0။` တွင် y သုည ဖြစ်လျှင်
+  division မ run ပါ။
+- **စမ်းသပ်မှု**: `cargo test --bin akk` — ပုံစံ ၆ မျိုးလုံး၊ နောက် statement ကို
+  မမျိုခြင်း၊ `မဖြစ်ရင်` အကိုင်း၏ negation အပါ။ `--test cli` (6) နှင့်
+  `--test parity` (3) လည်း အောင်။
+
+## ၂။ ရိုးသားသော ကန့်သတ်ချက်
+
+- `else` မပါသော chain သည် **conditional assignment** ဖြစ်သည်: မည်သည့်
+  condition မှ မမှန်လျှင် `<name>` သည် ယခင် တန်ဖိုးအတိုင်း နေသည် —
+  eng ၏ `if (<cond>) { <name> = <value>; }` အတိုင်း။
+- ထို့ကြောင့် `<name>` ကို chain မတိုင်မီ ကြေညာထားရမည်။ အကိုင်းတစ်ခုမှ
+  မသတ်မှတ်ခဲ့သော name ကို သုံးလျှင် native backend က `E177`
+  ("မထောက်ပံ့သေးပါ") ဖြင့် ငြင်းသည် — binding တစ်ခုတွင် လမ်းကြောင်း
+  တိုင်း kind ရှိရမည် ဖြစ်သောကြောင့်။
+- ဤနေရာတွင် `ဗလာ` (null) ကို အသုံးမပြုပါ: native backend သည် string နှင့်
+  null ကို binding တစ်ခုတွင် မထားနိုင်ပါ (`(1 > 0 ဖြစ်ရင် "a" မဟုတ်ရင် ဗလာ)` ကို
+  ယခင်ကတည်းက `E177` ဖြင့် ငြင်းသည်)။
+- အကိုင်း၏ တန်ဖိုးသည် expression တစ်ခု ဖြစ်ရမည်; statement များ
+  (`"x" ကို ဖော်ပြပါ။` စသည်) ကို အကိုင်းအဖြစ် မရေးပါ။
+- `မဖြစ်ရင်` သည် နောက်လိုင်းမှ စနိုင်သည်; `(<cond>) ဖြစ်ရင်` ဖြင့် စသော
+  else-if သည် ယခင် `။` နှင့် လိုင်းတူရမည် (မဟုတ်လျှင် ကိုယ်ပိုင် block `if`
+  အဖြစ် ဖတ်သည်)။ `ပြီး` ပါသော block `if` ကို အကိုင်းအဖြစ် မမျိုပါ။
+- မှတ်တမ်း: `KEYWORDS_AND_FUNCTIONS.md` §4 ၏ "Conditional value in a
+  variable" နှင့် `CHANGELOG.md` 3.1.9-alpha.11။
+
+---
+
+# Akkhara `v3.1.9-alpha.10` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၃
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.10`
+
+ဤဗားရှင်းတွင် compiled ပရိုဂရမ်သည် **ကိုယ်တိုင် window ဖွင့်နိုင်ပါပြီ** —
+အဆင့် ၆ ၏ `App` library (Windows သာ)။
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **window နှင့် loop** (`runtime/app.rs`): `rt_app_screen` က `user32` ၏
+  `RegisterClassExW`/`CreateWindowExW` ဖြင့် window ဖန်တီး၊ `rt_app_run` က
+  `ShowWindow` ပြီး `GetMessageW` loop ကို run၊ `rt_app_close` က `WM_CLOSE` ပို့။
+- **widget**: `rt_app_label`/`rt_app_button` က `STATIC`/`BUTTON` control ဖန်တီးပြီး
+  interpreter ၏ handle object (`App-window`/`App-widget`) ပြန်သည်။
+- **callback** (`backend/app.rs`): `native_app_click` — button id `100 + index`၊
+  build time တွင် function အမည်ဖြင့် ချိတ်သည်။ callback က raise ခဲ့လျှင် loop
+  ရပ်ပြီး `App.run` ၏ `CheckError` က ဖမ်းသည်။
+- **စမ်းသပ်မှု**: `tests/app/appcheck.py` — headless: `PostMessageW` ဖြင့် click၊
+  stdout `clicked`၊ `WM_CLOSE`၊ exit 0 နှင့် `done`။
+
+## ၂။ ရိုးသားသော ကန့်သတ်ချက်
+
+- Linux တွင် `App` ကို `E177` ဖြင့် ငြင်းသည်။
+- ပရိုဂရမ်တစ်ခုလျှင် window တစ်ခုသာ; ဒုတိယ `screen` က စာကြောင်း ရေးပြီး exit 1။
+- ပန်ချက်ကို Windows ကိုယ်တိုင် ဆွဲသဖြင့် `gdi32` မ import (interpreter က
+  `egui` ဖြင့် ဆွဲသည်)။
+- `get`/`set`/`number`၊ အခြား widget များ၊ `on_key`/`every`၊ အရောင်/font၊
+  canvas နှင့် dialog များကို function တစ်ခုချင်း `E177` ဖြင့် ဆက်လက် ငြင်းသည်။
+
+---
+
+# Akkhara `v3.1.9-alpha.9` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၃
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.9`
+
+ဤဗားရှင်းတွင် compiled ပရိုဂရမ်သည် **HTTP client ကို ကိုယ်တိုင် ပို့နိုင်ပါပြီ**။
+`request` library ၏ `get` ကို native backend က ထောက်ပံ့သည် — socket အလွှာပေါ်
+TCP၊ `http://` သာ၊ ဂဏန်း IPv4 လိပ်စာ သာ။
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **endpoint ကို compile-time တွင်** (`backend/request_url.rs`): URL မှ
+  `GET <target> HTTP/1.1`၊ `Host:`၊ `Connection: close` နှင့် `sockaddr_in`
+  ၁၆ ဘိုက်ကို ကြိုတင် တည်ဆောက်သည်။ URL သည် ခေါ်သည့်နေရာတွင် ရေးထားရမည်။
+- **client** (`runtime/request_client.rs`): `rt_http_get` သည် connect၊ send၊
+  connection ပိတ်သည်အထိ ဖတ်၊ status နှင့် body ကို ခွဲ၍ interpreter ၏
+  `request-response` object ကို တည်ဆောက်သည်။ `အောင်မြင်မှု` သည် 400 အောက်။
+- **connect** (`runtime/net.rs`): `rt_net_connect` — Windows `ws2_32` ၏
+  `connect` နှင့် Linux ၏ `connect` syscall နှစ်ခုလုံး။
+- **စမ်းသပ်မှု**: `tests/request/requestcheck.py` — interpreter နှင့် native
+  နှစ်ဖက်လုံး `probe_request.akk` ကို run သည်; `200`/`404` ၏ status၊ body၊
+  `အောင်မြင်မှု` နှင့် ကွန်ရက် ကျရှုံးမှု၏ `E080`/exit 1 တို့ တူညီသည်။
+
+## ၂။ ရိုးသားသော ကန့်သတ်ချက်
+
+- `https://` မရပါ (TLS stack မရှိ) → `E177`။
+- DNS resolver မရှိပါ; `localhost` သို့မဟုတ် အမည် → `E177`၊ ဂဏန်း IPv4
+  လိပ်စာ ရေးပါ။
+- URL ကို run-time တွင် တည်ဆောက်လျှင် → `E177` (address ကို ကြိုတည်ဆောက်သည်)။
+- `Content-Length`/chunked ကို မခွဲပါ; ဖြေချက် ၃၂ KiB ထက် ကြီးလျှင် `E080`;
+  timeout မရှိပါ။
+- `post` ကို ဆက်လက် ငြင်းသည်။
+- ကွန်ရက် ကျရှုံးမှု စာသားတွင် `ureq` ၏ transport အသေးစိတ် မပါပါ (ကုဒ်
+  `E080`၊ URL နှင့် လိုင်း နံပါတ် ပါသည်)။
+
+---
+
+# Akkhara `v3.1.9-alpha.8` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.8`
+
+ဤဗားရှင်းတွင် compiled handler သည် **request object ကို ဖတ်နိုင်ပါပြီ**။
+အဆင့် ၄ တွင် `serve` က အလုပ်လုပ်ခဲ့သော်လည်း handler က `req ၏ လမ်း`
+စသည်ဖြင့် ဖတ်လျှင် `E177` ဖြင့် ငြင်းဆဲခံရသည် — request object ၏
+အကွက်များကို compile-time တွင် အမျိုးအစား မသတ်ရသေးခြင်းကြောင့်။
+ယခု route table က handler ကို အမည်ဖြင့် သိသဖြင့် ထို function ၏ ပထမ
+parameter ကို request object အဖြစ် သတ်မှတ်ပြီး၊ အကွက် ၇ ခု၏
+အမျိုးအစားကို သိသည်။
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **အကွက် အမျိုးအစား** (`backend/x86_64/mod.rs`): `method`/`path`/`query`/
+  `body` (နှင့် `နည်းလမ်း`/`လမ်း`/`မေးခွန်း`/`ကိုယ်ထည်`) က `Str`၊
+  `headers`/`path_params`/`query_params` (နှင့် `ခေါင်းစီး`/`လမ်းအပိုင်း`/
+  `မေးခွန်းအပိုင်း`) က `Str` တန်ဖိုးများပါသော `Dict`။ ထို့ကြောင့်
+  `"မင်္ဂလာပါ " + req ၏ လမ်း`၊ `req ၏ လမ်းအပိုင်း["id"]`၊
+  `"a=" + req ၏ မေးခွန်းအပိုင်း["a"]`၊ `"echo: " + req ၏ ကိုယ်ထည်` တို့
+  ကွန်ပိုင်းပြီး interpreter နှင့် တူညီသော အဖြေ ပြန်သည်။
+- **ကုဒ်ထုတ်မှု** (`backend/x86_64/gen.rs`): အမျိုးအစား သတ်မှတ်ပြီးသား
+  အကွက် ဖတ်မှုသည် `rt_obj_get` ပြန်သည့် pair မှ word ကို ယူသည်
+  (dynamic အကွက် များတွင် pair ကို ဆက်ထိန်း)။
+- **စမ်းသပ်မှု**: `nativecheck.py` သည် `servercheck.py` ၏ `SHAPES` နှင့်
+  `LOG_LINES` ကို တိုက်ရိုက် import လုပ်ပြီး compiled probe နှစ်ခုကို
+  request ၂၁ မျိုး × ၂ = ၄၂ ခု ပို့သည် — path param၊ param နှစ်ခု၊
+  literal-vs-param၊ query၊ body၊ `405`+`Allow`၊ redirect၊ JSON၊ `HEAD`၊
+  `500` အားလုံး အောင်။ `probe_native.akk`/`probe_native_eng.akk` သည်
+  `probe_my.akk`/`probe_eng.akk` ၏ compiled အမွှာများ ဖြစ်သည်။
+
+## ၂။ ရိုးသားသော ကန့်သတ်ချက်
+
+object တွင် **မပါသော** အကွက် အမည်ကို ဖတ်လျှင် (`req ၏ မရှိသောအကွက်`)
+အမျိုးအစား မသိသဖြင့် `E177` ဖြင့် ဆက်လက် ငြင်းဆဲသည်။
+`tests/native/fixtures/server_field_refused.akk` က ထို ငြင်းဆိုမှုကို
+စမ်းသည်။
+
+---
+
+# Akkhara `v3.1.9-alpha.7` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.7`
+
+ဤဗားရှင်းတွင် native backend သည် **`ဆာဗာ` ၏ နောက်ဆုံး အပိုင်း** ကို
+ပြီးစီးပါသည် — `ဆောင်ရွက်`/`serve` (အဆင့် ၄)။ `akk build` ဖြင့် ကွန်ပိုင်းထားသော
+ပရိုဂရမ်သည် တကယ့် TCP listener တစ်ခု ဖွင့်ပြီး request များကို **interpreter
+မပါဘဲ** ဖြေပါသည်။ ယခင်ဗားရှင်းများတွင် `serve` ကို `E177` ဖြင့်
+ငြင်းဆဲခဲ့သည်; ယခု ငြင်းဆိုမှု ဖယ်ရှိပြီး အလုပ်လုပ်သော server ဖြစ်သည်။
+
+## ၁။ ယခု အလုပ်လုပ်သော အရာ
+
+- **serving loop** (`src/runtime/serve.rs`): `rt_serve(port, table, allow)` သည်
+  listen → accept → `rt_http_request` (အဆင့် ၂) → route match →
+  `rt_server_request` (အဆင့် ၃) → dispatch → အဖြေ → log လိုင်း → ပိတ် → ပြန်
+  loop။ တစ်ကြိမ်လျှင် connection တစ်ခု — interpreter နှင့် တူသည်။
+- **dispatch** (`src/backend/x86_64/dispatch.rs`): `native_match` သည် literal
+  route များကို အရင်၊ pattern များကို နောက် (မှတ်ထားသည့် အစဉ်အတိုင်း) စစ်၍
+  route index နှင့် `path_params` block ပြန်သည်။ `native_dispatch` သည် ထို
+  index ၏ compiled function ကို တိုက်ရိုက် ခေါ်သည်။
+- **အဖြေ ရေးသားမှု**: status line (interpreter ၏ reason phrase များ)၊
+  `Content-Type` (အလွတ် မဟုတ်မှ)၊ `Content-Length` (`204`/`304` တွင် မပါ)၊
+  program ၏ headers အစဉ်အတိုင်း၊ `Connection: close`၊ body။ `HEAD` တွင် body
+  မပါဘဲ length ထိန်း။ `404` = `no route: METHOD PATH`၊ `405` = sorted `Allow`
+  ပါသော `method not allowed: …`၊ handler ကျရှုံးလျှင် `500` နှင့် ဆက်
+  နားထောင်၊ `204`/`304` တွင် length မပါ။ log လိုင်းများ interpreter အတိုင်း။
+- **စမ်းသပ်မှု**: `tests/server/nativecheck.py` က probe နှစ်ခု (မြန်မာ/
+  english) ကို ကွန်ပိုင်းပြီး request ၂၁ မျိုး × ၂ = ၄၂ ခု ပို့ကာ status၊
+  body၊ header၊ `Allow`၊ `Location`၊ `Content-Length` နှင့် log လိုင်း ၂၃
+  လိုင်း စစ်သည် — အားလုံး အောင်။ interpreter ဘက်လည်း ၄၂ ခု အောင်။
+  `runtime::serve::writer_check` (၃ test) က writer ကို တိုက်ရိုက် စစ်သည်။
+
+## ၂။ ရိုးသားသော ကန့်သတ်ချက်
+
+handler က `req` ကို **ဖတ်လျှင်** (`req ၏ လမ်း`၊ `req ၏ လမ်းအပိုင်း`၊
+`req ၏ ကိုယ်ထည်`၊ query pair) `akk build` က `E177` ဖြင့် ငြင်းဆဲသည် —
+request object ကို run time တွင် တည်ဆောက်ပြီး ၎င်း၏ အကွက်များကို
+compile-time တွင် အမျိုးအစား မသတ်ရသေးပါ။ Route တိုက်ဆိုင်မှုနှင့် dispatch က
+အလုပ်လုပ်သည် (`/users/42` က `/users/:id` handler သို့ ရောက်သည်)၊ သို့သော်
+ထို handler က ဖမ်းမိသည့် တန်ဖိုးကို မဖတ်နိုင်သေးပါ။ Literal အဖြေ၊
+`အဖြေ`/`ခေါင်းစီးထည့်`/`ပြန်ညွှန်း` နှင့် raise တို့ ကွန်ပိုင်းသည်။
+ဤကန့်သတ်ချက်ကို ဖျောက်ရန် အကွက် အမျိုးအစား သတ်မှတ်မှု (နောက်
+အဆင့်များ) လိုသည်; မှန်းဆပြီး မှားသော server မ run စေရန် ငြင်းဆဲသည်။
+
+---
+
 # Akkhara `v3.1.9-alpha.6` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂

@@ -1,18 +1,19 @@
-//! Sockets for compiled programs: the layer a native `serve` -- and, later, a
-//! native `request` -- stands on.
+//! Sockets for compiled programs: the layer a native `serve` and a native
+//! `request` stand on.
 //!
-//! Nothing in the language reaches these routines yet. They are emitted with
-//! every executable (they cost a few hundred bytes and no strings) so the next
-//! step, the HTTP request parser, has a listening socket to read from. The
-//! unit test at the bottom of this file is the check: it builds a small
-//! executable out of these routines, runs it, connects to it over TCP and
-//! compares the bytes that come back, so the machinery is proven by a real
-//! connection rather than by inspection.
+//! Since step 4, `serve` reaches the listening half (`rt_net_listen`,
+//! `rt_net_accept`), and since step 5 the `request` library reaches the
+//! connecting half (`rt_net_connect`) and the send/receive pair. The routines
+//! are emitted with every executable (they cost a few hundred bytes and no
+//! strings), which also keeps the layer's unit test honest: it builds a small
+//! executable out of them, runs it, connects to it over TCP and compares the
+//! bytes that come back, so the machinery is proven by a real connection
+//! rather than by inspection.
 //!
 //! * Windows goes through `ws2_32.dll` -- `WSAStartup`, `socket`, `bind`,
-//!   `listen`, `accept`, `recv`, `send`, `closesocket`.
-//! * Linux uses the `socket`, `bind`, `listen`, `accept`, `read`, `write` and
-//!   `close` syscalls, so a compiled program needs no libc.
+//!   `listen`, `connect`, `accept`, `recv`, `send`, `closesocket`.
+//! * Linux uses the `socket`, `bind`, `listen`, `connect`, `accept`, `read`,
+//!   `write` and `close` syscalls, so a compiled program needs no libc.
 //!
 //! The routines follow the runtime's own convention: arguments in
 //! `rdi`, `rsi`, `rdx` (in that order), the answer in `rax`, and `-1` where a
@@ -22,6 +23,7 @@
 //! |---|---|---|
 //! | `rt_net_startup` | -- | 0 when the socket library is ready |
 //! | `rt_net_listen` | `rdi` = port | listener handle, `-1` on failure |
+//! | `rt_net_connect` | `rdi` = address of a `sockaddr_in` | connection handle, `-1` on failure |
 //! | `rt_net_accept` | `rdi` = listener | connection handle, `-1` on failure |
 //! | `rt_net_recv` | `rdi` = connection, `rsi` = buffer, `rdx` = capacity | bytes read (`0` = closed), `-1` on error |
 //! | `rt_net_send` | `rdi` = connection, `rsi` = buffer, `rdx` = length | bytes written, `-1` on error |
@@ -46,6 +48,7 @@ pub(crate) struct NetApi {
     socket: Option<u32>,
     bind: Option<u32>,
     listen: Option<u32>,
+    connect: Option<u32>,
     accept: Option<u32>,
     recv: Option<u32>,
     send: Option<u32>,
@@ -58,6 +61,7 @@ const SOCK_STREAM: u32 = 1;
 const LISTEN_BACKLOG: u32 = 8;
 const SOCKADDR_IN_LEN: u32 = 16;
 const LINUX_SOCKET: u32 = 41;
+const LINUX_CONNECT: u32 = 42;
 const LINUX_ACCEPT: u32 = 43;
 const LINUX_BIND: u32 = 49;
 const LINUX_LISTEN: u32 = 50;
@@ -79,6 +83,7 @@ pub(crate) fn declare_imports(
             socket: Some(import(data, imports, "socket")),
             bind: Some(import(data, imports, "bind")),
             listen: Some(import(data, imports, "listen")),
+            connect: Some(import(data, imports, "connect")),
             accept: Some(import(data, imports, "accept")),
             recv: Some(import(data, imports, "recv")),
             send: Some(import(data, imports, "send")),
@@ -196,6 +201,45 @@ fn emit_windows(code: &mut Code, api: NetApi, address: u32, wsadata: u32) {
     }
     code.label("rt_net_listen_fail");
     code.mov_imm32(RAX, -1);
+    code.leave();
+    code.ret();
+
+    // `connect(sockaddr)`: socket then connect -- the handle, or -1.
+    code.label("rt_net_connect");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(0x40);
+    code.store(-8, RDI);
+    code.call("rt_net_startup");
+    code.mov_imm32_zero(RCX, AF_INET);
+    code.mov_imm32_zero(RDX, SOCK_STREAM);
+    code.mov_imm32_zero(R8, 0);
+    if let Some(socket) = api.socket {
+        call_import(code, socket);
+    }
+    code.cmp_imm32(RAX, -1);
+    code.jcc(CC_E, "rt_net_connect_fail");
+    code.store(-16, RAX);
+    code.mov_rr(RCX, RAX);
+    code.load(RDX, -8);
+    code.mov_imm32_zero(R8, SOCKADDR_IN_LEN);
+    if let Some(connect) = api.connect {
+        call_import(code, connect);
+    }
+    zero_extend_eax(code);
+    code.cmp_imm32(RAX, 0);
+    code.jcc(CC_E, "rt_net_connect_ok");
+    // The socket connected to nothing: close it before answering -1.
+    code.load(RCX, -16);
+    if let Some(close) = api.close {
+        call_import(code, close);
+    }
+    code.label("rt_net_connect_fail");
+    code.mov_imm32(RAX, -1);
+    code.leave();
+    code.ret();
+    code.label("rt_net_connect_ok");
+    code.load(RAX, -16);
     code.leave();
     code.ret();
 
@@ -326,6 +370,39 @@ fn emit_linux(code: &mut Code, address: u32) {
     code.mov_imm32_zero(RAX, LINUX_CLOSE);
     code.syscall();
     code.label("rt_net_listen_fail");
+    code.mov_imm32(RAX, -1);
+    code.leave();
+    code.ret();
+
+    // `connect(sockaddr)`: socket then connect, through two syscalls.
+    code.label("rt_net_connect");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(0x20);
+    code.store(-8, RDI);
+    code.mov_imm32_zero(RDI, AF_INET);
+    code.mov_imm32_zero(RSI, SOCK_STREAM);
+    code.mov_imm32_zero(RDX, 0);
+    code.mov_imm32_zero(RAX, LINUX_SOCKET);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_L, "rt_net_connect_fail");
+    code.store(-16, RAX);
+    code.mov_rr(RDI, RAX);
+    code.load(RSI, -8);
+    code.mov_imm32_zero(RDX, SOCKADDR_IN_LEN);
+    code.mov_imm32_zero(RAX, LINUX_CONNECT);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_L, "rt_net_connect_abort");
+    code.load(RAX, -16);
+    code.leave();
+    code.ret();
+    code.label("rt_net_connect_abort");
+    code.load(RDI, -16);
+    code.mov_imm32_zero(RAX, LINUX_CLOSE);
+    code.syscall();
+    code.label("rt_net_connect_fail");
     code.mov_imm32(RAX, -1);
     code.leave();
     code.ret();

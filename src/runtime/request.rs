@@ -695,6 +695,7 @@ mod request_check {
             error_payload,
             str_mode,
             heap,
+            false,
         );
         emit(&mut code, &mut data);
         let (text, data_fixups) = code.finish().expect("the request runtime assembles");
@@ -777,7 +778,7 @@ mod request_check {
             true,
             b"GET /a/b?x=1&y=2 HTTP/1.1\r\nHost: example\r\n\r\n",
         );
-        let expected = crate::interp::server_request_repr(
+        let expected = crate::value::server_request_repr(
             "GET",
             "/a/b",
             "x=1&y=2",
@@ -798,7 +799,7 @@ mod request_check {
             return;
         }
         let printed = run_case("empty", 256, false, b"GET / HTTP/1.1\r\n\r\n");
-        let expected = crate::interp::server_request_repr("GET", "/", "", "", "", &[], &[]);
+        let expected = crate::value::server_request_repr("GET", "/", "", "", "", &[], &[]);
         assert_eq!(printed, expected + "\n");
     }
 
@@ -813,7 +814,7 @@ mod request_check {
             false,
             "GET /u?name=%E1%80%99&x=a+b%2Bc&flag HTTP/1.1\r\n\r\n".as_bytes(),
         );
-        let expected = crate::interp::server_request_repr(
+        let expected = crate::value::server_request_repr(
             "GET",
             "/u",
             "name=%E1%80%99&x=a+b%2Bc&flag",

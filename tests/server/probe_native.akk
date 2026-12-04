@@ -1,0 +1,93 @@
+# Compiled probe for `serve` (step 4): the same routes and handlers as
+# `probe_my.akk`, with the same bodies, so `nativecheck.py` can hold the
+# compiled server to the interpreter's own answers. Its handlers read the
+# request object (`req ၏ လမ်း`, `req ၏ လမ်းအပိုင်း`, `req ၏ ကိုယ်ထည်`, the
+# query dict), which a compiled handler can do now that a route's parameter is
+# typed as the request object.
+နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+
+fn greeting(req) {
+    return "မင်္ဂလာပါ " + req ၏ လမ်း;
+}
+
+fn query(req) {
+    ပ မှာ req ၏ မေးခွန်းအပိုင်း ဖြစ်၏။
+    return "a=" + ပ["a"] + " b=" + ပ["b"];
+}
+
+fn user(req) {
+    အိုင်ဒီ မှာ req ၏ လမ်းအပိုင်း["id"] ဖြစ်၏။
+    return "အသုံးပြုသူ " + အိုင်ဒီ;
+}
+
+fn me(req) {
+    return "ငါ";
+}
+
+fn post_detail(req) {
+    အိုင်ဒီ မှာ req ၏ လမ်းအပိုင်း["id"] ဖြစ်၏။
+    လင့် မှာ req ၏ လမ်းအပိုင်း["slug"] ဖြစ်၏။
+    return အိုင်ဒီ + "/" + လင့်;
+}
+
+fn echo(req) {
+    return "echo: " + req ၏ ကိုယ်ထည်;
+}
+
+fn replace_doc(req) {
+    return "replaced";
+}
+
+fn meta(req) {
+    အဖြေ အတွက် ဆာဗာ ၏ အဖြေ(200, "meta") ကို လုပ်ပါ။
+    ရလဒ် အတွက် ဆာဗာ ၏ ခေါင်းစီးထည့်(အဖြေ, "X-Probe", "yes") ကို လုပ်ပါ။
+    return ရလဒ်;
+}
+
+fn moved(req) {
+    အဖြေ အတွက် ဆာဗာ ၏ ပြန်ညွှန်း("/hello") ကို လုပ်ပါ။
+    return အဖြေ;
+}
+
+fn moved_permanently(req) {
+    အဖြေ အတွက် ဆာဗာ ၏ ပြန်ညွှန်း("/hello", 301) ကို လုပ်ပါ။
+    return အဖြေ;
+}
+
+fn json_body(req) {
+    ကိုယ်ထည် မှာ "\{\"id\": 7\}" ဖြစ်၏။
+    အဖြေ အတွက် ဆာဗာ ၏ အဖြေ(201, ကိုယ်ထည်, "application/json") ကို လုပ်ပါ။
+    return အဖြေ;
+}
+
+fn text_value(req) {
+    return 42;
+}
+
+fn empty(req) {
+    return;
+}
+
+fn boom(req) {
+    return 1 / 0;
+}
+
+ဆာဗာ ၏ ရယူ("/hello", "greeting") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/q", "query") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/users/me", "me") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/users/:id", "user") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/users/:id/posts/:slug", "post_detail") ကို လုပ်ပါ။
+ဆာဗာ ၏ ပို့("/echo", "echo") ကို လုပ်ပါ။
+ဆာဗာ ၏ အစားထိုး("/doc", "replace_doc") ကို လုပ်ပါ။
+ဆာဗာ ၏ ပို့("/doc", "replace_doc") ကို လုပ်ပါ။
+ဆာဗာ ၏ ပြင်ဆင်("/doc", "replace_doc") ကို လုပ်ပါ။
+ဆာဗာ ၏ ဖျက်("/doc", "replace_doc") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/meta", "meta") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/old", "moved") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/old301", "moved_permanently") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/json", "json_body") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/text", "text_value") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/empty", "empty") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/boom", "boom") ကို လုပ်ပါ။
+ဆာဗာ ၏ လမ်းကြောင်း("GET", "/routed", "greeting") ကို လုပ်ပါ။
+ဆာဗာ ၏ ဆောင်ရွက်(8793) ကို လုပ်ပါ။

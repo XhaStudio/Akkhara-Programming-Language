@@ -456,5 +456,5 @@ enumerate လုပ်နိုင်သည်။ တွဲတစ်ခုကိ
 w မှာ "မြ" ဖြစ်၏။
 w[0] က "က"။
 # အမှား:
-# E177 native backend တွင် a write into a string ကို မထောက်ပံ့သေးပါ။ (int, float, bool, string literal, list/tuple/set/dict literal နှင့် ၎င်းတို့၏ index/len/print/iteration/store/equality, အခြေခံ တွက်ချက်မှု, နှိုင်းယှဉ်ချက်, abs/min/max/sqrt/floor/ceil/round, push/append, reverse, pop/insert/remove/sort, slice, contains, join/split, find/index_of, starts_with/ends_with, replace, enumerate, trim, upper, lower, str conversion နှင့် {…} interpolation, destructuring, print, လုပ်ဆောင်ချက် ခေါ်ခြင်း, return, ပစ်ပါ နှင့် try/catch သာ ရပါသည်)
+# E177 native backend တွင် a write into a string ကို မထောက်ပံ့သေးပါ။ (int, float, bool, string literal, list/tuple/set/dict literal နှင့် ၎င်းတို့၏ index/len/print/iteration/store/equality, အခြေခံ တွက်ချက်မှု, နှိုင်းယှဉ်ချက်, abs/min/max/sqrt/floor/ceil/round, push/append, reverse, pop/insert/remove/sort, slice, contains, join/split, find/index_of, starts_with/ends_with, replace, enumerate, trim, upper, lower, str conversion နှင့် {…} interpolation, destructuring, print, လုပ်ဆောင်ချက် ခေါ်ခြင်း, return, ပစ်ပါ နှင့် try/catch, request ၏ get (http နှင့် ဂဏန်း IPv4 လိပ်စာ သာ) သာ ရပါသည်)
 ```

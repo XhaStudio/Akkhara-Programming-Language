@@ -1,11 +1,13 @@
 //! Native parity harness.
 //!
 //! Every fixture under `tests/fixtures/` is built by the native backend and
-//! compared with the interpreter. `tests/parity/expectations.txt` records, per
-//! fixture, one of two outcomes:
+//! compared with the golden corpus `tests/parity/golden/`: `name.code`,
+//! `name.out` and `name.err` record the exit status, stdout and stderr the
+//! tree-walking interpreter produced before it was removed.
+//! `tests/parity/expectations.txt` records, per fixture, one of two outcomes:
 //!
-//! * `match`: the native build must succeed and produce the interpreter's
-//!   exit status, stdout and stderr.
+//! * `match`: the native build must succeed and produce the recorded exit
+//!   status, stdout and stderr.
 //! * `refuse`: the native build must fail with an `Exxx` diagnostic naming
 //!   the construct it cannot compile yet. A compiler panic is not a refusal.
 //!
@@ -175,26 +177,41 @@ fn cleaned(text: &str) -> String {
     }
 }
 
-/// Compare the two engines. Anything that differs -- including an exit status
-/// or a single character of output -- is a failure.
-fn compare_runs(interpreted: &Run, native: &Run) -> Result<(), String> {
-    if interpreted.code != native.code {
+/// The recorded run of a fixture: what the tree walker printed before it
+/// was removed, now the only reference the native backend is checked against.
+fn golden(name: &str) -> Run {
+    let base = manifest_dir().join("tests").join("parity").join("golden").join(name);
+    let read = |extension: &str| -> String {
+        let path = base.with_extension(extension);
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+    };
+    Run {
+        code: Some(read("code").trim().parse().expect("a golden exit status")),
+        stdout: read("out"),
+        stderr: read("err"),
+    }
+}
+
+/// Compare the recorded run with the native one. Anything that differs --
+/// including an exit status or a single character of output -- is a failure.
+fn compare_runs(golden: &Run, native: &Run) -> Result<(), String> {
+    if golden.code != native.code {
         return Err(format!(
-            "exit status differs: interpreter {:?}, native {:?}",
-            interpreted.code, native.code
+            "exit status differs: recorded {:?}, native {:?}",
+            golden.code, native.code
         ));
     }
-    if cleaned(&interpreted.stdout) != cleaned(&native.stdout) {
+    if cleaned(&golden.stdout) != cleaned(&native.stdout) {
         return Err(format!(
-            "stdout differs:\n  interpreter: {:?}\n  native:      {:?}",
-            cleaned(&interpreted.stdout),
+            "stdout differs:\n  recorded: {:?}\n  native:   {:?}",
+            cleaned(&golden.stdout),
             cleaned(&native.stdout)
         ));
     }
-    if cleaned(&interpreted.stderr) != cleaned(&native.stderr) {
+    if cleaned(&golden.stderr) != cleaned(&native.stderr) {
         return Err(format!(
-            "stderr differs:\n  interpreter: {:?}\n  native:      {:?}",
-            cleaned(&interpreted.stderr),
+            "stderr differs:\n  recorded: {:?}\n  native:   {:?}",
+            cleaned(&golden.stderr),
             cleaned(&native.stderr)
         ));
     }
@@ -237,7 +254,7 @@ fn executable_for(dir: &PathBuf, name: &str) -> PathBuf {
 }
 
 #[test]
-fn every_fixture_matches_the_interpreter_or_is_refused() {
+fn every_fixture_matches_the_golden_corpus_or_is_refused() {
     if !cfg!(target_arch = "x86_64") {
         eprintln!("skipping: the native backend writes x86_64 only");
         return;
@@ -329,23 +346,14 @@ fn every_fixture_matches_the_interpreter_or_is_refused() {
                     continue;
                 }
 
-                let interpreted = run(Command::new(AKK)
-                    .arg(&file)
-                    .current_dir(&dir)
-                    .env("NO_COLOR", "1"))
-                .map(Run::from_output);
                 let native = run(Command::new(&executable).current_dir(&dir)).map(Run::from_output);
-                match (interpreted, native) {
-                    (Ok(interpreted), Ok(native)) => {
-                        if let Err(err) = compare_runs(&interpreted, &native) {
+                match native {
+                    Ok(native) => {
+                        if let Err(err) = compare_runs(&golden(name), &native) {
                             failures.push(format!("{name}: {err}"));
                         }
                     }
-                    (interpreted, native) => {
-                        for err in [interpreted.err(), native.err()].into_iter().flatten() {
-                            failures.push(format!("{name}: {err}"));
-                        }
-                    }
+                    Err(err) => failures.push(format!("{name}: {err}")),
                 }
             }
         }
@@ -361,11 +369,11 @@ fn every_fixture_matches_the_interpreter_or_is_refused() {
 }
 
 /// The comparison above must actually reject a wrong answer: a compiled
-/// program that prints `hi {x}` where the interpreter prints `hi 2.5` is the
+/// program that prints `hi {x}` where the corpus records `hi 2.5` is the
 /// exact silent divergence this harness exists to catch.
 #[test]
 fn a_silent_output_difference_is_a_failure() {
-    let interpreted = Run {
+    let golden = Run {
         code: Some(0),
         stdout: "hi 2.5\n".to_string(),
         stderr: String::new(),
@@ -375,7 +383,7 @@ fn a_silent_output_difference_is_a_failure() {
         stdout: "hi {x}\n".to_string(),
         stderr: String::new(),
     };
-    assert!(compare_runs(&interpreted, &native).is_err());
+    assert!(compare_runs(&golden, &native).is_err());
 }
 
 /// A crash inside the compiler is not an honest refusal, even if it happens to

@@ -1,0 +1,12 @@
+# request object တွင် မပါသော အကွက် အမည်ကို ဖတ်လျှင် native build က
+# E177 ဖြင့် ရိုးသားစွာ ငြင်းဆဲသည် — ထို အကွက်၏ အမျိုးအစားကို compile-time
+# တွင် မသိနိုင်ပါ။ (အကွက် ၇ ခု — method/path/query/body/headers/
+# path_params/query_params — ကိုသာ သိသည်။)
+နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+
+fn greeting(req) {
+    return req ၏ မရှိသောအကွက်;
+}
+
+ဆာဗာ ၏ ရယူ("/hello", "greeting") ကို လုပ်ပါ။
+ဆာဗာ ၏ ဆောင်ရွက်(8797) ကို လုပ်ပါ။

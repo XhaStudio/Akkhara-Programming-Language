@@ -210,6 +210,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Index { dest, .. }
         | MirInst::Field { dest, .. }
         | MirInst::NewObject { dest, .. }
+        | MirInst::HttpGet { dest, .. }
         | MirInst::List { dest, .. }
         | MirInst::Tuple { dest, .. }
         | MirInst::Set { dest, .. }

@@ -862,20 +862,10 @@ fn check_case(case: &Case, output: &Output, vm: bool) -> Vec<String> {
     failures
 }
 
-#[test]
-fn fixtures_match_expected_behavior() {
-    let mut failures = Vec::new();
-    for case in CASES {
-        let output = run_fixture(case.name, case.stdin);
-        failures.extend(check_case(case, &output, false));
-    }
-    assert!(
-        failures.is_empty(),
-        "{} fixture(s) failed:\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
-}
+// `fixtures_match_expected_behavior` (every case through `akk <file>`) is gone
+// with the tree walker: `akk <file>` builds natively now, and whether that
+// build matches the language is what `tests/parity/` records, fixture by
+// fixture, in its golden corpus.
 
 /// The same expectations, through the bytecode compiler and VM. A fixture that
 /// hits `E170` here is a bug in this list, not a pass: the compiler either runs
@@ -899,30 +889,10 @@ fn vm_fixtures_match_expected_behavior() {
     );
 }
 
-/// A raised error must read the same through both engines -- stdout, stderr
-/// and the exit status, byte for byte -- not merely agree on the error code.
-#[test]
-fn user_raise_output_matches_between_engines() {
-    for name in ["raise_catch", "raise_uncaught"] {
-        let interpreted = run_fixture(name, &[]);
-        let on_vm = run_fixture_with(name, &[], &["--vm"]);
-        assert_eq!(
-            interpreted.status.code(),
-            on_vm.status.code(),
-            "{name}: exit status"
-        );
-        assert_eq!(
-            text(&interpreted.stdout),
-            text(&on_vm.stdout),
-            "{name}: stdout"
-        );
-        assert_eq!(
-            text(&interpreted.stderr),
-            text(&on_vm.stderr),
-            "{name}: stderr"
-        );
-    }
-}
+// `user_raise_output_matches_between_engines` compared the tree walker with the
+// VM byte for byte. `raise_catch` and `raise_uncaught` are outside the native
+// slice and refused (`E177`), so there is no second engine to compare against;
+// the golden corpus in `tests/parity/` is what checks their behavior now.
 
 /// Every `.akk` file under `tests/fixtures/` should be registered above, so a
 /// new fixture can't be added without also saying what it should do.

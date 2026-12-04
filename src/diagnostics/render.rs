@@ -2,8 +2,8 @@
 //! then the line itself, a caret where the problem is, and the hint that says
 //! what belongs there.
 //!
-//! The annotated errors are: a declaration with no value (`E001`), a
-//! statement missing its `။`/`;` terminator (`E002`), an unterminated string
+//! The errors this renderer annotates are: a statement missing its
+//! `။`/`;` terminator (`E002`), an unterminated string
 //! literal (`E003`), brackets that are not correctly paired (`E004`),
 //! dictionary entries in the old shape (`E005`), a missing `ကို` particle
 //! (`E006`), a missing value (`E007`), the removed `ပြောင်းပါ` sentence
@@ -15,9 +15,11 @@
 //! `E118`, `E137`, `E150`-`E153`, `E156`-`E158`), and the runtime errors the
 //! interpreter raises for declarations and destructuring (`E103`-`E105`, and
 //! floor division by zero, `E073`/`E074`, plus the `E154`/`E155` split).
-//! E001-E003 are
+//! E002-E003 are
 //! missing at the end of the line, so their caret sits one past the last
-//! character. E004 marks the two brackets that do not pair, wherever they are
+//! character. A declaration with no value (`E001 … 'x' သည်
+//! တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။`) names the variable itself, so that message
+//! stands on its own. E004 marks the two brackets that do not pair, wherever they are
 //! on the line. Any other message is returned unchanged.
 
 /// The words that close an `if` header, in either spelling.
@@ -35,7 +37,7 @@ struct Hint {
     label: &'static str,
 }
 
-/// The line number a message names: `E001 လိုင်း 3 တွင် ...`.
+/// The line number a message names: `E002 လိုင်း 3 ၏ ...`.
 fn line_number(message: &str) -> Option<usize> {
     let rest = message.split_once("လိုင်း ")?.1;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -44,15 +46,10 @@ fn line_number(message: &str) -> Option<usize> {
 
 /// What the caret should say, when this is a message the renderer annotates.
 fn hint(message: &str) -> Option<Hint> {
-    // `E001` also covers other syntax mistakes (`… သည် လိုအပ်ပါသည်။`,
-    // malformed catch clauses), which no caret helps with.
-    if message.starts_with("E001") && message.contains("တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ")
-    {
-        return Some(Hint {
-            line: line_number(message)?,
-            label: "Value တစ်ခုခုလိုအပ်",
-        });
-    }
+    // `E001` is a group of syntax mistakes (a missing `သည်`, a malformed
+    // catch clause, a declaration with no value). None of them leaves a gap a
+    // caret can point at: the declaration message already names the variable
+    // in quotes, so it is printed as it is.
     // `E002` is the missing statement terminator: `။` in a Myanmar statement,
     // `;` in an eng one.
     if message.starts_with("E002") {
@@ -757,16 +754,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missing_value_points_at_the_end_of_the_line() {
-        let message = "E001 လိုင်း 1 တွင် x သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။";
-        let rendered = with_snippet(message, "x က ။\n");
-        assert!(rendered.starts_with(message), "{rendered}");
-        assert!(rendered.contains("line 1| x က ။\n"), "{rendered}");
-        assert!(rendered.ends_with("Value တစ်ခုခုလိုအပ်"), "{rendered}");
-        assert!(
-            rendered.contains("↑\n") && rendered.contains("|\n        Value"),
-            "{rendered}"
-        );
+    fn a_declaration_with_no_value_stands_on_its_own() {
+        let message = "E001 လိုင်းနံပါတ် 1 တွင် 'x' သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။";
+        assert_eq!(with_snippet(message, "x က ။\n"), message);
     }
 
     #[test]

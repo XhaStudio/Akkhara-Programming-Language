@@ -12,9 +12,16 @@
 - Library များ၏ **တန်ဖိုးပိုင်း** — `ကျပန်း`၊ `အချိန်`၊ `ဂျေဆန်`၊ `ဖိုင်`၊
   `ဆာဗာ` ၏ `အဖြေ`/`ခေါင်းစီးထည့်`/`ပြန်ညွှန်း` — native ဖြင့် ပြီးစီး။
 - **OS I/O အလွှာ:** socket (အဆင့် ၁)၊ HTTP/1.1 request parser (အဆင့် ၂)၊
-  build-time route table နှင့် `server-request` object (အဆင့် ၃) ပြီးစီး။
-- **မရှိသေးသည်:** dispatch နှင့် response writer (အဆင့် ၄)။ ထို့ကြောင့်
-  `serve`၊ `request`၊ `App` တို့ကို `E177` ဖြင့် ရိုးသားစွာ ငြင်းဆဲ ဖြစ်သည်။
+  build-time route table နှင့် `server-request` object (အဆင့် ၃)၊ dispatch နှင့်
+  response writer (အဆင့် ၄) ပြီးစီး။ compiled ပရိုဂရမ်သည် `serve` ဖြင့်
+  တကယ် တာဝန်ခံပြီး interpreter မပါဘဲ TCP မှ ဖြေသည်။
+- **handler ထဲမှ `req` ဖတ်ခြင်း:** route ၏ parameter ကို request object
+  အဖြစ် compile-time တွင် သတ်မှတ်ပြီး၊ `req ၏ လမ်း`၊ `req ၏ လမ်းအပိုင်း["id"]`၊
+  `req ၏ ကိုယ်ထည်` စသည်ဖြင့် ဖတ်နိုင်သည်။
+- **HTTP client:** `request` ၏ `get` (အဆင့် ၅) — `http://` နှင့် ဂဏန်း IPv4
+  လိပ်စာ သာ။ compiled ပရိုဂရမ်သည် တကယ် `GET` ပို့ပြီး interpreter နှင့်
+  တူညီသော status/body/ok ကို ဖတ်သည်။
+- **မရှိသေးသည်:** `App` (အဆင့် ၆)။
 
 ## အဆင့် ၀ — တန်ဖိုးပိုင်း library များ — check
 
@@ -111,31 +118,113 @@ interpreter ၏ အကွက် အစီအစဉ်အတိုင်း။ �
   percent-decode အားလုံး ပါဝင်) — အောင်။
 - မှတ်တမ်း: `Release.md` (v3.1.9-alpha.6)၊ `CHANGELOG.md` 3.1.9-alpha.6။
 
-## အဆင့် ၄ — Dispatch နှင့် response writer
+## အဆင့် ၄ — Dispatch နှင့် response writer — check
 
-route index → compiled handler သို့ တိုက်ရိုက် call၊ `serve` က accept loop ကို
-run။ Status line + headers + body (`HEAD` တွင် body မပါဘဲ `Content-Length`
-ထိန်း)၊ `404`/`405`+`Allow`၊ handler ကျရှုံးလျှင် `500` နှင့် ဆက်နားထောင်၊
-တောင်းဆိုမှု တစ်ခုလျှင် log လိုင်း။
+`src/runtime/serve.rs` အသစ်: `serve` ၏ accept loop ကို run-time က ပိုင်သည်။
+`rt_serve(port, table, allow)` — `rt_net_listen` → accept → `rt_http_request`
+(အဆင့် ၂) → route match → `rt_server_request` (အဆင့် ၃) → dispatch →
+`rt_serve_answer` → `rt_serve_write` → log လိုင်း → ပိတ် → ပြန် loop။
+compiled ပရိုဂရမ်သာ သိသော အချက် နှစ်ခုကို `src/backend/x86_64/dispatch.rs`
+က ကုဒ်အဖြစ် ထုတ်သည်:
 
-- Gate: `tests/server/servercheck.py` ကို native probe များဖြင့် run၍ request
-  ၄၂ ခုလုံး အောင်။ ထိုအခါ `serve`/route ၏ `E177` ငြင်းဆိုမှုများ ဖယ်ရှားမည်။
+- `native_match(method, path)` → `rax` route index သို့ `-1`၊ `rdx` path params
+  block။ Literal route များ အရင်၊ ပြီးမှ pattern များ — interpreter ၏
+  `find_server_route` အတိုင်း (`/users/me` က `/users/:id` ကို နိုင်)။
+- `native_dispatch(index, request)` → handler ကို တိုက်ရိုက် call၊ `rax`/`rdx`
+  သည် သူ၏ တန်ဖိုးနှင့် tag၊ run-time failure ရှိလျှင် `rdx = 0xFFFF`။
 
-## အဆင့် ၅ — `request` (http သာ)
+အဖြေ၏ အဓိပ္ပာယ်သည် interpreter ၏ `server_response_of` အတိအကျ: ဘာမှ
+မပြန်လျှင် အလွတ် `200`၊ text လျှင် `200` body၊ `server-response` လျှင် ၎င်း၏
+status/body/type/headers၊ အခြားတန်ဖိုး လျှင် ၎င်း၏ display text `200`။
+handler ကျရှုံးလျှင် `500` — body သည် pending error ၏ စာကြောင်း (prefix +
+sentence) — ပြီး ဆာဗာ ဆက် နားထောင်သည်။ `rt_serve_write` သည်
+`stdlib::server::response_head` အတိုင်း ရေးသည်: status line၊ `Content-Type`
+(အလွတ် မဟုတ်မှ)၊ `Content-Length` (`204`/`304` တွင် မပါ)၊ program ၏
+headers အစဉ်အတိုင်း၊ `Connection: close`၊ ပြီးမှ body — `HEAD` တွင် body
+မပါဘဲ length ထိန်း။ `404` body `no route: METHOD PATH`၊ `405` body
+`method not allowed: … (allowed: …)` နှင့် `Allow` ကို route table မှ တိုက်ရိုက်
+တွက် (sort၊ `GET` ရှိလျှင် `HEAD` ပါ)။ `400`/`413`၊ bad request နှင့်
+handler error အတွက် log လိုင်းများ interpreter နှင့် တူသည်။ `serve` ခေါ်သော
+ပရိုဂရမ်တွင်သာ ဤကုဒ် ပါသည်။
 
-အဆင့် ၁ ၏ socket အလွှာပေါ် TCP client။ Windows တွင် `getaddrinfo`; Linux တွင်
-libc မရှိသဖြင့် DNS resolver ကို ကိုယ်တိုင်ရေးခြင်း သို့မဟုတ် documented
-ငြင်းဆိုမှု။ `https://` ကို ဆက်လက်ငြင်းမည် (TLS stack မရှိ)။
+- Gate: `tests/server/nativecheck.py` အသစ်က probe နှစ်ခု (`probe_native.akk`
+  မြန်မာ၊ `probe_native_eng.akk` english) ကို `akk build` ဖြင့် ကွန်ပိုင်းပြီး
+  executable များကို တိုက်ရိုက် run၍ request ၂၁ မျိုး × စာလုံးပေါင်း ၂ မျိုး
+  = ၄၂ ခု ပို့သည် — status၊ body၊ `Content-Type`၊ `Allow`၊ `Location`၊
+  `HEAD` ၏ `Content-Length`၊ log လိုင်း ၂၃ လိုင်း အားလုံး အောင်။
+  `python tests/server/servercheck.py` (interpreter) လည်း ၄၂ ခု အောင် —
+  နှစ်ဖက် မကွဲ။
+- Unit: `runtime::serve::writer_check` (၃) — status line/headers/body၊ `HEAD`၊
+  `204`။ `cargo test --bin akk` 342၊ `--test cli` 8၊ `--test native` 26။
+- **request object ဖတ်ခြင်း:** route table က handler ကို အမည်ဖြင့်
+  သိသဖြင့် analyze သည် ထို function ၏ ပထမ parameter ကို `Object` အဖြစ်
+  သတ်မှတ်ပြီး၊ `req ၏ <အကွက်>` ကို `rt_server_request` ဖြည့်သည့် အကွက်
+  ၇ ခု၏ အမျိုးအစားဖြင့် သတ်မှတ်သည် — `method`/`path`/`query`/`body`
+  (နှင့် မြန်မာ နှစ်ဘာသာ) က `Str`၊ `headers`/`path_params`/`query_params`
+  က `Str` တန်ဖိုးများပါသော `Dict`။ ထို့ကြောင့် `req ၏ လမ်း` နှင့်
+  `req ၏ လမ်းအပိုင်း["id"]` ကို `+` ဖြင့် ပေါင်း၍ ပြန်နိုင်သည်။ field
+  တန်ဖိုးကို pair မှ ယူသည် (`rt_obj_get` ၏ word)။ object တွင် မပါသော
+  အကွက် အမည်က `Dynamic` အဖြစ် ကျန်ပြီး `E177` ဖြင့် ငြင်းဆဲသည်။
+- Gate: `nativecheck.py` ၏ request ၂၁ မျိုးသည် ယခု interpreter ၏
+  `SHAPES`/`LOG_LINES` ကို တိုက်ရိုက် import လုပ်၍ စစ်သည် — path param၊
+  query၊ body၊ literal-vs-param အားလုံး ပါသည်; ၄၂ ခု အောင်။
+- မှတ်တမ်း: `Release.md` (v3.1.9-alpha.7)၊ `CHANGELOG.md` 3.1.9-alpha.7။
 
-- Gate: `request-response` object ၏ parity (status/body/ok) + ကွန်ရက် ကျရှုံးမှု
-  လမ်းကြောင်း။
+## အဆင့် ၅ — `request` (http သာ) — check
 
-## အဆင့် ၆ — `App` (Windows သာ)
+အဆင့် ၁ ၏ socket အလွှာပေါ် TCP client။ `rt_net_connect` ကို နှစ်ဖက်လုံး
+ထည့်သည် — Windows တွင် `ws2_32.dll` ၏ `connect`၊ Linux တွင် `connect`
+syscall။ `https://` ကို ဆက်လက် ငြင်းသည် (TLS stack မရှိ)။ DNS resolver ကို
+မရေးဘဲ ဤစာရွက်က ခွင့်ပြုသည့် documented ငြင်းဆိုမှုကို သုံးသည် — host သည်
+ဂဏန်း IPv4 လိပ်စာ ဖြစ်ရမည် (`localhost` နှင့် DNS အမည် → `E177`)။
+
+- **request line နှင့် sockaddr ကို compile-time တွင် တည်ဆောက်သည်:**
+  `backend/request_url.rs` က URL ကို ဖတ်ပြီး `GET <target> HTTP/1.1`၊ `Host:`၊
+  `Connection: close` နှင့် `sockaddr_in` ၁၆ ဘိုက်ကို ကြိုတင် တည်ဆောက်သည်။
+  URL သည် ခေါ်သည့်နေရာတွင် ရေးထားရမည်; run-time URL → `E177`။ (`E079`
+  စာကြောင်းများသည် interpreter ၏ `check_url` မှ တိုက်ရိုက် — စကားလုံး မကွဲ။)
+- **runtime client** (`runtime/request_client.rs`): `rt_http_get` သည် socket
+  ဖွင့်၊ connect၊ request ပို့၊ server က connection ပိတ်သည်အထိ ဖတ်ပြီး
+  status နှင့် body ကို ခွဲကာ interpreter ၏ `request-response` object
+  (`အခြေအနေကုဒ်`၊ `အကြောင်းအရာ`၊ `အောင်မြင်မှု`) ကို `rt_obj_new`/
+  `rt_obj_set` ဖြင့် တည်ဆောက်သည်။ ကွန်ရက် ကျရှုံးမှုသည် `E080` ကို
+  `rt_raise_panic` ဖြင့် ပစ်သည် — transport ၏ စကားလုံး မပါ (`ureq` မှ
+  မချေးနိုင်သဖြင့်)၊ လိုင်း နံပါတ် ပါသည်။
+- Gate: `tests/request/requestcheck.py` — `probe_request.akk` ကို interpreter
+  နှင့် native နှစ်ဖက်လုံး run ပြီး stdout ကို တိုက်ရိုက် နှိုင်းယှဉ်သည်
+  (`200`၊ body၊ `True`၊ `404`၊ body၊ `False`)။ နောက်ဆုံး တောင်းဆိုမှုကို
+  မည်သူမှ မဖြေသဖြင့် နှစ်ဖက်လုံး `E080` ဖြင့် exit 1 ဖြစ်သည်။
+- ကန့်သတ်ချက်: `Content-Length`/chunked ကို မခွဲပါ (connection ပိတ်သည်အထိ
+  ဖတ်သည်)၊ ဖြေချက် ၃၂ KiB ထက် ကြီးလျှင် `E080`၊ အချိန် ကန့်သတ်ချက် မရှိပါ
+  (interpreter သည် ၂၀ စက္ကန့်)။ `post` ကို ဆက်လက် ငြင်းသည်။
+- မှတ်တမ်း: `Release.md` (v3.1.9-alpha.9)၊ `CHANGELOG.md` 3.1.9-alpha.9။
+
+## အဆင့် ၆ — `App` (Windows သာ) — check
 
 `user32`/`gdi32` window + message loop၊ widget painting၊ callback ကို build time
 တွင် function အမည်မှ တိုက်ရိုက် ချိတ်။ Linux တွင် ငြင်းဆိုမှု ဆက်ထား။
 
-- Gate: window တစ်ခု ဖွင့်၍ button callback run ကြောင်း headless စစ်ခြင်း။
+- **window နှင့် loop** (`runtime/app.rs`): `rt_app_screen` က `RegisterClassExW` +
+  `CreateWindowExW`၊ `rt_app_run` က `ShowWindow` → `GetMessageW` loop၊
+  `rt_app_close` က `WM_CLOSE`။
+- **widget**: `rt_app_label`/`rt_app_button` က `STATIC`/`BUTTON` control ကို
+  ဖန်တီး၍ interpreter ၏ handle object (`App-window`/`App-widget`) ပြန်သည်။
+  ပန်ချက်ကို Windows ကိုယ်တိုင် ဆွဲသဖြင့် `gdi32` မ import — ရိုးသားစွာ
+  မှတ်တမ်းတင်ထားသည် (interpreter က `egui` ဖြင့် ဆွဲသည်)။
+- **callback** (`backend/app.rs`): `native_app_click` — button id = `100 + callback
+  index`; callback က raise ခဲ့လျှင် `rdx = 0xFFFF` ပြန်ပြီး wndproc က loop ကို
+  ရပ်သည်; `App.run` ပြီးနောက် `CheckError` က ဖမ်းသည်။
+- **build-time စစ်ခြင်း** (`analyze`): `screen`/`title`/`label`/`button`/`run`/
+  `close` သာ (interpreter ၏ အမည်များ)၊ callback အမည်သည် ပရိုဂရမ်၏ function
+  ဖြစ်ရမည်၊ မဟုတ်လျှင် `E177`။ Linux တွင် `E177` ဖြင့် ငြင်းသည်။
+- **ကန့်သတ်ချက်**: ပရိုဂရမ်တစ်ခုလျှင် window တစ်ခုသာ — ဒုတိယ `screen` က
+  စာကြောင်း ရေးပြီး exit 1 (interpreter က ဒုတိယ window ဖွင့်သည်)။
+- Gate: `tests/app/appcheck.py` — probe ကို build၊ `FindWindowW` →
+  `FindWindowExW(hwnd, 0, "BUTTON", 0)` → `GetDlgCtrlID` → `PostMessageW(WM_COMMAND)`
+  → stdout `clicked` စစ် → `PostMessageW(WM_CLOSE)` → exit 0၊ `done`။
+  `cargo test --test native` ၏ `the_app_library_builds_a_window_program` က
+  build နှင့် callback ငြင်းဆိုမှုကို စစ်သည်။
+- မှတ်တမ်း: `Release.md` (v3.1.9-alpha.10)၊ `CHANGELOG.md` 3.1.9-alpha.10။
 
 ## အဆင့် ၇ — Interpreter ဖယ်ရှားခြင်း
 
@@ -145,3 +234,32 @@ libc မရှိသဖြင့် DNS resolver ကို ကိုယ်တိ
 ဖြစ်နေသဖြင့် ၎င်းကို အရင်ဖျက်လျှင် parity စမ်းသပ်မှု တစ်ခုလုံး အခြေမရှိတော့ပါ။
 
 - Gate: interpreter မပါဘဲ `cargo test --all-targets` အောင်။
+
+### check (တစ်စိတ်တစ်ပိုင်း) — v3.1.9-alpha.12
+
+- `src/interp` မရှိတော့ပါ; `src/value/mod.rs` နှင့် `src/vm/vm.rs` တွင်
+  `Interpreter` ဟူသော အမည် လုံးဝ မကျန်ပါ။ `rt_*` runtime helper များ၊
+  `builtin_value_result` နှင့် bytecode VM သာ ကျန်သည်။
+- `akk build` သည် bytecode ကို အမြဲ ရေးသည်; `[build] mode` တွင်
+  `"bytecode"` တစ်ခုတည်း ရသည်၊ `bundle`/`interpreter` ကို `E147` ဖြင့်
+  ငြင်းသည်။ built file ထဲ embedded library ကို `E170`။
+- အောင်‌သော suite: `cargo test --bin akk` ၃၃၇၊ `--test bundle` ၃၈၊
+  `--test cli` ၆၊ `--test parity` ၃။
+- **မအောင်သေးသည်**: `cargo test --test native` — ၂၃ အောင်၊ ၄ မအောင်
+  (`json_parse_of_runtime_text_is_refused_by_the_native_backend`,
+  `unsupported_constructs_are_refused_by_name`,
+  `the_random_library_matches_the_interpreter`,
+  `the_time_and_json_libraries_match_the_interpreter`)။ ထို ၄ ခုသည်
+  ဖျက်လိုက်သော interpreter ကို reference အဖြစ် ရေးထားသဖြင့် မျှော်လင့်ချက်
+  ကို golden output သို့ ပြောင်းရန် ကျန်သည်။ ထို့ကြောင့် အထက်ပါ gate ကို
+  "အောင်" ဟု မှတ်တမ်း မတင်ရသေးပါ။
+- dead-code သတိပေးချက် ~၂၀၀ ကျန်သည် (interpreter-only helper များ၊
+  `stdlib/app` ၉၇၊ `stdlib/server` ၁၄၊ `stdlib/request` ၆)။
+
+### check — argument-first call (v3.1.9-alpha.12)
+
+- `<arg1>, <arg2> ကို <fn>။` နှင့် `<var> အတွက် <args> ကို <fn>။` ကို
+  `src/frontend/parser/stmt.rs` တွင် ရှိပြီးသား `Stmt::FuncCall` /
+  `Stmt::FuncCallAssign` အဖြစ် ပြောင်းသည်။ native နှင့် `--vm` နှစ်ခုလုံးတွင်
+  ဥပမာက `30` ပြသည်။
+- စမ်းသပ်မှု ၃ ခု ထပ်တိုးပြီး (`--bin akk` ၃၃၄ → ၃၃၇) အားလုံး အောင်။

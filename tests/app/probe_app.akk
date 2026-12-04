@@ -1,0 +1,19 @@
+# Step 6's gate: a compiled `App` program with one window, a label and a
+# button whose callback prints. `appcheck.py` builds it, finds the window's
+# button (`FindWindowExW`), posts the system's `WM_COMMAND` for it, checks
+# the callback ran, and closes the window with `WM_CLOSE` -- all without a
+# mouse or a keyboard, so the check is headless even though the window shows
+# for a moment.
+နည်းပညာများ App ကို အသုံးပြုပါ။
+
+w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
+App ၏ title(w, "Akkhara App probe") ကို လုပ်ပါ။
+App ၏ label(w, "press", 20, 20) ကို လုပ်ပါ။
+b အတွက် App ၏ button(w, "Go", 20, 60, "on_click") ကို လုပ်ပါ။
+
+fn on_click() {
+    "clicked" ကို ဖော်ပြပါ။
+}
+
+App ၏ run(w) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။

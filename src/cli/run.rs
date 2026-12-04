@@ -1,4 +1,4 @@
-//! Running a program: read, lex, parse, check, interpret.
+//! Running a program: read, lex, parse, check, compile natively, run.
 
 use super::build::*;
 use super::*;
@@ -156,8 +156,6 @@ pub(crate) fn run_source(
     dependencies: &[(String, PathBuf)],
     reporter: &progress::Reporter,
 ) -> i32 {
-    let libs_dir = libraries_dir();
-
     let tokens = match lexer::lex_source(&src) {
         Ok(t) => t,
         Err(e) => {
@@ -202,50 +200,44 @@ pub(crate) fn run_source(
     // transcript starts with; it is empty when there is nothing to show.
     let warning_prefix = write_warnings(&static_warnings);
 
-    // `Running`: the parsed program is about to execute.
+    // `Running`: the native executable is about to start.
     reporter.running();
-    let outcome = match interpret(
-        stmts,
-        src,
-        libs_dir,
-        search_dirs,
-        dependencies.to_vec(),
-        false,
-        !options.warnings,
-    ) {
+    let out = single_file_cache_path(anchor);
+    let outcome = match run_native(&src, &out, true) {
         Ok(outcome) => outcome,
         Err((message, code)) => {
             eprintln!("{}", message);
+            if options.transcript {
+                save_terminal_log(anchor, with_warnings(&warning_prefix, None), &message);
+            }
             return code;
         }
     };
 
-    if let Some(e) = outcome.error {
-        eprintln!("{}", e);
-        // A failing run still saves its transcript: what the program managed
-        // to print, then the error the terminal showed.
+    // A failing run still saves its transcript: what the program managed to
+    // print, then the error the terminal showed.
+    if let Some(error) = &outcome.error {
         if options.transcript {
-            save_terminal_log(anchor, with_warnings(&warning_prefix, outcome.output), &e);
+            save_terminal_log(
+                anchor,
+                with_warnings(&warning_prefix, outcome.output.clone()),
+                error,
+            );
         }
-        return 1;
+        return if outcome.code == 0 { 1 } else { outcome.code };
     }
 
-    // No runtime timer is printed: the only timing line is the `Compiled in`
-    // one a build (or a run that had to compile) shows. The transcript still
-    // ends with its own newline (see `save_terminal_log`).
-    let closing_line = String::new();
-
-    // Save everything the terminal showed next to the program as
-    // `<file_name>.akop`: the warnings, the program's output and that closing
-    // line.
+    // No run-time timer is printed: the only timing line is the `Compiled in`
+    // one a build shows. The transcript still ends with its own newline (see
+    // `save_terminal_log`).
     if options.transcript {
         save_terminal_log(
             anchor,
-            with_warnings(&warning_prefix, outcome.output),
-            &closing_line,
+            with_warnings(&warning_prefix, outcome.output.clone()),
+            "",
         );
     }
-    0
+    outcome.code
 }
 
 /// `akk run [file]` -- the manifest-aware run.
@@ -381,18 +373,15 @@ pub(crate) fn run_bundle(program: bundle::Bundle) -> i32 {
         return run_bundle_bytecode(bytes, &options, &anchor);
     }
 
-    let reporter = progress::Reporter::new(None);
-    run_source(
-        &anchor,
-        program.source,
-        search_dirs,
-        options,
-        &[],
-        &[],
-        &reporter,
-    )
+    // A build from before this version carries the program's source text,
+    // which only the tree-walking interpreter could run. That engine is gone,
+    // so the file is refused with the code that says exactly that.
+    eprintln!(
+        "E179 ဤ ဖိုင် \"{}\" ကို interpreter ပါသော ဗားရှင်းဖြင့် build ထားသဖြင့် ယခု မဖွင့်နိုင်ပါ။ `akk build` ဖြင့် ပြန် build ပါ။",
+        anchor
+    );
+    1
 }
-
 /// Run a built file whose payload is compiled instructions.
 ///
 /// Output streams as the program produces it (so an input prompt appears
@@ -608,145 +597,138 @@ pub(crate) fn build_single_file(
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut search_dirs = vec![script_dir.clone()];
+    let mut search_dirs = vec![script_dir];
     if let Ok(cwd) = env::current_dir() {
-        if cwd != script_dir {
+        if !search_dirs.iter().any(|dir| *dir == cwd) {
             search_dirs.push(cwd);
         }
     }
     let dependencies: Vec<(String, PathBuf)> = manifest
         .map(|m| dependency_pairs(m.resolve_dependencies(&libraries_dir()).unwrap_or_default()))
         .unwrap_or_default();
-    let embed_root = manifest
-        .map(|m| m.root.clone())
-        .unwrap_or_else(|| script_dir.clone());
-    let embedded = match collect_embedded(&stmts, &embed_root, &search_dirs, &dependencies) {
-        Ok(scripts) => scripts,
-        Err(e) => {
-            eprintln!("{}", e);
-            return Err(1);
-        }
-    };
     let options = manifest
         .map(|m| RunOptions::from_manifest(&m.run, no_warn))
         .unwrap_or_else(|| RunOptions::defaults(no_warn));
-
-    let has_deps: u32 = if embedded.is_empty() { 0 } else { 0b0001 };
-    let transcript_bit: u32 = if options.transcript { 0b0010 } else { 0 };
-    let warnings_bit: u32 = if options.warnings { 0b0100 } else { 0 };
-    let run_flags = has_deps | transcript_bit | warnings_bit;
-
-    let wants_bytecode = manifest
-        .map(|m| matches!(m.build.mode, manifest::BuildMode::Bytecode))
-        .unwrap_or(true);
-    let compiled = if wants_bytecode && embedded.is_empty() {
-        match bytecode::compile_with_source(&stmts, &src).and_then(|program| program.encode()) {
-            Ok(bytes) => Some(bytes),
-            // The VM cannot carry this program (a native library, a library
-            // function value). Source embedding runs it exactly as `akk` does.
-            Err(e) if e.contains("E170") => None,
-            Err(e) => {
-                eprintln!("{}", e);
-                return Err(1);
-            }
-        }
-    } else {
-        None
-    };
+    if options.warnings {
+        let mut all: Vec<String> = manifest.map(|m| m.warnings.clone()).unwrap_or_default();
+        all.extend(crate::sema::check::library_warnings(
+            libraries_dir(),
+            &stmts,
+            &search_dirs,
+            &dependencies,
+        ));
+        let _ = write_warnings(&all);
+    }
 
     let out = single_file_cache_path(file);
-    if let Some(dir) = out.parent() {
-        if let Err(e) = fs::create_dir_all(dir) {
-            eprintln!("ဖိုဒါ \"{}\" ကို ဖန်တီး၍မရပါ - {}", plain_path(dir), e);
-            return Err(1);
+    match crate::backend::build_source(&src, &out, true) {
+        Ok(()) => {
+            progress::compiled_in(started.elapsed().as_secs_f64());
+            Ok(())
         }
-    }
-    let input = bundle::BuildInput {
-        source: &src,
-        bytecode: compiled.as_deref(),
-        deps: &embedded,
-        run_flags,
-    };
-    match bundle::write_bundle(&out, &input) {
-        Ok(_) => {}
         Err(e) => {
             eprintln!("{}", e);
-            return Err(1);
+            Err(1)
         }
     }
-    progress::compiled_in(started.elapsed().as_secs_f64());
-    Ok(())
 }
 
-/// Run one parsed program on a thread with a large stack. A tree-walking
-/// interpreter uses several stack frames per Akkhara call, and the main
-/// thread's default stack (1 MB on Windows) overflowed at roughly 200
-/// recursive calls. 64 MB carries the frame budget `MAX_CALL_DEPTH` allows,
-/// and the interpreter's own limit (E135) stops a runaway recursion with a
-/// catchable error before the stack runs out. `silent` keeps the program's
-/// output in the transcript instead of writing it to the terminal, which is
-/// what `akk report` needs to print each program under its own heading, and
-/// `warnings_off` (`--no-warn`) drops the warnings the run itself would print.
+/// Build `source` with the native backend and run the executable it writes.
 ///
-/// `Err` carries the message to show and the exit code the run would have
-/// ended with: 1 when the interpreter thread could not start, 101 when it
-/// panicked. `source` is the program's own text, so a runtime error can be
-/// shown with the line it names, the same way a syntax error is.
+/// `out` is where the build puts the file; `show` forwards the program's
+/// output to this process's terminal as it arrives (`akk report` keeps it under
+/// its own heading instead). The program's stdin is this process's stdin, so a
+/// prompt appears before the read that follows it blocks.
+///
+/// `Err` is a message and exit code for a program that never started: a
+/// refused build, or an executable that could not be launched.
 #[allow(clippy::result_large_err)]
-pub(crate) fn interpret(
-    stmts: Vec<parser::Stmt>,
-    source: String,
-    libraries_dir: PathBuf,
-    search_dirs: Vec<PathBuf>,
-    dependencies: Vec<(String, PathBuf)>,
-    silent: bool,
-    warnings_off: bool,
-) -> Result<RunOutcome, (String, i32)> {
-    let run = std::thread::Builder::new()
-        .name("akk-interpreter".to_string())
-        .stack_size(64 * 1024 * 1024)
-        .spawn(move || -> RunOutcome {
-            let mut interp = interpreter::Interpreter::new(libraries_dir);
-            for dir in search_dirs {
-                interp.add_library_search_dir(dir);
-            }
-            for (name, path) in dependencies {
-                interp.add_manifest_dependency(&name, path);
-            }
-            // Collect the program's output so it can be saved alongside the
-            // program (in addition to being shown on stdout).
-            interp.capture_output();
-            if silent {
-                interp.silence_output();
-            }
-            if warnings_off {
-                interp.suppress_warnings();
-            }
+fn run_native(source: &str, out: &Path, show: bool) -> Result<RunOutcome, (String, i32)> {
+    if let Some(dir) = out.parent() {
+        if let Err(e) = fs::create_dir_all(dir) {
+            return Err((
+                format!("ဖိုဒါ \"{}\" ကို ဖန်တီး၍မရပါ - {}", plain_path(dir), e),
+                1,
+            ));
+        }
+    }
+    crate::backend::build_source(source, out, true).map_err(|e| (e, 1))?;
 
-            // Time the interpretation itself (not the lex/parse step) and
-            // report it once the program has finished successfully.
-            let started = std::time::Instant::now();
-            let result = interp.run_with_source(&stmts, &source);
-            // Output is line-flushed as the program runs; this only gets out
-            // a last line that has no newline of its own, before the error
-            // that may follow it.
-            interp.flush_output();
-            let elapsed = started.elapsed().as_secs_f64();
-            let output = interp.take_output();
-            RunOutcome {
-                elapsed,
-                output,
-                error: result.err(),
-            }
-        });
-
-    let outcome = match run {
-        Ok(handle) => handle
-            .join()
-            .map_err(|_| ("akk: interpreter thread ပျက်ကျသွားပါသည်".to_string(), 101i32))?,
-        Err(e) => return Err((format!("akk: interpreter thread ကို စတင်၍မရပါ - {}", e), 1)),
+    let exe = fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf());
+    let started = std::time::Instant::now();
+    let mut child = match process::Command::new(&exe)
+        .stdin(process::Stdio::inherit())
+        .stdout(process::Stdio::piped())
+        .stderr(process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            return Err((
+                format!("ဖိုင် \"{}\" ကို ဖွင့်၍မရပါ - {}", plain_path(out), e),
+                1,
+            ))
+        }
     };
-    Ok(outcome)
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_pipe = std::thread::spawn(move || match stdout {
+        Some(pipe) => pump(pipe, show, false),
+        None => String::new(),
+    });
+    let err_pipe = std::thread::spawn(move || match stderr {
+        Some(pipe) => pump(pipe, show, true),
+        None => String::new(),
+    });
+    let code = match child.wait() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            return Err((format!("ပရိုဂရမ် ပြီးဆုံးသည်ကို မစောင့်နိုင်ပါ - {}", e), 1))
+        }
+    };
+    let elapsed = started.elapsed().as_secs_f64();
+    let printed = out_pipe.join().unwrap_or_default();
+    let errors = err_pipe.join().unwrap_or_default();
+    Ok(RunOutcome {
+        code,
+        elapsed,
+        output: if printed.is_empty() { None } else { Some(printed) },
+        error: if code == 0 || errors.trim().is_empty() {
+            None
+        } else {
+            Some(errors)
+        },
+    })
+}
+
+/// Copy one of the program's output pipes to this process's own stream, and
+/// hand the text back for the transcript. Output is flushed as it arrives, so
+/// a prompt is on screen before the read that follows it blocks. `show` is
+/// false for `akk report`, which prints the same text under a heading.
+fn pump(mut pipe: impl std::io::Read + Send + 'static, show: bool, stderr: bool) -> String {
+    use std::io::Write;
+    let mut text = String::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                let chunk = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                if show {
+                    if stderr {
+                        let _ = std::io::stderr().write_all(chunk.as_bytes());
+                        let _ = std::io::stderr().flush();
+                    } else {
+                        let _ = std::io::stdout().write_all(chunk.as_bytes());
+                        let _ = std::io::stdout().flush();
+                    }
+                }
+                text.push_str(&chunk);
+            }
+            Err(_) => break,
+        }
+    }
+    text
 }
 
 /// Show the static warnings on stderr and hand back the lines they contribute
@@ -771,9 +753,11 @@ pub(crate) fn with_warnings(prefix: &str, output: Option<String>) -> Option<Stri
     Some(format!("{}{}", prefix, output.unwrap_or_default()))
 }
 
-/// What the interpreter thread produced: the timed section's duration, the
-/// output captured for the `.akop` transcript, and the error (if any).
+/// What a native run produced: the exit status, the timed section's
+/// duration, the output captured for the `.akop` transcript, and the error
+/// text the program ended with (if any).
 pub(crate) struct RunOutcome {
+    code: i32,
     elapsed: f64,
     output: Option<String>,
     error: Option<String>,
@@ -845,15 +829,13 @@ pub(crate) fn cmd_report(folder: &str, no_warn: bool) {
         } else {
             crate::sema::check::library_warnings(libraries_dir(), &stmts, &search_dirs, &[])
         };
-        let outcome = match interpret(
-            stmts,
-            src,
-            libraries_dir(),
-            search_dirs,
-            Vec::new(),
-            true,
-            no_warn,
-        ) {
+        // Each program is compiled on its own, in a folder of its own, so one
+        // program writing a file cannot reach the next one.
+        let out = std::env::temp_dir()
+            .join("akk-report")
+            .join(std::process::id().to_string())
+            .join(&name);
+        let outcome = match run_native(&src, &out, false) {
             Ok(outcome) => outcome,
             Err((message, _)) => {
                 println!("[ERROR] သတိပေးချက် {}၊ အမှား 1", found_warnings.len());

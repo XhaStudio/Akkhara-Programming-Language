@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::frontend::parser::{CondAtom, CondChain, Expr, ForSource, IfBranch, LogicalOp, Stmt};
-use crate::interp::{Key, Value};
+use crate::value::{Key, Value};
 use crate::project::library::{is_builtin_library, LibraryLoader};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
@@ -16,8 +16,8 @@ use std::rc::Rc;
 /// value-only either, but they have their own instructions -- see
 /// [`is_higher_order`].
 pub(crate) fn is_pure_builtin(name: &str) -> bool {
-    crate::interp::is_eng_builtin(name)
-        && !crate::interp::is_mutating_builtin(name)
+    crate::value::is_eng_builtin(name)
+        && !crate::value::is_mutating_builtin(name)
         && !matches!(name, "reverse" | "map" | "filter" | "reduce")
 }
 
@@ -27,11 +27,11 @@ pub(crate) fn is_pure_builtin(name: &str) -> bool {
 pub(crate) fn is_mutating_builtin(name: &str) -> bool {
     // `reverse` is handled as a value too (a string reverses into a string),
     // so it keeps its own `E170` until that is compiled.
-    name != "reverse" && crate::interp::is_mutating_builtin(name)
+    name != "reverse" && crate::value::is_mutating_builtin(name)
 }
 
 pub(crate) fn is_higher_order(name: &str) -> bool {
-    crate::interp::is_eng_builtin(name) && matches!(name, "map" | "filter" | "reduce")
+    crate::value::is_eng_builtin(name) && matches!(name, "map" | "filter" | "reduce")
 }
 
 pub(crate) fn higher_order_name(kind: u8) -> &'static str {
@@ -311,7 +311,7 @@ impl Compiler {
             Stmt::EngBreak { value, line } => {
                 self.line = *line;
                 if self.loops.is_empty() {
-                    self.emit(Instr::Abort(crate::interp::eng_break_outside_loop_err(
+                    self.emit(Instr::Abort(crate::value::eng_break_outside_loop_err(
                         *line,
                     )));
                     return Ok(());
@@ -334,7 +334,7 @@ impl Compiler {
                             // `loop { ... }` as a value can only end through a
                             // `break <value>;` -- `E115`, at the loop's line.
                             self.leave_tries(target)?;
-                            self.emit(Instr::Abort(crate::interp::eng_loop_no_value_err(
+                            self.emit(Instr::Abort(crate::value::eng_loop_no_value_err(
                                 loop_line,
                             )));
                             return Ok(());
@@ -353,7 +353,7 @@ impl Compiler {
                 // `continue`: the interpreter records the continue and lets it
                 // reach the enclosing loop, so the jump is patched there.
                 let Some(index) = self.loops.iter().rposition(|ctx| !ctx.is_switch) else {
-                    self.emit(Instr::Abort(crate::interp::eng_continue_outside_loop_err(
+                    self.emit(Instr::Abort(crate::value::eng_continue_outside_loop_err(
                         *line,
                     )));
                     return Ok(());
@@ -402,7 +402,7 @@ impl Compiler {
                                 // The loader looked and found no such source:
                                 // the interpreter's E062, raised when the
                                 // import runs, before anything else.
-                                self.emit(Instr::Abort(crate::interp::lib_not_found_err(
+                                self.emit(Instr::Abort(crate::value::lib_not_found_err(
                                     name, *line,
                                 )));
                                 self.emit(Instr::Const(Value::Null));
@@ -455,7 +455,7 @@ impl Compiler {
                     }
                     return Ok(());
                 }
-                self.emit(Instr::Abort(crate::interp::eng_missing_function_err(
+                self.emit(Instr::Abort(crate::value::eng_missing_function_err(
                     *line, original,
                 )));
                 Ok(())
@@ -512,7 +512,7 @@ impl Compiler {
                     self.emit(Instr::PinDeclareCheck(name.to_string(), *line as u32));
                 }
                 if let Some(t) = type_name {
-                    self.emit(Instr::Const(crate::interp::eng_type_default(t)));
+                    self.emit(Instr::Const(crate::value::eng_type_default(t)));
                     self.emit(Instr::Declare(
                         name.to_string(),
                         t.clone(),
@@ -896,7 +896,7 @@ impl Compiler {
             // so an error inside it names the library file and line.
             self.emit(Instr::RequireLib(lib.clone(), line as u32));
             if !defined {
-                self.emit(Instr::Abort(crate::interp::lib_fn_unknown_err(
+                self.emit(Instr::Abort(crate::value::lib_fn_unknown_err(
                     &lib, fn_name, line,
                 )));
                 self.emit(Instr::Const(Value::Null));
@@ -905,7 +905,7 @@ impl Compiler {
             let (total, required) = self.arities[fn_name];
             let argc = args.len();
             if argc < required || argc > total {
-                self.emit(Instr::Abort(crate::interp::eng_arity_err(
+                self.emit(Instr::Abort(crate::value::eng_arity_err(
                     fn_name, argc, required, total, line,
                 )));
                 self.emit(Instr::Const(Value::Null));
@@ -926,15 +926,15 @@ impl Compiler {
         if !is_builtin_library(&lib) {
             // Not a library this backend knows: `E085` when it runs, and the
             // arguments are not evaluated, exactly as there.
-            self.emit(Instr::Abort(crate::interp::lib_unknown_err(&lib, line)));
+            self.emit(Instr::Abort(crate::value::lib_unknown_err(&lib, line)));
             self.emit(Instr::Const(Value::Null));
             return Ok(());
         }
-        if !crate::interp::lib_is_value_library(&lib) {
+        if !crate::value::lib_is_value_library(&lib) {
             return Err(unsupported(line, &format!("\"{}\" နည်းပညာ ခေါ်ခြင်း", lib)));
         }
         self.emit(Instr::RequireLib(lib.clone(), line as u32));
-        match crate::interp::lib_value_arity(&lib, fn_name, line) {
+        match crate::value::lib_value_arity(&lib, fn_name, line) {
             Err(message) => {
                 // Unknown function in a known library: `E086`, before the
                 // arguments would run.
@@ -945,7 +945,7 @@ impl Compiler {
             Ok(want) => {
                 if args.len() != want {
                     let message =
-                        crate::interp::lib_fn_argc_count(&lib, fn_name, args.len(), want, line)
+                        crate::value::lib_fn_argc_count(&lib, fn_name, args.len(), want, line)
                             .unwrap_err();
                     self.emit(Instr::Abort(message));
                     self.emit(Instr::Const(Value::Null));
@@ -988,7 +988,7 @@ impl Compiler {
             if let Some(&(total, required)) = self.arities.get(fn_name) {
                 let argc = args.len();
                 if argc < required || argc > total {
-                    self.emit(Instr::Abort(crate::interp::eng_arity_err(
+                    self.emit(Instr::Abort(crate::value::eng_arity_err(
                         fn_name, argc, required, total, line,
                     )));
                     self.emit(Instr::Const(Value::Null));
@@ -1032,7 +1032,7 @@ impl Compiler {
             ));
             return Ok(());
         }
-        if crate::interp::is_eng_builtin(fn_name) {
+        if crate::value::is_eng_builtin(fn_name) {
             return Err(unsupported(line, "builtin အလုပ်"));
         }
         // Neither a function nor a builtin: `E031` when it runs, before the
@@ -1056,7 +1056,7 @@ impl Compiler {
         };
         let want = if kind == 2 { 3 } else { 2 };
         if args.len() != want {
-            self.emit(Instr::Abort(crate::interp::eng_builtin_err(
+            self.emit(Instr::Abort(crate::value::eng_builtin_err(
                 line,
                 name,
                 &format!("အချက် {want} ခု လိုအပ်ပါသည်၊ {} ရပါသည်", args.len()),
@@ -1108,7 +1108,7 @@ impl Compiler {
     /// without a write.
     fn reverse_site(&mut self, args: &[Expr], line: usize) -> Result<(), String> {
         if args.len() != 1 {
-            self.emit(Instr::Abort(crate::interp::eng_builtin_err(
+            self.emit(Instr::Abort(crate::value::eng_builtin_err(
                 line,
                 "reverse",
                 &format!("စာရင်း သို့မဟုတ် စာသား တစ်ခု လိုအပ်ပါသည်၊ {} ရပါသည်", args.len()),
@@ -1137,7 +1137,7 @@ impl Compiler {
     /// `E110`, raised before anything runs.
     fn mutate_site(&mut self, name: &str, args: &[Expr], line: usize) -> Result<(), String> {
         let Some(Expr::Ident(var)) = args.first() else {
-            let message = crate::interp::eng_builtin_err(
+            let message = crate::value::eng_builtin_err(
                 line,
                 name,
                 "ပထမ အချက်သည် စာရင်း ကိန်းရှင် ဖြစ်ရပါမည်၊ ဥပမာ — push(xs, 4)",
@@ -1266,7 +1266,7 @@ impl Compiler {
                 ));
                 return Ok(());
             }
-            if crate::interp::is_eng_builtin(name) {
+            if crate::value::is_eng_builtin(name) {
                 return Err(unsupported(line, "builtin အလုပ်"));
             }
             // No callee by that name: a variable may hold a callable value
@@ -1280,7 +1280,7 @@ impl Compiler {
         if let Some(&(total, required)) = self.arities.get(name) {
             let argc = args.len();
             if argc < required || argc > total {
-                self.emit(Instr::Abort(crate::interp::eng_arity_err(
+                self.emit(Instr::Abort(crate::value::eng_arity_err(
                     name, argc, required, total, line,
                 )));
                 self.emit(Instr::Const(Value::Null));
@@ -1712,7 +1712,7 @@ impl Compiler {
             // acts without producing one.
             Expr::LibCall(lib, fn_name, args, line) => {
                 let resolved = self.resolve_lib(lib);
-                let err = crate::interp::eng_lib_no_value_err(&resolved, fn_name, *line);
+                let err = crate::value::eng_lib_no_value_err(&resolved, fn_name, *line);
                 self.lib_call_site(lib, fn_name, args, *line, Some(err))?;
                 Ok(())
             }

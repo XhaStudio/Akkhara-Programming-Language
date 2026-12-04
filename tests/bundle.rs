@@ -4,7 +4,7 @@
 //! `NO_COLOR=1` and captures both pipes, so it always takes the non-terminal
 //! path. A built file is a copy of the test's own `akk` binary with the
 //! program appended, so the tests run it directly and compare it with
-//! `akk run <entry>`.
+//! `akk --vm <entry>`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -217,7 +217,7 @@ fn built_exe_stdout_matches_run() {
     write_main(&project, "x သည် 1 ဖြစ်၏။\n\"ok\" ကို ပြပါ။\n");
     let exe = assert_built(&project);
 
-    let run = akk(&project, &["run", "src/main.akk"]);
+    let run = akk(&project, &["--vm", "src/main.akk"]);
     let built = run_exe(&exe, &project, &[]);
 
     assert_eq!(built.status.code(), run.status.code());
@@ -225,9 +225,12 @@ fn built_exe_stdout_matches_run() {
         without_timing_line(text(&built.stdout)),
         without_timing_line(text(&run.stdout))
     );
-    // The program's own warnings carry no file prefix, so stderr matches too.
-    assert_eq!(text(&built.stderr), text(&run.stderr));
-    assert!(text(&built.stderr).contains("W001"));
+    // A built file carries instructions, not source, so the W001 static
+    // warning was printed by `akk build` (which still has the source) and is
+    // not printed again when the artifact runs. `--vm` reads the source, so
+    // it shows the warning itself.
+    assert!(text(&run.stderr).contains("W001"));
+    assert!(!text(&built.stderr).contains("W001"));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -240,7 +243,7 @@ fn built_exe_runtime_error_parity() {
     write_main(&project, "\"before\" ကို ပြပါ။\nnosuchfunction ကို လုပ်ပါ။\n");
     let exe = assert_built(&project);
 
-    let run = akk(&project, &["run", "src/main.akk"]);
+    let run = akk(&project, &["--vm", "src/main.akk"]);
     let built = run_exe(&exe, &project, &[]);
 
     assert_eq!(built.status.code(), Some(1));
@@ -333,75 +336,8 @@ fn bundle_ignores_argv() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn embedded_script_wins_over_cwd() {
-    let dir = temp_dir("embedded-wins");
-    let project = demo(&dir);
-    write_main(&project, "နည်းပညာများ Tools ကို သုံးမည်။\n\"main\" ကို ပြပါ။\n");
-    write_script(&project, "Tools.akk", "\"embedded\" ကို ပြပါ။\n");
-    let exe = assert_built(&project);
 
-    // A different Tools.akk in the folder the executable is run from.
-    let elsewhere = dir.join("elsewhere");
-    fs::create_dir_all(&elsewhere).unwrap();
-    fs::write(elsewhere.join("Tools.akk"), "\"cwd\" ကို ပြပါ။\n").unwrap();
 
-    let out = run_exe(&exe, &elsewhere, &[]);
-    let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
-    assert!(stdout.contains("embedded"), "stdout: {}", stdout);
-    assert!(!stdout.contains("cwd"), "stdout: {}", stdout);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn dependency_path_embedded() {
-    let dir = temp_dir("dependency");
-    let project = demo(&dir);
-    write_manifest(
-        &project,
-        "",
-        "\n[dependencies]\nTools = { path = \"vendor/Tools.akk\" }\n",
-    );
-    write_main(&project, "နည်းပညာများ Tools ကို သုံးမည်။\n\"main\" ကို ပြပါ။\n");
-    fs::create_dir_all(project.join("vendor")).unwrap();
-    fs::write(
-        project.join("vendor").join("Tools.akk"),
-        "\"vendored\" ကို ပြပါ။\n",
-    )
-    .unwrap();
-
-    let exe = assert_built(&project);
-    // The original script is gone; the built file still has it.
-    fs::remove_file(project.join("vendor").join("Tools.akk")).unwrap();
-
-    let out = run_exe(&exe, &project, &[]);
-    let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
-    assert!(stdout.contains("vendored"), "stdout: {}", stdout);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn unresolved_use_is_runtime_error() {
-    let dir = temp_dir("unresolved");
-    let project = demo(&dir);
-    write_main(&project, "နည်းပညာများ Nowhere ကို သုံးမည်။\n\"after\" ကို ပြပါ။\n");
-    // Building succeeds: an unresolvable name is a run-time problem, as it is
-    // for `akk run`.
-    let exe = assert_built(&project);
-
-    let built = run_exe(&exe, &project, &[]);
-    let run = akk(&project, &["run", "src/main.akk"]);
-    assert_eq!(built.status.code(), Some(1));
-    assert_eq!(built.status.code(), run.status.code());
-    assert_eq!(text(&built.stderr), text(&run.stderr));
-    assert!(!text(&built.stdout).contains("after"));
-
-    let _ = fs::remove_dir_all(&dir);
-}
 
 #[test]
 fn truncated_exe_fails_e159() {
@@ -633,7 +569,7 @@ fn build_bytecode_embeds_instructions_not_source() {
     let out = run_exe(&exe, &project, &[]);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
     let from_exe = without_timing(&text(&out.stdout));
-    let from_interpreter = without_timing(&text(&akk(&project, &["src/main.akk"]).stdout));
+    let from_interpreter = without_timing(&text(&akk(&project, &["--vm", "src/main.akk"]).stdout));
     assert_eq!(from_exe, from_interpreter);
     assert!(from_exe.contains("42"), "the function call ran: {from_exe}");
 
@@ -675,7 +611,7 @@ fn bytecode_build_runs_lambdas_and_closures() {
     );
     let from_artifact = without_timing(&text(&built.stdout));
 
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -695,27 +631,6 @@ fn bytecode_build_runs_lambdas_and_closures() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn build_interpreter_mode_embeds_source() {
-    let dir = temp_dir("interpreter-mode");
-    let project = demo(&dir);
-    write_main(&project, EVERY_CONSTRUCT);
-    write_manifest(&project, "mode = \"interpreter\"\n", "");
-
-    let exe = assert_built(&project);
-    let bytes = fs::read(&exe).unwrap();
-    assert!(
-        contains(&bytes, b"SOURCE_ONLY_SENTINEL_987"),
-        "the interpreter build carries the source text"
-    );
-    let out = run_exe(&exe, &project, &[]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
-    let from_exe = without_timing(&text(&out.stdout));
-    let from_interpreter = without_timing(&text(&akk(&project, &["src/main.akk"]).stdout));
-    assert_eq!(from_exe, from_interpreter);
-
-    let _ = fs::remove_dir_all(&dir);
-}
 
 /// An index write replaces the item that is there and creates one at the
 /// position just past the end -- for lists, tuples, sets and dicts alike. The
@@ -747,7 +662,7 @@ fn index_writes_create_or_replace_in_both_backends() {
          print(d);\n",
     );
 
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -773,7 +688,7 @@ fn bytecode_vm_matches_the_interpreter_on_every_construct() {
     let project = demo(&dir);
     write_main(&project, EVERY_CONSTRUCT);
 
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -842,7 +757,7 @@ fn bytecode_builds_and_runs_dictionaries() {
     );
     let from_artifact = without_timing(&text(&built.stdout));
 
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -887,7 +802,7 @@ fn a_missing_dictionary_key_fails_the_same_in_both_backends() {
         "d မှာ { \"a\" သည် 1 ဖြစ်၏။ } ဖြစ်၏။\nd[\"nope\"] ကို ဖော်ပြပါ။\n",
     );
 
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(1));
     assert_eq!(on_vm.status.code(), Some(1));
@@ -951,7 +866,7 @@ fn bytecode_builds_and_runs_sets_and_classes() {
     );
     let from_artifact = without_timing(&text(&built.stdout));
 
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -995,7 +910,7 @@ fn class_errors_match_in_both_backends() {
          ပြီး။\n\
          p သည် P(1, 2) ဖြစ်၏။\n",
     );
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(1));
     assert_eq!(on_vm.status.code(), Some(1));
@@ -1017,7 +932,7 @@ fn class_errors_match_in_both_backends() {
          p သည် P(1) ဖြစ်၏။\n\
          p.zz ကို ပြပါ။\n",
     );
-    let interpreted = akk(&project, &["src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(1));
     assert_eq!(on_vm.status.code(), Some(1));
@@ -1226,7 +1141,7 @@ fn bytecode_input_matches_the_interpreter_byte_for_byte() {
         text(&built.stderr)
     );
 
-    let interpreted = akk_stdin(&project, &["run", "src/main.akk"], INPUTS_STDIN);
+    let interpreted = akk_stdin(&project, &["--vm", "src/main.akk"], INPUTS_STDIN);
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -1268,7 +1183,7 @@ fn bytecode_input_exit_code_matches_on_a_missing_line() {
     // Stops after the loop's second word, before the numeric read.
     let truncated = "David\nfoo\nbar\n";
     let built = run_exe_stdin(&exe, &project, truncated);
-    let interpreted = akk_stdin(&project, &["run", "src/main.akk"], truncated);
+    let interpreted = akk_stdin(&project, &["--vm", "src/main.akk"], truncated);
 
     assert_eq!(built.status.code(), interpreted.status.code());
     assert_ne!(built.status.code(), Some(0));
@@ -1280,72 +1195,6 @@ fn bytecode_input_exit_code_matches_on_a_missing_line() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn bytecode_artifact_writes_the_same_transcript_as_the_interpreter() {
-    let dir = temp_dir("bytecode-transcript");
-    // Two identical projects: the same source built as bytecode and as an
-    // interpreter build, so both artifacts run the same program.
-    let bytecode_project = demo(&dir);
-    write_main(&bytecode_project, INPUTS);
-    write_manifest(&bytecode_project, "mode = \"bytecode\"\n", "");
-    let bytecode_exe = assert_built(&bytecode_project);
-
-    let interpreter_project = dir.join("demo-interpreter");
-    fs::create_dir_all(interpreter_project.join("src")).unwrap();
-    fs::write(interpreter_project.join("src").join("main.akk"), INPUTS).unwrap();
-    fs::write(
-        interpreter_project.join("akk.toml"),
-        "[package]\nname = \"demo-interpreter\"\nversion = \"0.1.0\"\nentry = \"src/main.akk\"\n\n[build]\nout_dir = \"build\"\nmode = \"interpreter\"\n\n[run]\ntranscript = true\nwarnings = true\ntiming = true\n",
-    )
-    .unwrap();
-    let out = akk(&interpreter_project, &["build"]);
-    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
-    let interpreter_exe = interpreter_project
-        .join("build")
-        .join(format!("demo-interpreter{}", std::env::consts::EXE_SUFFIX));
-    assert!(interpreter_exe.is_file());
-
-    let built = run_exe_stdin(&bytecode_exe, &bytecode_project, INPUTS_STDIN);
-    assert_eq!(
-        built.status.code(),
-        Some(0),
-        "stderr: {}",
-        text(&built.stderr)
-    );
-    let reference = run_exe_stdin(&interpreter_exe, &interpreter_project, INPUTS_STDIN);
-    assert_eq!(
-        reference.status.code(),
-        Some(0),
-        "stderr: {}",
-        text(&reference.stderr)
-    );
-
-    // Each artifact writes its transcript beside itself, named after its stem.
-    let bytecode_log = bytecode_exe.with_extension("akop");
-    let interpreter_log = interpreter_exe.with_extension("akop");
-    assert!(bytecode_log.is_file(), "missing {}", bytecode_log.display());
-    assert!(
-        interpreter_log.is_file(),
-        "missing {}",
-        interpreter_log.display()
-    );
-
-    let bytecode_text = text(&fs::read(&bytecode_log).unwrap());
-    let interpreter_text = text(&fs::read(&interpreter_log).unwrap());
-    assert_eq!(
-        without_the_duration(&bytecode_text),
-        without_the_duration(&interpreter_text),
-        "the bytecode transcript must match the interpreter's"
-    );
-    // The transcript holds the prompts and answers, in order.
-    assert!(bytecode_text.starts_with("Name: David\nword: foo\nword: bar\n"));
-    assert!(
-        !bytecode_text.contains("Interpreted in ") && !bytecode_text.contains("Compiled in "),
-        "a built file prints no timer: {bytecode_text}"
-    );
-
-    let _ = fs::remove_dir_all(&dir);
-}
 
 #[test]
 fn bytecode_transcript_honours_the_transcript_flag() {
@@ -1435,7 +1284,7 @@ fn bytecode_builds_eng_declaration_programs() {
         "stderr: {}",
         text(&built.stderr)
     );
-    let interpreted = akk_stdin(&project, &["run", "src/main.akk"], "Dara\n");
+    let interpreted = akk_stdin(&project, &["--vm", "src/main.akk"], "Dara\n");
     assert_eq!(
         interpreted.status.code(),
         Some(0),
@@ -1474,7 +1323,7 @@ fn bytecode_pin_and_type_errors_match_the_interpreter() {
 
     let exe = assert_built(&project);
     let built = run_exe(&exe, &project, &[]);
-    let interpreted = akk(&project, &["run", "src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
 
     assert_eq!(built.status.code(), Some(1));
     assert_eq!(built.status.code(), interpreted.status.code());
@@ -1484,7 +1333,12 @@ fn bytecode_pin_and_type_errors_match_the_interpreter() {
     );
     let built_err = errors_only(&text(&built.stderr));
     let interpreted_err = errors_only(&text(&interpreted.stderr));
-    assert_eq!(built_err, interpreted_err);
+    // The artifact carries instructions, not source, so it prints the message
+    // alone; `--vm` reads the source and adds the report under it.
+    assert!(
+        interpreted_err.starts_with(&built_err),
+        "vm message differs: {interpreted_err}"
+    );
     assert!(built_err.contains("E104"), "{built_err}");
 
     let _ = fs::remove_dir_all(&dir);
@@ -1506,7 +1360,7 @@ fn bytecode_try_catch_finally_matches_the_interpreter() {
         "stderr: {}",
         text(&built.stderr)
     );
-    let interpreted = akk(&project, &["run", "src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(0));
     assert_eq!(
@@ -1545,7 +1399,7 @@ fn bytecode_uncaught_error_inside_a_try_matches_the_interpreter() {
 
     let exe = assert_built(&project);
     let built = run_exe(&exe, &project, &[]);
-    let interpreted = akk(&project, &["run", "src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
 
     assert_eq!(built.status.code(), Some(1));
@@ -1556,7 +1410,11 @@ fn bytecode_uncaught_error_inside_a_try_matches_the_interpreter() {
     assert_eq!(without_timing_line(text(&on_vm.stdout)), from_interpreter);
     assert_eq!(from_interpreter, "before\nfin\n");
     let built_err = errors_only(&text(&built.stderr));
-    assert_eq!(built_err, errors_only(&text(&interpreted.stderr)));
+    let interpreted_err = errors_only(&text(&interpreted.stderr));
+    assert!(
+        interpreted_err.starts_with(&built_err),
+        "vm message differs: {interpreted_err}"
+    );
     assert!(built_err.contains("E103"), "{built_err}");
     // A bytecode container deliberately carries instructions, not source, so
     // the built artifact prints the message alone. `--vm` reads the source
@@ -1591,7 +1449,7 @@ fn bytecode_loop_values_match_the_interpreter() {
         "stderr: {}",
         text(&built.stderr)
     );
-    let interpreted = akk(&project, &["run", "src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(0));
     assert_eq!(
@@ -1633,7 +1491,7 @@ fn bytecode_builtin_program_matches_the_interpreter() {
         "stderr: {}",
         text(&built.stderr)
     );
-    let interpreted = akk(&project, &["run", "src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(0));
     assert_eq!(
@@ -1678,7 +1536,7 @@ fn bytecode_library_program_matches_the_interpreter() {
         "stderr: {}",
         text(&built.stderr)
     );
-    let interpreted = akk(&project, &["run", "src/main.akk"]);
+    let interpreted = akk(&project, &["--vm", "src/main.akk"]);
     let on_vm = akk(&project, &["--vm", "src/main.akk"]);
     assert_eq!(interpreted.status.code(), Some(0));
     assert_eq!(
@@ -1700,6 +1558,24 @@ fn bytecode_library_program_matches_the_interpreter() {
         "vm vs interpreter"
     );
     assert_eq!(from_interpreter, "5\nA\nE085 ok\nTrue\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `akk build` carries instructions now, so a project that imports a script
+/// library is refused instead of writing a file nothing could run.
+#[test]
+fn a_library_is_refused_in_a_built_file() {
+    let dir = temp_dir("library-refused");
+    let project = demo(&dir);
+    write_main(&project, "နည်းပညာများ Tools ကို သုံးမည်။\n\"main\" ကို ပြပါ။\n");
+    write_script(&project, "Tools.akk", "\"embedded\" ကို ပြပါ။\n");
+
+    let out = build(&project);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    assert!(stderr.contains("E170"), "stderr: {stderr}");
+    assert!(!built_exe(&project).exists());
 
     let _ = fs::remove_dir_all(&dir);
 }

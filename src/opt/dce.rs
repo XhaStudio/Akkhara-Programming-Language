@@ -186,7 +186,7 @@ fn operands(instruction: &MirInst) -> Vec<&Operand> {
             std::iter::once(base).chain(indices.iter()).collect()
         }
         MirInst::Field { base, .. } => vec![base],
-        MirInst::NewObject { .. } => Vec::new(),
+        MirInst::NewObject { .. } | MirInst::HttpGet { .. } => Vec::new(),
         MirInst::Dict { pairs, .. } => pairs.iter().flat_map(|(key, value)| [key, value]).collect(),
         MirInst::StoreIndex {
             base,
@@ -257,6 +257,7 @@ fn dest(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Index { dest, .. }
         | MirInst::Field { dest, .. }
         | MirInst::NewObject { dest, .. }
+        | MirInst::HttpGet { dest, .. }
         | MirInst::List { dest, .. }
         | MirInst::Tuple { dest, .. }
         | MirInst::Set { dest, .. }

@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 // The names the rest of the CLI used when this code lived in `main.rs`. The
 // modules moved; the call sites read the same.
 pub(crate) use crate::frontend::{lexer, parser};
-pub(crate) use crate::interp as interpreter;
 pub(crate) use crate::project::{bundle, library, manifest};
 pub(crate) use crate::vm as bytecode;
 

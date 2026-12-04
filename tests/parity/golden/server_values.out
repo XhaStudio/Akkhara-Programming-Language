@@ -1,0 +1,14 @@
+server-response {status: 200, အခြေအနေကုဒ်: 200, body: "မင်္ဂလာပါ", အကြောင်းအရာ: "မင်္ဂလာပါ", content_type: "text/plain; charset=utf-8", အမျိုးအစား: "text/plain; charset=utf-8", headers: {}, ခေါင်းစီး: {}}
+server-response {status: 200, အခြေအနေကုဒ်: 200, body: "မင်္ဂလာပါ", အကြောင်းအရာ: "မင်္ဂလာပါ", content_type: "text/plain; charset=utf-8", အမျိုးအစား: "text/plain; charset=utf-8", headers: {}, ခေါင်းစီး: {}}
+200
+200
+မင်္ဂလာပါ
+text/plain; charset=utf-8
+42
+application/json
+မင်္ဂလာပါ
+{"X-N": "200"}
+server-response {status: 200, အခြေအနေကုဒ်: 200, body: "မင်္ဂလာပါ", အကြောင်းအရာ: "မင်္ဂလာပါ", content_type: "text/plain; charset=utf-8", အမျိုးအစား: "text/plain; charset=utf-8", headers: {"X-Probe": "no", "X-Try": "5"}, ခေါင်းစီး: {"X-Probe": "no", "X-Try": "5"}}
+{"X-Probe": "yes"}
+server-response {status: 302, အခြေအနေကုဒ်: 302, body: "", အကြောင်းအရာ: "", content_type: "", အမျိုးအစား: "", headers: {"Location": "/hello"}, ခေါင်းစီး: {"Location": "/hello"}}
+301

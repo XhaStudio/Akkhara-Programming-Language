@@ -262,10 +262,10 @@ pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
 
 /// `akk build` -- write one executable that runs this project.
 ///
-/// The output is a copy of this interpreter with the program's source, and the
-/// scripts it brings in, appended after it. It is not machine code and it does
-/// not run faster; a built file only saves typing `akk run`. Building never
-/// runs the program and writes no `.akop`.
+/// The output is a copy of `akk` with the program's compiled instructions
+/// appended after it. It is not machine code and it does not run faster; a
+/// built file only saves typing `akk run`. Building never runs the program
+/// and writes no `.akop`.
 pub(crate) fn cmd_build(no_warn: bool) -> i32 {
     let cwd = match env::current_dir() {
         Ok(cwd) => cwd,
@@ -299,11 +299,6 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
         );
         return 1;
     }
-
-    // `mode = "elf"` never reaches here: `parse_build` refuses an unknown mode
-    // with E147 while the manifest loads. `bundle` (and its `interpreter`
-    // spelling) embeds the source; `bytecode` embeds compiled instructions.
-    let bytecode_mode = matches!(manifest.build.mode, manifest::BuildMode::Bytecode);
 
     if !manifest.build.include.is_empty() {
         eprintln!(
@@ -440,27 +435,25 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
     let timing_bit: u32 = if manifest.run.timing { 0b1000 } else { 0 };
     let run_flags = has_deps | transcript_bit | warnings_bit | timing_bit;
 
-    // `[build] mode = "bytecode"`: compile here, so a program the VM cannot
-    // run fails the build with the compiler's own E170 instead of producing a
-    // file that behaves differently from `akk <file>`.
-    let compiled = if bytecode_mode {
-        if !embedded.is_empty() {
-            return fail(
-                &static_warnings,
-                "E170 [build] mode = \"bytecode\" သည် နည်းပညာ (library) များကို မထောက်ပံ့သေးပါ။ \"bundle\" ကို သုံးပါ။",
-            );
-        }
-        match bytecode::compile_with_source(&stmts, &src).and_then(|program| program.encode()) {
-            Ok(bytes) => Some(bytes),
-            Err(e) => return fail(&static_warnings, &e),
-        }
-    } else {
-        None
+    // Every built file carries instructions: the interpreter that ran the
+    // source a `bundle` build used to embed is gone, so a program that brings
+    // in a library is refused here (`E170`) rather than linked into a file
+    // nothing could run. A program the VM cannot compile fails the build with
+    // the compiler's own message too, instead of producing a broken file.
+    if !embedded.is_empty() {
+        return fail(
+            &static_warnings,
+            "E170 ဤ ဗားရှင်းတွင် နည်းပညာ (library) ပါသော ပရောဂျက်ကို build ၍ မရပါ။ နည်းပညာ မပါသော ပရောဂျက်ကို build ပါ။",
+        );
+    }
+    let compiled = match bytecode::compile_with_source(&stmts, &src).and_then(|program| program.encode()) {
+        Ok(bytes) => bytes,
+        Err(e) => return fail(&static_warnings, &e),
     };
 
     let input = bundle::BuildInput {
         source: &src,
-        bytecode: compiled.as_deref(),
+        bytecode: Some(&compiled),
         deps: &embedded,
         run_flags,
     };

@@ -263,8 +263,8 @@ Kept out to keep the surface small, not because they are hard:
 
 ## Native builds (`akk build`)
 
-A compiled program links the library's **value half** and its **route
-registrations**. These functions are compiled, with the interpreter's object,
+A compiled program links the library's **value half**, its **route
+registrations** and its **serving loop**. These functions are compiled, with the interpreter's object,
 table and sentences:
 
 | English | Myanmar | Compiles |
@@ -278,6 +278,7 @@ table and sentences:
 | `delete` | `ဖျက်` | yes — the same, with `DELETE` |
 | `patch` | `ပြင်ဆင်` | yes — the same, with `PATCH` |
 | `route` | `လမ်းကြောင်း` | yes — the same, with the method as its first argument |
+| `serve` | `ဆောင်ရွက်` | yes — the accept loop, matching and response (step 4) |
 
 A registration is a table entry the compiler builds and checks before the
 program runs: the method has to be capitals, the path has to begin with `/`, the
@@ -286,10 +287,23 @@ answer the same request are the interpreter's `E130` with its line. A path,
 method or handler computed at run time is refused with `E177`, because a table
 built at build time cannot hold what is only known later.
 
-`serve` (`ဆောင်ရွက်`) is still **refused** at `akk build` with `E177`: a compiled
-executable has no dispatcher yet, so `404`/`405`/`Allow`, `400`/`413`, `HEAD`
-handling and the per-request log line are not in the native slice. Refusing says
-so instead of starting a server that would never answer.
+`serve` (`ဆောင်ရွက်`) is compiled: the runtime owns the listener, the parser and
+the response, and two generated callbacks name the route and the compiled
+function behind it, so a request ends in the handler with no interpreter in
+between. What it answers is what the interpreter answers — a literal path before
+a pattern, `HEAD` falling back to the path's `GET` route with the body dropped
+while its `Content-Length` stays, `no route: METHOD PATH` for a `404`,
+`method not allowed: …` with a sorted `Allow` for a `405`, a `500` carrying the
+pending error's sentence while the server keeps listening, `204`/`304` without a
+length, and the interpreter's log lines.
+
+A handler reads the request object as it does when interpreted: a route names
+its handler, so that function's parameter is the request object, and
+`req ၏ လမ်း` / `req ၏ path`, `req ၏ လမ်းအပိုင်း["id"]` /
+`req ၏ path_params["id"]`, `req ၏ ကိုယ်ထည်` / `req ၏ body` and the query dict
+all have their kinds at compile time — text, or a dict of text. One limit is
+honest: a field the object does not carry (`req ၏ မရှိသောအကွက်`) has no kind, so
+reading it is refused at `akk build` with `E177` instead of guessed.
 
 A wrong argument is the library's `E129`, word for word what the interpreter
 writes (its `လိုင်း N` clause included) and catchable with `စမ်းရန်`/`ဖမ်းပါ`.
@@ -303,7 +317,8 @@ is deliberately not part of `cargo test`:
 
 ```
 cargo build
-python tests/server/servercheck.py          # or: AKK=/path/to/akk python ...
+python tests/server/servercheck.py          # the interpreter
+python tests/server/nativecheck.py          # the compiled probes (step 4)
 ```
 
 The driver starts both probes and drives them with a real HTTP client from

@@ -69,7 +69,7 @@ fn to_http_response(status: u16, resp: ureq::Response) -> HttpResponse {
     }
 }
 
-fn check_url(url: &str) -> Result<(), String> {
+pub(crate) fn check_url(url: &str) -> Result<(), String> {
     if url.trim().is_empty() {
         return Err("E079 request ၏ url တန်ဖိုးသည် ဗလာ ဖြစ်နေပါသည်။ URL တစ်ခု ပေးပါ။".to_string());
     }

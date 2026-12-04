@@ -942,6 +942,23 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         &body[..]
     };
 
+    // --- Conditional value in a variable:
+    //       <name> အတွက် (<cond>) ဖြစ်ရင် <value>။
+    //       <name> အတွက် (<cond>) မဖြစ်ရင် <value>။
+    //       <name> အတွက် (<cond>) ဖြစ်ရင် <value>။ မဖြစ်ရင် <value>။
+    //       <name> အတွက် (<cond>) ဖြစ်ရင် <value>။ (<cond>) ဖြစ်ရင် <value>။
+    //     -- the `<name> = if (<cond>) { <value> } else { <value> }` form of
+    //     the eng syntax. The whole chain is one statement (the splitter
+    //     keeps it together), and it becomes one conditional expression, so
+    //     only the picked branch is evaluated. ---
+    if body.get(1).is_some_and(|t| ident_eq(&t.tok, KW_FOR)) {
+        if let Some(chain) = scan_var_if_chain(tokens) {
+            if chain.end + 1 == tokens.len() {
+                return var_if_statement(&chain, line);
+            }
+        }
+    }
+
     // --- eng library import: `use <lib> [as <alias>] [, ...];` -- the
     //     English spelling of `နည်းပညာများ <lib> ကို သုံးမည်။`. Like
     //     every eng statement it needs its ';' terminator. ---
@@ -1628,6 +1645,61 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         });
     }
 
+    // --- Argument-first call: `<arg1>, <arg2> ကို <fn>။` -- the arguments
+    //     come before the particle and the function name is the last word,
+    //     the way the sentence reads "call <fn> with <arguments>". It is
+    //     the same call as `<fn> ကို လုပ်ရန် <arg1>, <arg2> ဖြင့်။`. The
+    //     assigning form puts `<var> အတွက်` in front of the arguments. The
+    //     verbs that already end a `... ကို <verb>။` sentence (and so are
+    //     not function names here) are skipped. ---
+    if end_present && body.len() >= 3 {
+        let particle = body.len() - 2;
+        if ident_eq(&body[particle].tok, KW_PARTICLE) {
+            if let Tok::Ident(callee) = &body[particle + 1].tok {
+                let verbs = [
+                    KW_CALL,
+                    KW_CALL_WITH,
+                    KW_PRINT,
+                    KW_PRINT_ALT,
+                    KW_INPUT,
+                    KW_RAISE,
+                    KW_BREAK,
+                    KW_CONTINUE,
+                ];
+                if !verbs.iter().any(|verb| *verb == callee.as_str()) {
+                    let (assign_name, arg_tokens) = if body.len() >= 4
+                        && matches!(body[0].tok, Tok::Ident(_))
+                        && ident_eq(&body[1].tok, KW_FOR)
+                    {
+                        let name = match &body[0].tok {
+                            Tok::Ident(s) => s.clone(),
+                            _ => unreachable!(),
+                        };
+                        (Some(name), &body[2..particle])
+                    } else {
+                        (None, &body[..particle])
+                    };
+                    if !arg_tokens.is_empty() {
+                        let args = parse_call_args(arg_tokens, line)?;
+                        return Ok(match assign_name {
+                            Some(name) => Stmt::FuncCallAssign {
+                                name,
+                                fn_name: callee.clone(),
+                                args,
+                                line,
+                            },
+                            None => Stmt::FuncCall {
+                                name: callee.clone(),
+                                args,
+                                line,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     // --- Print statement: ... ကို ဖော်ပြပါ။ ---
     if let Some(idx) = find_kw(&body, KW_PRINT).or_else(|| find_kw(&body, KW_PRINT_ALT)) {
         let value = parse_particle_call(&body, idx, KW_PRINT, line)?;
@@ -1785,7 +1857,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         let value_tokens = &body[3..is_idx];
         if value_tokens.is_empty() {
             return Err(format!(
-                "E001 လိုင်း {} တွင် {} {} သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
+                "E001 လိုင်းနံပါတ် {} တွင် '{} {}' သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
                 line, self_kw, field_name
             ));
         }
@@ -1862,7 +1934,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         let value_tokens = &body[assign_idx + 1..is_idx];
         if value_tokens.is_empty() {
             return Err(format!(
-                "E001 လိုင်း {} တွင် {} သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
+                "E001 လိုင်းနံပါတ် {} တွင် '{}' သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
                 line, label
             ));
         }
@@ -1935,7 +2007,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             _ => unreachable!("checked above"),
         };
         return Err(format!(
-            "E001 လိုင်း {} တွင် {} သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
+            "E001 လိုင်းနံပါတ် {} တွင် '{}' သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
             line, name
         ));
     }
@@ -2336,4 +2408,171 @@ pub(crate) fn parse_block(tokens: &[Token]) -> Result<Vec<Stmt>, String> {
         stmts.push(parse_stmt(&chunk, cline)?);
     }
     Ok(stmts)
+}
+
+/// One branch of `<name> အတွက် (<cond>) ဖြစ်ရင် <value>။ ...`.
+pub(crate) struct VarIfBranch {
+    /// `None` for the else branch, written as a bare `မဖြစ်ရင် <value>။`.
+    pub cond: Option<Vec<Token>>,
+    /// The `မဖြစ်ရင်` spelling: the branch picks this value when the
+    /// condition does not hold.
+    pub negate: bool,
+    pub value: Vec<Token>,
+}
+
+/// An if/elseif/else chain written as a variable's value. It is one statement
+/// even though it holds several `။`, so both the splitter (`split_statements`)
+/// and the statement parser read it through [`scan_var_if_chain`].
+pub(crate) struct VarIfChain {
+    pub name: String,
+    pub branches: Vec<VarIfBranch>,
+    /// Index of the `။` that ends the chain, in the slice it was scanned from.
+    pub end: usize,
+}
+
+/// The first token at bracket depth 0 in `tokens[from..]` that `wanted`
+/// accepts. Anything inside `(...)`/`[...]`/`{...}` belongs to a value, so it
+/// is skipped: the `ဖြစ်ရင်` of a nested conditional expression is not the
+/// terminator of this one.
+fn first_at_bracket_level(
+    tokens: &[Token],
+    from: usize,
+    wanted: impl Fn(&Tok) -> bool,
+) -> Option<usize> {
+    let mut depth = 0i32;
+    for (i, t) in tokens.iter().enumerate().skip(from) {
+        if depth == 0 && wanted(&t.tok) {
+            return Some(i);
+        }
+        if is_open(&t.tok) {
+            depth += 1;
+        } else if is_close(&t.tok) {
+            if depth == 0 {
+                return None;
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// Is the word at `at` the else branch (`မဖြစ်ရင် <value>။`, and the
+/// `မဟုတ်ရင်`/`မဟုတ်လျှင်` spelling of it)?
+fn opens_var_if_else(tok: &Tok) -> bool {
+    is_then_neg(tok) || ident_eq(tok, KW_ELSE_ALT) || ident_eq(tok, KW_ELSE)
+}
+
+/// Where the next branch of a chain starts, or `None` when the chain ends
+/// here. An else branch may sit on the next line; an else-if must follow the
+/// `။` that closed the branch before it on the same line, so a statement on
+/// the next line stays a statement of its own.
+fn var_if_continuation(tokens: &[Token], at: usize, prev_line: usize) -> Option<usize> {
+    let tok = tokens.get(at)?;
+    if opens_var_if_else(&tok.tok) {
+        return Some(at);
+    }
+    if tok.line != prev_line || !matches!(tok.tok, Tok::LParen) {
+        return None;
+    }
+    let term = first_at_bracket_level(tokens, at, is_cond_terminator)?;
+    let end = first_at_bracket_level(tokens, term + 1, |t| matches!(t, Tok::End))?;
+    if end == term + 1 {
+        return None;
+    }
+    // A `ပြီး` before that `။` closes a block: what follows is a block
+    // statement (`(<cond>) ဖြစ်ရင် ... ပြီး။`), not another branch.
+    if first_at_bracket_level(tokens, term + 1, |t| ident_eq(t, KW_LOOP_END))
+        .is_some_and(|p| p < end)
+    {
+        return None;
+    }
+    Some(at)
+}
+
+/// Read `<name> အတွက် (<cond>) ဖြစ်ရင် <value>။ ...` from the start of
+/// `tokens`, or `None` when the statement is not that form.
+pub(crate) fn scan_var_if_chain(tokens: &[Token]) -> Option<VarIfChain> {
+    let name = match tokens.first().map(|t| &t.tok) {
+        Some(Tok::Ident(name)) => name.clone(),
+        _ => return None,
+    };
+    if !tokens.get(1).is_some_and(|t| ident_eq(&t.tok, KW_FOR)) {
+        return None;
+    }
+    let mut branches: Vec<VarIfBranch> = Vec::new();
+    let mut cursor = 2usize;
+    let end = loop {
+        let tok = tokens.get(cursor)?;
+        let (cond, negate, value_start) = if !branches.is_empty() && opens_var_if_else(&tok.tok) {
+            (None, false, cursor + 1)
+        } else {
+            let term = first_at_bracket_level(tokens, cursor, is_cond_terminator)?;
+            // The condition is a value, so it cannot hold the `။` that ended
+            // an earlier statement: in `<name> အတွက် <statement>။ (cond)
+            // ဖြစ်ရင် ...` the terminator belongs to the later if block, not
+            // to a conditional value that starts at `<name>`.
+            if first_at_bracket_level(tokens, cursor, |t| matches!(t, Tok::End))
+                .is_some_and(|end| end < term)
+            {
+                return None;
+            }
+            let cond = tokens[cursor..term].to_vec();
+            let negate = is_then_neg(&tokens[term].tok);
+            (Some(cond), negate, term + 1)
+        };
+        // The branch's value is an expression, so it runs to the next `။`
+        // outside any bracket (a `။` inside a lambda body is not the end).
+        let close = first_at_bracket_level(tokens, value_start, |t| matches!(t, Tok::End))?;
+        if close == value_start {
+            return None;
+        }
+        if first_at_bracket_level(tokens, value_start, |t| ident_eq(t, KW_LOOP_END))
+            .is_some_and(|p| p < close)
+        {
+            return None;
+        }
+        branches.push(VarIfBranch {
+            cond,
+            negate,
+            value: tokens[value_start..close].to_vec(),
+        });
+        match var_if_continuation(tokens, close + 1, tokens[close].line) {
+            Some(next) => cursor = next,
+            None => break close,
+        }
+    };
+    Some(VarIfChain {
+        name,
+        branches,
+        end,
+    })
+}
+
+/// The chain as one if/elseif/else statement, each branch declaring
+/// `<name>`: only the picked branch runs, and a `မဖြစ်ရင်` branch is the
+/// branch's own negation. A chain with no else leaves `<name>` untouched
+/// when no condition holds, the same as the eng `if (<cond>) { <name> = ... }`.
+pub(crate) fn var_if_statement(chain: &VarIfChain, line: usize) -> Result<Stmt, String> {
+    let mut branches = Vec::with_capacity(chain.branches.len());
+    for branch in &chain.branches {
+        let cond = match &branch.cond {
+            Some(tokens) => {
+                if tokens.is_empty() {
+                    return Err(if_missing_condition_err(line));
+                }
+                Some(parse_cond_chain(tokens, line, false)?)
+            }
+            None => None,
+        };
+        branches.push(IfBranch {
+            cond,
+            negate: branch.negate,
+            body: vec![Stmt::VarDecl {
+                name: Sym::new(chain.name.clone()),
+                value: parse_expr(&branch.value, line)?,
+                line,
+            }],
+        });
+    }
+    Ok(Stmt::If { branches })
 }

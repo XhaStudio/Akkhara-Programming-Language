@@ -194,6 +194,18 @@ pub(crate) enum MirInst {
         dest: Temp,
         class: String,
     },
+    /// An HTTP GET through the `request` library, with the URL written where
+    /// the call is. The endpoint -- the address, the port and the request
+    /// line -- is read out of `url` before the program runs
+    /// (`crate::backend::request_url`); a URL computed at run time is
+    /// refused when the expression is lowered.
+    HttpGet {
+        dest: Temp,
+        lib: String,
+        url: String,
+        /// The source line, for the `E079`/`E080` text.
+        line: usize,
+    },
     List {
         dest: Temp,
         items: Vec<Operand>,

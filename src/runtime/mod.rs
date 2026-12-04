@@ -1,8 +1,9 @@
 //! The code linked into a native executable: `write`/`exit` shims for the
 //! platform, `print` for int/bool/string, the float remainder, the heap, the
 //! collection runtime (indexing, writing, reversing and collection printing),
-//! and the panics a compiled program can reach (division by zero, a remainder
-//! by zero, a bad index or key, and a heap the system will not grow).
+//! the panics a compiled program can reach (division by zero, a remainder
+//! by zero, a bad index or key, and a heap the system will not grow), and the
+//! HTTP client a `request` get stands on.
 //!
 //! These are machine-code routines, emitted once per executable by [`emit`]
 //! and reached by `call` from the generated `main`. Nothing here depends on
@@ -10,6 +11,7 @@
 //! tiny import table the image writer builds.
 
 pub(crate) mod alloc;
+pub(crate) mod app;
 pub(crate) mod case;
 pub(crate) mod collections;
 pub(crate) mod file;
@@ -25,6 +27,8 @@ pub(crate) mod raise;
 pub(crate) mod random;
 pub(crate) mod rem;
 pub(crate) mod request;
+pub(crate) mod request_client;
+pub(crate) mod serve;
 pub(crate) mod server;
 pub(crate) mod strconv;
 pub(crate) mod string;
@@ -56,6 +60,18 @@ impl Target {
 
 /// Emit every routine the generated code calls: the platform shims, the three
 /// printers, the modulo-by-zero panic and the uncaught-raise report.
+/// Emit the serving loop and its helpers (`serve`). Kept apart from [`emit`]
+/// because only a program that calls `serve` carries it.
+pub(crate) fn emit_serve(
+    code: &mut Code,
+    data: &mut Data,
+    slots: raise::ErrorSlots,
+    table: u32,
+    allow: u32,
+) {
+    serve::emit(code, data, slots, table, allow);
+}
+
 pub(crate) fn emit(
     code: &mut Code,
     data: &mut Data,
@@ -66,11 +82,24 @@ pub(crate) fn emit(
     error_payload: u32,
     str_mode: u32,
     heap: heap::Heap,
+    uses_app: bool,
 ) {
     // The import slots are reserved before any string, so they stay one
     // contiguous `FirstThunk` array for the Windows import descriptor.
     let platform = print::declare_imports(data, imports, target);
     let file_api = file::declare_imports(data, imports, target);
+    // The `App` slots come next: its two `kernel32.dll` slots join the run
+    // the printers and the file library began, and its `user32.dll` slots
+    // start the next DLL's run, so every DLL stays one contiguous
+    // `FirstThunk` array (`object::pe`). A target without windows has none
+    // (`gen::compile` refuses the library there).
+    // Nothing is imported for a program that never calls it: a hello world
+    // keeps its two DLLs, and only an `App` program names `user32.dll`.
+    let app_api = if uses_app {
+        app::declare_imports(data, imports, target)
+    } else {
+        None
+    };
     // The socket slots come after the file ones, still before any string, so
     // the image's `FirstThunk` array stays one contiguous run.
     let net_api = net::declare_imports(data, imports, target);
@@ -107,6 +136,14 @@ pub(crate) fn emit(
     net::emit(code, data, target, net_api);
     http::emit(code, data);
     request::emit(code, data);
+    request_client::emit(code, data);
     object::emit(code, data);
     server::emit(code, data);
+    // The window a compiled `App` program opens, its controls and the loop
+    // that runs them: only a program that calls the library carries them.
+    if uses_app {
+        if let Some(api) = app_api {
+            app::emit(code, data, api);
+        }
+    }
 }

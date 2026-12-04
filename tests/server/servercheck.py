@@ -21,6 +21,10 @@ Run it by hand after touching the library:
     cargo build
     python tests/server/servercheck.py            # or: AKK=path/to/akk python ...
 
+With `--compiled` (or `AKK_COMPILED=1`) each probe is built with
+`akk build` and the executable itself is what answers, so the native serving
+loop (step 4) is held to the same 21 shapes as the interpreter.
+
 Exit status is 0 when every check passes, 1 otherwise.
 """
 
@@ -40,6 +44,9 @@ for stream in (sys.stdout, sys.stderr):
     reconfigure = getattr(stream, "reconfigure", None)
     if reconfigure is not None:
         reconfigure(encoding="utf-8", errors="replace")
+
+# Whether the probes are compiled and the executables answer.
+COMPILED = "--compiled" in sys.argv[1:] or os.environ.get("AKK_COMPILED") == "1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -182,8 +189,27 @@ class Probe:
         shutil.copyfile(os.path.join(HERE, script), self.source)
         self.lines = []
         self.errors = []
+        self.command = [binary, self.source]
+        if COMPILED:
+            built = subprocess.run(
+                [binary, "build", self.source],
+                cwd=self.dir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if built.returncode != 0:
+                sys.exit(
+                    "servercheck: `akk build %s` failed:\n%s"
+                    % (self.source, built.stderr)
+                )
+            target = os.path.splitext(self.source)[0]
+            if os.path.exists(target + ".exe"):
+                target += ".exe"
+            self.command = [target]
         self.process = subprocess.Popen(
-            [binary, self.source],
+            self.command,
             cwd=self.dir,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

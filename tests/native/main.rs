@@ -934,9 +934,15 @@ fn run(command: &mut Command) -> Output {
         .unwrap_or_else(|error| panic!("failed to run {:?}: {error}", command))
 }
 
-/// `akk <path>`: the interpreter, which is the reference for every case.
+/// `akk <path>`: the compiled program, which is the reference for most cases.
 fn interpret(source: &Path) -> Output {
     run(&mut Command::new(akk()).arg(source))
+}
+
+/// `akk --vm <path>`: the bytecode VM, the reference for a program the native
+/// backend refuses but the language still accepts.
+fn run_vm(source: &Path) -> Output {
+    run(&mut Command::new(akk()).arg("--vm").arg(source))
 }
 
 /// `akk build <path>` (plus `--no-opt`), which must write the executable.
@@ -953,20 +959,59 @@ fn execute(program: &Path) -> Output {
     run(&mut Command::new(program))
 }
 
-/// The serving half of `server`: `serve` itself is still refused by name -- a
-/// compiled program has no listener to dispatch from yet (step 4) -- while a
-/// route registration is a compile-time table entry (step 3), so a program that
-/// registers routes builds and runs exactly as it does when interpreted. The
-/// interpreter would block on the `serve` program, so only its build is checked.
+/// `server` in a compiled program: `serve` builds, and the loop it runs is
+/// checked over TCP by `tests/server/nativecheck.py`, which needs a free port
+/// and a real client. Here a serving program only has to build -- running it
+/// would block -- a route registration still costs nothing, a handler may read
+/// the request object (`req ၏ လမ်း`, its params), and a field the object does
+/// not carry is still refused because its kind is unknown.
 #[test]
-fn the_server_library_refuses_only_serving() {
+fn the_server_library_builds_a_serving_program() {
     if !cfg!(target_arch = "x86_64") {
         eprintln!("skipping: the native backend writes x86_64 only");
         return;
     }
     let mut failures = Vec::new();
+    // A program with routes and a `serve` builds, and writes its executable.
     {
-        let name = "server_serve_refused";
+        let name = "server_serve_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a serving program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // A handler that reads the request object builds: the route's parameter is
+    // typed as that object, so `req ၏ လမ်း` and `req ၏ လမ်းအပိုင်း["id"]` have
+    // kinds instead of being dynamic.
+    {
+        let name = "server_request_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a handler that reads the request: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // A field the request object does not carry is still the documented
+    // refusal: its kind is unknown, so nothing downstream can be typed.
+    {
+        let name = "server_field_refused";
         let dir = work_dir(name, "refuse");
         let source = dir.join(format!("{name}.akk"));
         fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
@@ -981,9 +1026,9 @@ fn the_server_library_refuses_only_serving() {
                     "{name}: the refusal should carry E177, got: {stderr}"
                 ));
             }
-            if !stderr.contains("server") {
+            if !stderr.contains("dynamic") {
                 failures.push(format!(
-                    "{name}: the refusal should name the library, got: {stderr}"
+                    "{name}: the refusal should name the dynamic value, got: {stderr}"
                 ));
             }
             if executable_for(&source).exists() {
@@ -1018,6 +1063,50 @@ fn the_server_library_refuses_only_serving() {
                     text(&interpreted.stdout)
                 ));
             }
+        }
+    }
+    // A request builds when the URL is written where the call is: the
+    // address, the request line and the failure text are all decided before
+    // the program runs. The program is only built, never run.
+    {
+        let name = "request_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a request to a dotted address: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // `https://` and a URL known only at run time are the documented
+    // refusals: `E177`, naming what has to be written instead.
+    for (name, reason) in [
+        ("request_https_refused", "TLS"),
+        ("request_dynamic_refused", "run time"),
+    ] {
+        let dir = work_dir(name, "refuse");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        let stderr = text(&built.stderr);
+        if built.status.success() {
+            failures.push(format!("{name}: `akk build` succeeded, it should refuse"));
+            continue;
+        }
+        if !stderr.contains("E177") || !stderr.contains(reason) {
+            failures.push(format!(
+                "{name}: the refusal should carry E177 and name {reason}, got: {stderr}"
+            ));
+        }
+        if executable_for(&source).exists() {
+            failures.push(format!("{name}: a refused build wrote an executable"));
         }
     }
     assert!(
@@ -1978,10 +2067,10 @@ fn unsupported_constructs_are_refused_by_name() {
             let source = dir.join(format!("{}.akk", case.name));
             fs::write(&source, case.source).expect("the source");
 
-            let reference = interpret(&source);
+            let reference = run_vm(&source);
             if !reference.status.success() {
                 failures.push(format!(
-                    "{name}: the interpreter should accept this program, it exited {}\n    stderr: {}",
+                    "{name}: the vm should accept this program, it exited {}\n    stderr: {}",
                     reference.status,
                     text(&reference.stderr).trim()
                 ));
@@ -3157,10 +3246,10 @@ print(d);
     )
     .expect("the source");
 
-    let reference = interpret(&source);
+    let reference = run_vm(&source);
     assert!(
         reference.status.success(),
-        "the interpreter parses run-time text: {}",
+        "the vm parses run-time text: {}",
         text(&reference.stderr)
     );
     assert_eq!(program_output(text(&reference.stdout)), "မြန်မာ\n");
@@ -3185,7 +3274,7 @@ print(d);
     )
     .expect("the source");
 
-    let reference = interpret(&broken);
+    let reference = run_vm(&broken);
     let reference_stderr = text(&reference.stderr);
     assert!(
         reference_stderr.contains("E132"),
@@ -3346,6 +3435,81 @@ print(ဖိုင်.ဖတ်("bad.bin"));
     assert!(
         failures.is_empty(),
         "{} file check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `App` in a compiled program, step 6: a window program builds, and a
+/// button whose callback no function defines is refused at the build. The
+/// window such a program opens, and the click its callback answers, are
+/// checked by `tests/app/appcheck.py`, which needs a desktop session and
+/// posts the system's own messages (`PostMessageW`) instead of a mouse.
+#[test]
+fn the_app_library_builds_a_window_program() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    if !cfg!(target_os = "windows") {
+        eprintln!("skipping: the `App` window is `user32`'s, so Windows only");
+        return;
+    }
+    let mut failures = Vec::new();
+    // The probe `tests/app/appcheck.py` builds and clicks has to build
+    // here too, so a broken window program never reaches the click.
+    {
+        let name = "app_window_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join("probe_app.akk");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("app")
+                .join("probe_app.akk"),
+            &source,
+        )
+        .expect("the probe");
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a window program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // A button whose callback names no function is the documented refusal:
+    // the callback is bound at build time, so the name has to exist by then.
+    {
+        let name = "app_callback_refused";
+        let dir = work_dir(name, "refuse");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+        let built = build(&source, true);
+        let stderr = text(&built.stderr);
+        if built.status.success() {
+            failures.push(format!("{name}: `akk build` succeeded, it should refuse"));
+        } else {
+            if !stderr.contains("E177") {
+                failures.push(format!(
+                    "{name}: the refusal should carry E177, got: {stderr}"
+                ));
+            }
+            if !stderr.contains("on_missing") {
+                failures.push(format!(
+                    "{name}: the refusal should name the callback, got: {stderr}"
+                ));
+            }
+            if executable_for(&source).exists() {
+                failures.push(format!("{name}: a refused build wrote an executable"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} App check(s) failed:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );

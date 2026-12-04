@@ -84,6 +84,7 @@
 //! clause a raise written at the call site would reach. `<main>` prints the
 //! interpreter's `E178` line to stderr and exits 1 when nothing catches it.
 
+mod dispatch;
 pub(crate) mod encode;
 mod gen;
 
@@ -93,7 +94,7 @@ pub(crate) use encode::{R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI};
 /// the heap out exactly as `compile` does.
 #[cfg(test)]
 pub(crate) use gen::ARENA_SIZE;
-pub(crate) use gen::{compile, Data, Image, Import};
+pub(crate) use gen::{compile, function_label, Data, Image, Import};
 
 use std::collections::{HashMap, HashSet};
 
@@ -343,6 +344,10 @@ pub(crate) struct TypedProgram {
     /// The libraries the program imported, with their aliases, so a library
     /// call's name is resolved the way the interpreter resolves it.
     pub(crate) libraries: Vec<(String, Option<String>)>,
+    /// Every `(function, parameter)` that receives the request object: the
+    /// first parameter of each route's handler, as the route table names it.
+    /// A field read on one of these has a static kind (`request_field_kind`).
+    pub(crate) request_params: Vec<(usize, VarId)>,
 }
 
 /// What every call of a routine has to get right, whatever value it arrives
@@ -377,6 +382,7 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
         MirInst::Index { .. } => "an index",
         MirInst::Field { .. } => "a field access",
         MirInst::NewObject { .. } => "a new object",
+        MirInst::HttpGet { .. } => "an HTTP get",
         MirInst::List { .. } => "a list",
         MirInst::Tuple { .. } => "a tuple",
         MirInst::Set { .. } => "a set",
@@ -456,6 +462,17 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             };
             raised.extend(codes);
         }
+    }
+    // A compiled request can fail on the network, and that failure is the
+    // interpreter's `E080`: a `catch E080` clause may name it.
+    if program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.insts)
+        .any(|instruction| matches!(instruction, MirInst::HttpGet { .. }))
+    {
+        raised.insert("E080");
     }
     // A run-time panic is a pending error too, so a clause may name the code
     // the runtime raises for a call this program makes: `sqrt` of a negative
@@ -548,7 +565,26 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         names,
         fn_meta,
         libraries: program.libraries.clone(),
+        request_params: Vec::new(),
     };
+    // A route names its handler, so that function's first parameter is the one
+    // `serve` hands the request to. The object it is given has seven known
+    // fields, so a handler can read `req ၏ လမ်း` and its params instead of
+    // treating every field as a dynamic pair. The routes are read out of the
+    // MIR here exactly as `compile` reads them later; a route the checker will
+    // refuse simply types nothing.
+    for route in crate::backend::routes::collect(program).unwrap_or_default() {
+        let Some(index) = typed.names.iter().position(|name| *name == route.handler) else {
+            continue;
+        };
+        let Some(param) = program.functions[index].params.first().copied() else {
+            continue;
+        };
+        if !typed.request_params.contains(&(index, param)) {
+            typed.request_params.push((index, param));
+        }
+        learn_var(&mut typed.functions[index].vars, param, Kind::Object)?;
+    }
     for (index, function) in program.functions.iter().enumerate() {
         // The interpreter has one shared environment, not lexical capture: a
         // captured name is looked up when the lambda runs, so two closures made
@@ -1278,6 +1314,21 @@ fn is_read(function: &MirFn, var: VarId) -> bool {
     read
 }
 
+/// The kind of one field of the request object `serve` hands a handler, or
+/// `None` for a name the object does not carry. The seven names are the ones
+/// `rt_server_request` fills in, in both spellings.
+fn request_field_kind(name: &str) -> Option<Kind> {
+    Some(match name {
+        "method" | "နည်းလမ်း" | "path" | "လမ်း" | "query" | "မေးခွန်း" | "body" | "ကိုယ်ထည်" => {
+            Kind::Str
+        }
+        "headers" | "ခေါင်းစီး" | "path_params" | "လမ်းအပိုင်း" | "query_params" | "မေးခွန်းအပိုင်း" => {
+            Kind::Dict
+        }
+        _ => return None,
+    })
+}
+
 /// One round of learning from one instruction.
 fn learn_instruction(
     instruction: &MirInst,
@@ -1306,11 +1357,49 @@ fn learn_instruction(
         MirInst::NewObject { dest, .. } => {
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
         }
-        MirInst::Field { dest, .. } => {
+        // A compiled request answers the library's `request-response` object.
+        // The URL is read here rather than in the generator, so the
+        // interpreter's `E079` sentence and the build's `E177` refusal are
+        // what `akk build` reports, in the same words.
+        MirInst::HttpGet { dest, lib, url, .. } => {
+            if crate::stdlib::resolve_library(lib, &program.libraries) != Some("request") {
+                return Err(unsupported(&format!(
+                    "an HTTP get through \"{}\" (only the \"request\" library answers one)",
+                    lib
+                )));
+            }
+            crate::backend::request_url::check(url)?;
+            changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+        }
+        MirInst::Field {
+            dest, base, field, ..
+        } => {
             // A field read is a dynamic pair whatever the object holds, and a
             // read off a value that is not an object is the interpreter's
-            // run-time `E083`, so no kind is refused here.
-            changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+            // run-time `E083`, so no kind is refused here -- except on the
+            // request object `serve` hands a handler, whose seven fields have
+            // the kinds `rt_server_request` gives them.
+            let request_field = match base {
+                Operand::Var(var) if program.request_params.contains(&(index, *var)) => {
+                    request_field_kind(field)
+                }
+                _ => None,
+            };
+            match request_field {
+                Some(kind) => {
+                    changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+                    // The two parameter dicts and the headers hold text: a
+                    // lookup in one of them answers a string, not a pair.
+                    if kind == Kind::Dict {
+                        changed |= learn_shape(
+                            &Operand::Temp(*dest),
+                            Shape::Dict(Box::new(Shape::Scalar(Kind::Str))),
+                            typed,
+                        )?;
+                    }
+                }
+                None => changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?,
+            }
         }
         MirInst::StoreField { base, .. } => {
             if let Some(kind) = kind_of(base, typed) {
@@ -1947,6 +2036,50 @@ fn learn_instruction(
                 // so a use of the call's value is refused where it is read.
                 "route_get" | "route_post" | "route_put" | "route_delete" | "route_patch"
                 | "route" => {}
+                // `serve` listens on a port until the process ends; its one
+                // argument is a port number.
+                "serve" => {
+                    changed |= learn_operand(&args[0], Kind::Int, typed)?;
+                }
+                // `App`'s window and widgets: a handle is an object, text
+                // is text, coordinates and sizes are numbers, and `run`
+                // answers nothing (like `စောင့်`, a use of its value is
+                // refused where it is read).
+                "screen" => {
+                    changed |= learn_app_number(&args[0], typed)?;
+                    changed |= learn_app_number(&args[1], typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "title" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                }
+                "label" | "button" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                    changed |= learn_app_number(&args[3], typed)?;
+                    // A button's optional callback is the name of a function
+                    // of this program, called by its id when the click
+                    // arrives; a name nothing defines is refused here,
+                    // rather than at the click (`backend::app`).
+                    if name == "button" && args.len() == 5 {
+                        let Operand::Const(Const::Str(callback)) = &args[4] else {
+                            return Err(unsupported(
+                                "a button whose callback is not a function name written as text",
+                            ));
+                        };
+                        if program.index_of(callback).is_none() {
+                            return Err(unsupported(&format!(
+                                "a button whose callback \"{callback}\" is not a function of this program"
+                            )));
+                        }
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "run" | "close" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                }
                 other => return Err(unsupported(&format!("a library call to \"{other}\""))),
             }
         }
@@ -3598,6 +3731,23 @@ fn learn_operand(operand: &Operand, kind: Kind, typed: &mut Typed) -> Result<boo
             "using a function where a {} is needed",
             kind.name()
         ))),
+    }
+}
+
+/// A coordinate or a size: any number. The interpreter takes a
+/// `ကိန်းပြည့်` or a `ဒဿမ` through its own `as_f64`, so a compiled
+/// program takes both too (an int is widened where it is passed).
+fn learn_app_number(operand: &Operand, typed: &mut Typed) -> Result<bool, String> {
+    match operand {
+        Operand::Const(Const::Int(_)) | Operand::Const(Const::Float(_)) => Ok(false),
+        _ => match kind_of(operand, typed) {
+            Some(Kind::Int | Kind::Float) => Ok(false),
+            Some(other) => Err(unsupported(&format!(
+                "an `App` coordinate of a {} (it wants a number)",
+                other.name()
+            ))),
+            None => Err(unsupported("an `App` coordinate whose kind is not settled")),
+        },
     }
 }
 

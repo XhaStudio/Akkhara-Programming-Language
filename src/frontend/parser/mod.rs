@@ -406,6 +406,21 @@ pub(crate) fn split_statements(tokens: &[Token]) -> Vec<(Vec<Token>, usize)> {
     // are neutral, so the level stays open until the switch's own `ပြီး`.
     let mut switch_levels: Vec<i32> = Vec::new();
     for (i, t) in tokens.iter().enumerate() {
+        // A conditional-value declaration (`<name> အတွက် (<cond>) ဖြစ်ရင်
+        // <value>။ ...`) holds several `။` but is one statement: take the
+        // whole chain as one chunk and step `start` past it.
+        if i < start {
+            continue;
+        }
+        if i == start {
+            if let Some(chain) = scan_var_if_chain(&tokens[start..]) {
+                let end = start + chain.end;
+                let line = tokens[start].line;
+                stmts.push((tokens[start..=end].to_vec(), line));
+                start = end + 1;
+                continue;
+            }
+        }
         let was_close = is_close(&t.tok);
         let neutral_terminators = bracket_depth > 0 || !switch_levels.is_empty();
         // A condition terminator written with its own `။` is a guard header,
@@ -712,4 +727,118 @@ mod tests {
         assert!(branches[1].cond.is_some() && branches[1].negate);
         assert!(branches[2].cond.is_none());
     }
+
+    /// `<name> အတွက် (<cond>) ဖြစ်ရင် <value>။ ...` -- a conditional value in a
+    /// variable -- parses in every spelling: the plain, the negated, and the
+    /// else / else-if chains.
+    #[test]
+    fn a_conditional_value_in_a_variable_parses_every_spelling() {
+        let cases = [
+            ("var အတွက် (1 > 0) ဖြစ်ရင် \"a\"။", 1),
+            ("var အတွက် (1 > 0) မဖြစ်ရင် \"a\"။", 1),
+            ("var အတွက် (1 > 0) ဖြစ်ရင် \"a\"။ မဖြစ်ရင် \"b\"။", 2),
+            ("var အတွက် (1 > 0) မဖြစ်ရင် \"a\"။ မဖြစ်ရင် \"b\"။", 2),
+            ("var အတွက် (1 > 0) မဖြစ်ရင် \"a\"။ (2 > 0) ဖြစ်ရင် \"b\"။", 2),
+            ("var အတွက် (1 > 0) ဖြစ်ရင် \"a\"။(2 > 0) ဖြစ်ရင် \"b\"။", 2),
+        ];
+        for (src, count) in cases {
+            let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes"))
+                .unwrap_or_else(|e| panic!("{src} -> {e}"));
+            assert_eq!(stmts.len(), 1, "{src}: one statement");
+            let Stmt::If { branches } = &stmts[0] else {
+                panic!("{src}: not an if chain: {:?}", stmts[0]);
+            };
+            assert_eq!(branches.len(), count, "{src}");
+            for branch in branches {
+                let Stmt::VarDecl { name, .. } = &branch.body[0] else {
+                    panic!("{src}: a branch does not assign: {:?}", branch.body);
+                };
+                assert_eq!(name.to_string(), "var", "{src}");
+            }
+        }
+    }
+
+    /// The chain ends at its last `။`; the statement after it is a statement
+    /// of its own, not another branch.
+    #[test]
+    fn a_conditional_value_does_not_swallow_the_next_statement() {
+        let src = "var အတွက် (1 > 0) ဖြစ်ရင် \"a\"။\n\
+                   \"done\" ကို ဖော်ပြပါ။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        assert_eq!(stmts.len(), 2, "{stmts:?}");
+        assert!(matches!(stmts[1], Stmt::Print { .. }), "{:?}", stmts[1]);
+    }
+
+    /// The `မဖြစ်ရင်` spelling is the branch's own negation, and the branch
+    /// that follows a `။` is an else / else-if of the same chain.
+    #[test]
+    fn a_negated_branch_keeps_its_condition() {
+        let src = "var အတွက် (1 > 0) မဖြစ်ရင် \"a\"။ မဖြစ်ရင် \"b\"။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        let Stmt::If { branches } = &stmts[0] else {
+            panic!("expected an if chain: {:?}", stmts[0]);
+        };
+        assert_eq!(branches.len(), 2);
+        assert!(
+            branches[0].cond.is_some() && branches[0].negate,
+            "မဖြစ်ရင် negates its condition"
+        );
+        assert!(branches[1].cond.is_none(), "the bare မဖြစ်ရင် is the else");
+        assert!(
+            matches!(&branches[0].body[0], Stmt::VarDecl { value: Expr::StrLit(_), .. }),
+            "{:?}",
+            branches[0].body
+        );
+    }
+
+    /// `<arg>, <arg> ကို <fn>။` calls `<fn>` with the arguments written
+    /// before the particle -- the assigning form puts `<var> အတွက်` first.
+    #[test]
+    fn arguments_before_the_particle_call_a_function() {
+        let src = "num က [10, 20]။\n\
+                   value အတွက် num[0], num[1] ကို add။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        let Some(Stmt::FuncCallAssign {
+            name,
+            fn_name,
+            args,
+            ..
+        }) = stmts.last()
+        else {
+            panic!("last statement should be the call: {:?}", stmts.last());
+        };
+        assert_eq!(name, "value");
+        assert_eq!(fn_name, "add");
+        assert_eq!(args.len(), 2);
+    }
+
+    /// The call stands on its own too: `num[0], num[1] ကို add။`, and one
+    /// argument needs no comma.
+    #[test]
+    fn an_argument_first_call_stands_on_its_own() {
+        let src = "num[0], num[1] ကို add။\nnum[0] ကို add။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        let Some(Stmt::FuncCall { name, args, .. }) = stmts.first() else {
+            panic!("first statement should be the call: {:?}", stmts.first());
+        };
+        assert_eq!(name, "add");
+        assert_eq!(args.len(), 2);
+        let Some(Stmt::FuncCall { name, args, .. }) = stmts.last() else {
+            panic!("last statement should be the call: {:?}", stmts.last());
+        };
+        assert_eq!(name, "add");
+        assert_eq!(args.len(), 1);
+    }
+
+    /// The verbs that already end a `... ကို <verb>။` sentence are not
+    /// function names: print and input keep their own statements.
+    #[test]
+    fn the_argument_first_sentence_leaves_print_and_input_alone() {
+        let src = "\"hi\" ကို ဖော်ပြပါ။\n\"hi\" ကို ပြပါ။\n\"name\" ကို မေးပါ။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        assert!(matches!(stmts[0], Stmt::Print { .. }));
+        assert!(matches!(stmts[1], Stmt::Print { .. }));
+        assert!(matches!(stmts[2], Stmt::InputNoAssign { .. }));
+    }
+
 }

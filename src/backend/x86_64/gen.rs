@@ -172,6 +172,15 @@ impl Data {
 /// Compile a whole MIR program into one image.
 pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, String> {
     let typed = analyze(program)?;
+    // The `App` library opens a window through `user32`, so its slice is
+    // Windows only: another target is refused here, with the backend's own
+    // code, rather than linked without a window.
+    let uses_app = crate::backend::app::uses(program);
+    if uses_app && target != Target::WindowsX86_64 {
+        return Err(unsupported(
+            "the `App` library (its window is `user32`'s, so only Windows is in the slice)",
+        ));
+    }
     // The route table is a build-time product: every registration is read and
     // checked here, with the interpreter's own rules and sentences, before a
     // byte is emitted, and the checked table goes into the image. Step 4's
@@ -200,7 +209,12 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         arena,
         arena_size: ARENA_SIZE,
     };
-    let _route_table = crate::backend::routes::emit_table(&mut data, &routes);
+    let route_table = crate::backend::routes::emit_table(&mut data, &routes);
+    // A program that serves gets the loop; one that only registers routes does
+    // not, and its registrations still cost nothing at run time. `Allow` needs
+    // a slot per route, one for `HEAD`, and the count.
+    let serving = program_serves(program);
+    let allow = data.reserve_slots(routes.len() + 2);
     let mut imports = Vec::new();
     // Label names must be unique across the whole image: `finish` resolves a
     // branch to the first label that matches, so a per-function counter would
@@ -319,7 +333,34 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         error_payload,
         str_mode,
         heap,
+        uses_app,
     );
+    if serving {
+        crate::runtime::emit_serve(
+            &mut code,
+            &mut data,
+            crate::runtime::raise::ErrorSlots {
+                prefix: error_prefix,
+                identity: error_identity,
+                payload: error_payload,
+            },
+            route_table,
+            allow,
+        );
+        super::dispatch::emit(
+            &mut code,
+            &mut data,
+            program,
+            &typed,
+            &routes,
+            error_identity,
+        )?;
+    }
+    // The button callbacks, bound by name: `native_app_click` is what the
+    // window procedure calls when the system reports a click.
+    if uses_app {
+        crate::backend::app::emit_click(&mut code, program, &typed, error_identity)?;
+    }
     let (text, data_fixups) = code.finish()?;
     Ok(Image {
         entry: 0,
@@ -329,6 +370,24 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         data_pointers: data.pointers,
         imports,
     })
+}
+
+/// Whether the program calls `serve` anywhere, which is what decides whether
+/// the loop is emitted at all.
+fn program_serves(program: &MirProgram) -> bool {
+    program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.insts)
+        .any(|instruction| {
+            let MirInst::LibCall { lib, func, .. } = instruction else {
+                return false;
+            };
+            crate::stdlib::resolve_library(lib, &program.libraries)
+                .and_then(|canonical| crate::stdlib::native_library_function(canonical, func))
+                .is_some_and(|(name, _)| name == "serve")
+        })
 }
 
 /// One word of a constant JSON tree: a literal, or a data offset the image
@@ -413,7 +472,7 @@ fn json_constant(code: &mut Code, data: &mut Data, value: &crate::stdlib::json::
     }
 }
 
-fn function_label(index: usize) -> String {
+pub(crate) fn function_label(index: usize) -> String {
     format!("fn{index}")
 }
 
@@ -534,6 +593,7 @@ fn dest_of(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Len { dest, .. }
         | MirInst::Items { dest, .. }
         | MirInst::LibCall { dest, .. }
+        | MirInst::HttpGet { dest, .. }
         | MirInst::ErrorMatches { dest, .. } => Some(*dest),
         _ => None,
     }
@@ -791,6 +851,85 @@ impl Gen {
                 return Err(unsupported(&format!(
                     "arithmetic on a {} value",
                     other.name()
+                )))
+            }
+        }
+        Ok(())
+    }
+
+    /// An `App` call: the window handle, the text, the coordinates (as
+    /// doubles, so an int is widened) and the button's build-time id.
+    fn app_call(
+        &mut self,
+        code: &mut Code,
+        data: &mut Data,
+        name: &str,
+        args: &[Operand],
+    ) -> Result<(), String> {
+        match name {
+            "screen" => {
+                self.load_number(code, data, &args[0], XMM0)?;
+                self.load_number(code, data, &args[1], XMM1)?;
+                code.movq_gpr_xmm(RDI, XMM0);
+                code.movq_gpr_xmm(RSI, XMM1);
+                code.call("rt_app_screen");
+            }
+            "title" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RSI, RAX);
+                code.call("rt_app_title");
+            }
+            "run" | "close" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.call(if name == "run" {
+                    "rt_app_run"
+                } else {
+                    "rt_app_close"
+                });
+            }
+            "label" | "button" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RSI, RAX);
+                self.load_number(code, data, &args[2], XMM0)?;
+                self.load_number(code, data, &args[3], XMM1)?;
+                code.movq_gpr_xmm(RDX, XMM0);
+                code.movq_gpr_xmm(RCX, XMM1);
+                if name == "label" {
+                    code.call("rt_app_label");
+                } else {
+                    // The button's id names its callback: `native_app_click`
+                    // compares `100 + the callback's index`, and a button
+                    // with no callback takes `0`, which no branch answers.
+                    let id = match args.get(4) {
+                        Some(Operand::Const(Const::Str(callback))) => {
+                            match self.callees.get(callback.as_str()).copied() {
+                                Some(index) => crate::backend::app::FIRST_BUTTON_ID + index as i32,
+                                None => {
+                                    return Err(unsupported(&format!(
+                                        "a button whose callback \"{callback}\" is not a function of this program"
+                                    )))
+                                }
+                            }
+                        }
+                        Some(_) => {
+                            return Err(unsupported(
+                                "a button whose callback is not written as text",
+                            ))
+                        }
+                        None => 0,
+                    };
+                    code.mov_imm32(R8, id);
+                    code.call("rt_app_button");
+                }
+            }
+            other => {
+                return Err(unsupported(&format!(
+                    "a library call to \"app\" ၏ \"{other}\""
                 )))
             }
         }
@@ -1349,6 +1488,12 @@ impl Gen {
                 code.mov_data_address(RCX, name);
                 code.mov_imm32(RDX, *line as i32);
                 code.call("rt_obj_get");
+                // A field whose kind is settled is that value, not the pair it
+                // arrived as: take its word. A dynamic field keeps the pair, so
+                // its tag travels with it.
+                if matches!(self.kinds.get(dest), Some(kind) if *kind != Kind::Dynamic) {
+                    code.load_ptr_disp32(RAX, RAX, 8);
+                }
                 self.store(code, &Operand::Temp(*dest));
             }
             // The class constructor's own object, before its body fills it.
@@ -1487,6 +1632,14 @@ impl Gen {
                         "a library call to \"{func}\" with {} argument(s)",
                         args.len()
                     )));
+                }
+                // An `App` call reads its own arguments here: a window
+                // handle, text, coordinates (`load_number` widens an int, as
+                // the interpreter's `as_f64` does) and the button's id.
+                if canonical == "app" {
+                    self.app_call(code, data, name, args)?;
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
                 }
                 // A `server` call reads its own arguments: its routines take
                 // them in their own order, with a value's tag beside its word.
@@ -1763,8 +1916,38 @@ impl Gen {
                     | "route" => {
                         code.mov_imm32_zero(RAX, 0);
                     }
+                    // `serve` takes over: the runtime owns the socket, the
+                    // parser and the response, and two generated callbacks name
+                    // the route and the handler that answers it. It returns
+                    // only when the loop cannot start.
+                    "serve" => {
+                        self.load(code, data, &args[0]);
+                        code.mov_rr(RDI, RAX);
+                        code.call("rt_serve");
+                    }
                     other => return Err(unsupported(&format!("a library call to \"{other}\""))),
                 }
+                self.store(code, &Operand::Temp(*dest));
+            }
+            // A request through the `request` library: the address, the
+            // request line and the failure text are all decided here, so the
+            // runtime only sends bytes and reads the answer back. The URL is
+            // checked again rather than trusted: the analyzer passes through
+            // the same `check`, so a refusal cannot be reached twice in
+            // different words.
+            MirInst::HttpGet {
+                dest, url, line, ..
+            } => {
+                let endpoint = crate::backend::request_url::check(url)?;
+                let request = data.intern(&endpoint.request_text());
+                let address = data.blob(&endpoint.sockaddr());
+                let message = data.intern(&endpoint.failure(*line));
+                let identity = data.intern("E080");
+                code.mov_data_address(RDI, request);
+                code.mov_data_address(RSI, address);
+                code.mov_data_address(RDX, message);
+                code.mov_data_address(RCX, identity);
+                code.call("rt_http_get");
                 self.store(code, &Operand::Temp(*dest));
             }
             MirInst::Len { dest, value } => {

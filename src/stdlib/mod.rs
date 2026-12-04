@@ -29,6 +29,14 @@ pub(crate) fn native_library(name: &str) -> Option<&'static str> {
         // serving half is refused function by function (see
         // `native_library_function`), rather than the whole import.
         "server" | "ဆာဗာ" => Some("server"),
+        // The client half of `request`: one GET over `http://`, to a dotted
+        // IPv4 address (`backend::request_url`). `post` is refused function
+        // by function, like the serving half of `server`.
+        "request" => Some("request"),
+        // The GUI library: `user32`'s windows, which a compiled program
+        // opens on Windows only (`x86_64::compile` refuses another target,
+        // rather than linking a window that cannot exist).
+        "App" | "app" => Some("app"),
         _ => None,
     }
 }
@@ -70,8 +78,12 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
         },
         // The value half, and the registrations: a route is a compile-time
         // table entry (`crate::backend::routes`), so it needs no run-time
-        // work and emits no code. `serve` is still absent -- dispatch is step
-        // 4, and a listener with nothing to call would be half a server.
+        // work and emits no code; `serve` hands the process to the loop, which
+        // matches the table and calls the compiled handler (`runtime::serve`).
+        "request" => match func {
+            "ရယူ" | "get" => Some(("get", 1)),
+            _ => None,
+        },
         "server" => match func {
             "reply" | "အဖြေ" => Some(("reply", 2)),
             "header" | "ခေါင်းစီးထည့်" => Some(("header", 3)),
@@ -82,6 +94,20 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
             "delete" | "ဖျက်" => Some(("route_delete", 2)),
             "patch" | "ပြင်ဆင်" => Some(("route_patch", 2)),
             "route" | "လမ်းကြောင်း" => Some(("route", 3)),
+            "serve" | "ဆောင်ရွက်" => Some(("serve", 1)),
+            _ => None,
+        },
+        // The window and the widgets a compiled program can make: the
+        // interpreter's own names, so a build accepts exactly what a run
+        // accepts, and the rest of the library is refused function by
+        // function (`null`) rather than the whole import.
+        "app" => match func {
+            "screen" => Some(("screen", 2)),
+            "title" => Some(("title", 2)),
+            "label" => Some(("label", 4)),
+            "button" => Some(("button", 4)),
+            "run" => Some(("run", 1)),
+            "close" => Some(("close", 1)),
             _ => None,
         },
         _ => None,
@@ -92,7 +118,9 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
 /// above names: `reply` an optional content type, `redirect` an optional
 /// status. The interpreter accepts both forms, and so does a build.
 pub(crate) fn native_library_optional_last(lib: &str, func: &str) -> bool {
-    lib == "server" && matches!(func, "reply" | "အဖြေ" | "redirect" | "ပြန်ညွှန်း")
+    // `button`'s callback is optional, as it is when interpreted.
+    (lib == "server" && matches!(func, "reply" | "အဖြေ" | "redirect" | "ပြန်ညွှန်း"))
+        || (lib == "app" && func == "button")
 }
 
 /// Resolve a library name as written to the canonical native one, which means

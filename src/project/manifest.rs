@@ -12,7 +12,7 @@
 //! entry = "main.akk"          # default: main.akk
 //!
 //! [build]
-//! mode = "bundle"             # bundle | bytecode (default: bundle)
+//! mode = "bytecode"           # the only mode (default: bytecode)
 //! output = "hello"            # default: the package name
 //! out_dir = "build"           # default: build
 //! optimize = true             # default: true
@@ -57,13 +57,6 @@ use crate::project::library::{self, LibraryLoader};
 /// The manifest file's name, at the project root.
 pub const FILE_NAME: &str = "akk.toml";
 
-/// Build modes `[build] mode` accepts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BuildMode {
-    Bundle,
-    Bytecode,
-}
-
 /// `[package]` -- what the project is called and where it starts.
 ///
 /// `version`/`description`/`authors`/`license` are read by `akk build`'s
@@ -88,7 +81,6 @@ pub struct Package {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Build {
-    pub mode: BuildMode,
     /// `output` (default: the package name).
     pub output: String,
     /// `out_dir`, relative to the project root (default: `build`).
@@ -322,18 +314,18 @@ fn parse_package(raw: Option<RawPackage>, root: &Path) -> Result<Package, String
 fn parse_build(raw: Option<RawBuild>, package: &Package) -> Result<Build, String> {
     let raw = raw.unwrap_or_default();
 
-    let mode = match raw.mode.as_deref().unwrap_or("bundle") {
-        // `interpreter` is the long spelling of the default: the built file
-        // carries the source and runs it on the tree-walking interpreter.
-        "bundle" | "interpreter" => BuildMode::Bundle,
-        "bytecode" => BuildMode::Bytecode,
-        other => {
+    // `[build] mode` has one value left: `bytecode`. `bundle` (and its
+    // `interpreter` spelling) embedded the source for the tree-walking
+    // interpreter, and that engine is gone, so the mode is refused while
+    // the manifest loads rather than writing a file nothing can run.
+    if let Some(mode) = raw.mode.as_deref() {
+        if mode != "bytecode" {
             return Err(format!(
-                "E147 akk.toml ၏ [build] mode \"{}\" ကို မသိပါ။ \"ထုပ်ပိုးဖိုင်\" သို့မဟုတ် \"bytecode\" ကို သုံးပါ။",
-                other
-            ))
+                "E147 akk.toml ၏ [build] mode \"{}\" ကို မသိပါ။ interpreter မပါဘဲ \"bytecode\" တစ်ခုတည်းကို သုံးပါ။",
+                mode
+            ));
         }
-    };
+    }
 
     let out_dir = match raw.out_dir {
         Some(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
@@ -348,7 +340,6 @@ fn parse_build(raw: Option<RawBuild>, package: &Package) -> Result<Build, String
     };
 
     Ok(Build {
-        mode,
         output: raw.output.unwrap_or_else(|| package.name.clone()),
         out_dir,
         optimize: raw.optimize.unwrap_or(true),
@@ -601,8 +592,8 @@ mod tests {
         let path = write_manifest("defaults", "");
         let manifest = load(&path).expect("empty manifest");
         assert_eq!(manifest.package.entry, "main.akk");
-        assert_eq!(manifest.build.mode, BuildMode::Bundle);
         assert_eq!(manifest.build.out_dir, PathBuf::from("build"));
+        assert!(manifest.build.optimize);
         assert!(manifest.build.optimize);
         assert!(manifest.run.transcript);
         assert!(manifest.run.warnings);
@@ -618,7 +609,7 @@ mod tests {
             "[package]\nname = \"p\"\ncolour = \"red\"\n\n[build]\nmode = \"bytecode\"\n[build.bundle]\ninclude = [\"assets\"]\n",
         );
         let manifest = load(&path).expect("manifest with an unknown key");
-        assert_eq!(manifest.build.mode, BuildMode::Bytecode);
+        assert!(manifest.build.optimize);
         assert!(
             manifest
                 .warnings

@@ -1,7 +1,7 @@
 //! The instruction set and the on-disk program format.
 
 use super::*;
-use crate::interp::{Key, Value};
+use crate::value::{Key, Value};
 use indexmap::{IndexMap, IndexSet};
 use std::rc::Rc;
 

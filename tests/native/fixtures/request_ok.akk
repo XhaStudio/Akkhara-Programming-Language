@@ -1,0 +1,7 @@
+# A compiled request: the URL is written where the call is, so the address
+# and the request line are built before the program runs. The program is only
+# built, never run: nothing listens on that port.
+နည်းပညာများ request ကို သုံးမည်။
+
+ok သည် request ၏ "http://127.0.0.1:9/a" ဖြစ်၏။
+ok ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

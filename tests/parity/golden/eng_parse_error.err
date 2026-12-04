@@ -1,0 +1,7 @@
+E100 လိုင်း 1 တွင် `<name> :<type> = <value>;` သို့မဟုတ် `pin <name> :<type> = <value>;` ကို မျှော်လင့်ပါသည် (အမျိုးအစားများ — int, float, str, bool)။
+
+line 1| x str = "a";
+                    ↑
+                    |
+                    |
+        :<type> = <value>; လိုအပ်

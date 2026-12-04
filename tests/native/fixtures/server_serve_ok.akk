@@ -1,0 +1,16 @@
+# `serve` ပါသော ပရိုဂရမ်ကို native build က လက်ခံရမည် (အဆင့် 4)။
+# native test က build ကိုသာ စစ်သည် — run လျှင် ရပ်စောင့်နေမည်။
+# TCP အပြုအမူကို `tests/server/nativecheck.py` က စမ်းသည်။
+နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+
+fn greeting(req) {
+    return "မင်္ဂလာပါ";
+}
+
+fn number(req) {
+    return 42;
+}
+
+ဆာဗာ ၏ ရယူ("/hello", "greeting") ကို လုပ်ပါ။
+ဆာဗာ ၏ ရယူ("/users/:id", "number") ကို လုပ်ပါ။
+ဆာဗာ ၏ ဆောင်ရွက်(8799) ကို လုပ်ပါ။

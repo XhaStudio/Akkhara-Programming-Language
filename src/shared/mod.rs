@@ -34,7 +34,7 @@ mod tests {
 
     /// `Sym` and the shared error text live here so that the front end, the
     /// middle end and the backend do not have to depend on the interpreter.
-    /// A path such as `crate::interp::Sym` in any of them would make the
+    /// A path such as `crate::value::Sym` in any of them would make the
     /// interpreter a build-time dependency of code that must run without it.
     #[test]
     fn shared_frontend_middle_end_and_backend_do_not_reach_into_the_interpreter() {

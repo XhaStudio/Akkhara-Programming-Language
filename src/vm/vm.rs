@@ -1,7 +1,7 @@
 //! The stack machine that executes a compiled `Program`.
 
 use super::*;
-use crate::interp::{value_contains, value_eq, Callable, Interpreter, Key, ObjectValue, Value};
+use crate::value::{value_contains, value_eq, Callable, Key, ObjectValue, Value};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -40,7 +40,7 @@ pub(crate) fn mutate_list(
     mut extra: Vec<Value>,
     line: usize,
 ) -> Result<Value, String> {
-    use crate::interp::{eng_builtin_err, index_as_int, seq_slot, sort_items};
+    use crate::value::{eng_builtin_err, index_as_int, seq_slot, sort_items};
     match name {
         "push" | "append" => {
             if extra.len() != 1 {
@@ -111,7 +111,7 @@ pub(crate) fn mutate_list(
             sort_items(items, line, name)?;
             Ok(Value::List(items.clone()))
         }
-        other => Err(crate::interp::lib_fn_unknown_err(other, other, line)),
+        other => Err(crate::value::lib_fn_unknown_err(other, other, line)),
     }
 }
 
@@ -125,7 +125,7 @@ pub(crate) enum CallbackOutcome {
 /// One line of program output, rendered by the interpreter's own `display`,
 /// so a printed dictionary (or list) reads exactly as it does there.
 pub(crate) fn render(value: &Value) -> String {
-    crate::interp::display(value)
+    crate::value::display(value)
 }
 
 pub(crate) fn truthy(value: &Value) -> Result<bool, String> {
@@ -143,7 +143,7 @@ pub(crate) fn bool_operand_vm(value: &Value, line: usize) -> Result<bool, String
         other => Err(format!(
             "E043 လိုင်း {} တွင် {} တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
             line,
-            crate::interp::type_name_mm(other)
+            crate::value::type_name_mm(other)
         )),
     }
 }
@@ -153,7 +153,7 @@ pub(crate) fn bool_operand_vm(value: &Value, line: usize) -> Result<bool, String
 pub(crate) fn missing_callee(name: &str, line: usize, mode: u8) -> String {
     match mode {
         // `... ကို လုပ်ပါ။` falls through to the missing-function error.
-        1 => crate::interp::eng_missing_function_err(line, name),
+        1 => crate::value::eng_missing_function_err(line, name),
         // The eng `name(args);` statement has its own error code.
         2 => format!(
             "E113 လိုင်း {} တွင် \"{}\" သည် အလုပ် သို့မဟုတ် builtin မဟုတ်ပါ။",
@@ -177,12 +177,12 @@ pub(crate) fn reverse_value(value: Value, line: usize) -> Result<Value, String> 
             items.reverse();
             Ok(Value::Tuple(items))
         }
-        other => Err(crate::interp::eng_builtin_err(
+        other => Err(crate::value::eng_builtin_err(
             line,
             "reverse",
             &format!(
                 "စာရင်း သို့မဟုတ် စာသား လိုအပ်ပါသည်၊ {} ရပါသည်",
-                crate::interp::type_name_mm(&other)
+                crate::value::type_name_mm(&other)
             ),
         )),
     }
@@ -225,7 +225,7 @@ pub(crate) fn set_index_vm(
     value: Value,
     line: usize,
 ) -> Result<(), String> {
-    crate::interp::set_index(base, keys, value, line)
+    crate::value::set_index(base, keys, value, line)
 }
 
 /// The stack machine. [`Vm::run`] executes until `Halt`.
@@ -358,7 +358,7 @@ impl<'p> Vm<'p> {
         if self.frames.is_empty() {
             // `return` outside any function is `E108`, exactly as the
             // interpreter reports it.
-            return Err(crate::interp::eng_return_outside_fn_err(line as usize));
+            return Err(crate::value::eng_return_outside_fn_err(line as usize));
         }
         let frame = self.frames.pop().expect("a frame was just checked");
         if !produced {
@@ -391,12 +391,12 @@ impl<'p> Vm<'p> {
                 .into_iter()
                 .map(|c| Value::Str(c.to_string()))
                 .collect()),
-            other => Err(crate::interp::eng_builtin_err(
+            other => Err(crate::value::eng_builtin_err(
                 line,
                 higher_order_name(kind),
                 &format!(
                     "စုစည်းမှု သို့မဟုတ် စာသား လိုအပ်ပါသည်၊ {} ရပါသည်",
-                    crate::interp::type_name_mm(other)
+                    crate::value::type_name_mm(other)
                 ),
             )),
         }
@@ -425,7 +425,7 @@ impl<'p> Vm<'p> {
         let params = func.params.clone();
         let required = func.required;
         if args.len() < required || args.len() > params.len() {
-            return Err(crate::interp::eng_arity_err(
+            return Err(crate::value::eng_arity_err(
                 &name,
                 args.len(),
                 required,
@@ -491,18 +491,11 @@ impl<'p> Vm<'p> {
         };
         let (index, label) = match &*callable {
             Callable::Compiled { index, label } => (*index, label.clone()),
-            other => {
-                return Err(format!(
-                    "E170 လိုင်း {} တွင် \"{}\" ကို bytecode စက် ဖြင့် ခေါ်၍မရပါ။",
-                    line,
-                    other.label()
-                ))
-            }
         };
         // Every callable call wants a value: the interpreter's
         // `invoke_callable` raises `E114` when the body yields none, even
         // for a statement whose result is discarded.
-        let value_err = Some(crate::interp::eng_no_return_err(&label, line as usize));
+        let value_err = Some(crate::value::eng_no_return_err(&label, line as usize));
         // The arm already moved past the call instruction, so the caller
         // resumes exactly where the pc points now.
         let next_pc = self.current_pc();
@@ -517,19 +510,12 @@ impl<'p> Vm<'p> {
     ) -> Result<CallbackOutcome, String> {
         let (index, label) = match kind {
             Callable::Compiled { index, label } => (*index, label.clone()),
-            other => {
-                return Err(format!(
-                    "E170 လိုင်း {} တွင် \"{}\" ကို bytecode စက် ဖြင့် ခေါ်၍မရပါ။",
-                    line,
-                    other.label()
-                ))
-            }
         };
         let func = &self.prog.funcs[index];
         let params = func.params.clone();
         let required = func.required;
         if args.len() < required || args.len() > params.len() {
-            return Err(crate::interp::eng_arity_err(
+            return Err(crate::value::eng_arity_err(
                 &label,
                 args.len(),
                 required,
@@ -549,7 +535,7 @@ impl<'p> Vm<'p> {
             locals: HashMap::new(),
             class: None,
             self_fields: Vec::new(),
-            value_err: Some(crate::interp::eng_no_return_err(&label, line as usize)),
+            value_err: Some(crate::value::eng_no_return_err(&label, line as usize)),
             global: false,
         });
         self.bind_params(&params, args);
@@ -784,7 +770,7 @@ impl<'p> Vm<'p> {
                             other => {
                                 return Err(crate::shared::errors::destructure_not_collection_err(
                                     line as usize,
-                                    crate::interp::type_name_mm(other),
+                                    crate::value::type_name_mm(other),
                                 ))
                             }
                         };
@@ -797,7 +783,7 @@ impl<'p> Vm<'p> {
                         }
                         for (name, item) in names.iter().zip(items.into_iter()) {
                             if self.decls.contains_key(name) {
-                                return Err(crate::interp::eng_const_reassign_err(
+                                return Err(crate::value::eng_const_reassign_err(
                                     name,
                                     line as usize,
                                 ));
@@ -920,7 +906,7 @@ impl<'p> Vm<'p> {
                         if in_place {
                             if let Some(name) = var {
                                 if self.decls.contains_key(&name) {
-                                    return Err(crate::interp::eng_const_reassign_err(
+                                    return Err(crate::value::eng_const_reassign_err(
                                         &name,
                                         line as usize,
                                     ));
@@ -995,13 +981,13 @@ impl<'p> Vm<'p> {
                     }
                     Instr::Read => {
                         let line = self.read_input();
-                        let value = crate::interp::infer_value(line.trim());
+                        let value = crate::value::infer_value(line.trim());
                         self.stack.push(value);
                         self.set_pc(pc + 1);
                     }
                     Instr::ReadTyped(type_name, line) => {
                         let text = self.read_input();
-                        let value = crate::interp::coerce_eng_input(
+                        let value = crate::value::coerce_eng_input(
                             text.trim(),
                             &type_name,
                             line as usize,
@@ -1011,7 +997,7 @@ impl<'p> Vm<'p> {
                     }
                     Instr::Declare(name, type_name, is_const, line) => {
                         let value = self.pop();
-                        let value = crate::interp::check_eng_value(
+                        let value = crate::value::check_eng_value(
                             &name,
                             &type_name,
                             value,
@@ -1026,7 +1012,7 @@ impl<'p> Vm<'p> {
                                     .map(|frame| frame.locals.contains_key(&name))
                                     .unwrap_or(false);
                             if exists {
-                                return Err(crate::interp::eng_pin_redeclare_err(
+                                return Err(crate::value::eng_pin_redeclare_err(
                                     &name,
                                     line as usize,
                                 ));
@@ -1042,7 +1028,7 @@ impl<'p> Vm<'p> {
                             args.push(self.pop());
                         }
                         args.reverse();
-                        let value = Interpreter::builtin_value_result(&name, &args, line as usize)?;
+                        let value = crate::value::builtin_value_result(&name, &args, line as usize)?;
                         self.stack.push(value);
                         self.set_pc(pc + 1);
                     }
@@ -1073,7 +1059,7 @@ impl<'p> Vm<'p> {
                                         self.prog.lib_imports.get(&(frame.func, pc)).copied()
                                     })
                                     .unwrap_or(0);
-                                return Err(crate::interp::lib_cycle_err(&name, line));
+                                return Err(crate::value::lib_cycle_err(&name, line));
                             }
                             self.libs_loading.insert(name.clone());
                             self.set_pc(pc + 1);
@@ -1099,7 +1085,7 @@ impl<'p> Vm<'p> {
                     }
                     Instr::RequireLib(name, line) => {
                         if !self.libs.contains(&name) {
-                            return Err(crate::interp::lib_not_imported_err(&name, line as usize));
+                            return Err(crate::value::lib_not_imported_err(&name, line as usize));
                         }
                         self.set_pc(pc + 1);
                     }
@@ -1109,7 +1095,7 @@ impl<'p> Vm<'p> {
                             args.push(self.pop());
                         }
                         args.reverse();
-                        match crate::interp::lib_value_call(&lib, &fn_name, &args, line as usize)? {
+                        match crate::value::lib_value_call(&lib, &fn_name, &args, line as usize)? {
                             Some(value) => self.stack.push(value),
                             None if err.is_empty() => self.stack.push(Value::Null),
                             None => return Err(err.clone()),
@@ -1129,13 +1115,13 @@ impl<'p> Vm<'p> {
                                 .map(|frame| frame.locals.contains_key(&name))
                                 .unwrap_or(false);
                         if exists {
-                            return Err(crate::interp::eng_pin_redeclare_err(&name, line as usize));
+                            return Err(crate::value::eng_pin_redeclare_err(&name, line as usize));
                         }
                         self.set_pc(pc + 1);
                     }
                     Instr::PinGuard(name, line) => {
                         if self.decls.contains_key(&name) {
-                            return Err(crate::interp::eng_const_reassign_err(
+                            return Err(crate::value::eng_const_reassign_err(
                                 &name,
                                 line as usize,
                             ));
@@ -1156,7 +1142,7 @@ impl<'p> Vm<'p> {
                         self.set_pc(pc + 1);
                     }
                     Instr::ErrorCode => {
-                        let code = crate::interp::extract_error_code(
+                        let code = crate::value::extract_error_code(
                             self.pending_error.as_deref().unwrap_or("E"),
                         );
                         self.stack.push(Value::Str(code));
@@ -1164,7 +1150,7 @@ impl<'p> Vm<'p> {
                     }
                     Instr::Throw(identity, line) => {
                         let payload = self.pop();
-                        return Err(crate::interp::raised_error(
+                        return Err(crate::value::raised_error(
                             line as usize,
                             &identity,
                             &render(&payload),
@@ -1172,14 +1158,14 @@ impl<'p> Vm<'p> {
                     }
                     Instr::ErrorMatches(name) => {
                         let message = self.pending_error.as_deref().unwrap_or("E").to_string();
-                        let matched = crate::interp::error_matches(&message, &name);
+                        let matched = crate::value::error_matches(&message, &name);
                         self.stack.push(Value::Bool(matched));
                         self.set_pc(pc + 1);
                     }
                     Instr::ErrorBind => {
                         let message = self.pending_error.as_deref().unwrap_or("E").to_string();
                         self.stack
-                            .push(Value::Str(crate::interp::error_binding(&message)));
+                            .push(Value::Str(crate::value::error_binding(&message)));
                         self.set_pc(pc + 1);
                     }
                     Instr::ReThrow => {
@@ -1202,16 +1188,16 @@ impl<'p> Vm<'p> {
                         // The lookups only read the VM, so the borrow ends before
                         // the expanded string is pushed back on the stack.
                         let vm: &Vm = self;
-                        let expanded = crate::interp::interpolate_text(
+                        let expanded = crate::value::interpolate_text(
                             &text,
                             line as usize,
                             |name| {
                                 vm.load(name, line as usize).map_err(|_| {
-                                    crate::interp::interpolate_missing_var_err(name, line as usize)
+                                    crate::value::interpolate_missing_var_err(name, line as usize)
                                 })
                             },
                             |field_name, whole| {
-                                crate::interp::self_field_lookup(
+                                crate::value::self_field_lookup(
                                     vm.frames
                                         .last()
                                         .filter(|frame| frame.class.is_some())
@@ -1244,7 +1230,7 @@ impl<'p> Vm<'p> {
                         }
                         keys.reverse();
                         let base = self.pop();
-                        let item = crate::interp::index_value(&base, &keys, line as usize)?;
+                        let item = crate::value::index_value(&base, &keys, line as usize)?;
                         self.stack.push(item);
                         self.set_pc(pc + 1);
                     }
@@ -1349,7 +1335,7 @@ impl<'p> Vm<'p> {
                     }
                     Instr::Field(field, line) => {
                         let target = self.pop();
-                        let value = crate::interp::field_of(&target, &field, line as usize)?;
+                        let value = crate::value::field_of(&target, &field, line as usize)?;
                         self.stack.push(value);
                         self.set_pc(pc + 1);
                     }
@@ -1363,7 +1349,7 @@ impl<'p> Vm<'p> {
                         .or_else(|| self.globals.get(&name).cloned());
                         let value = match bound {
                             Some(target) => {
-                                crate::interp::field_of(&target, &field, line as usize)?
+                                crate::value::field_of(&target, &field, line as usize)?
                             }
                             None => {
                                 return Err(format!(
@@ -1426,12 +1412,12 @@ impl<'p> Vm<'p> {
                         let callable = match callback {
                             Value::Callable(kind) => kind,
                             other => {
-                                return Err(crate::interp::eng_builtin_err(
+                                return Err(crate::value::eng_builtin_err(
                                     line as usize,
                                     higher_order_name(kind),
                                     &format!(
                                         "ပြန်ခေါ် အလုပ်အဖြစ် အလုပ် တစ်ခု လိုအပ်ပါသည်၊ {} ရပါသည်",
-                                        crate::interp::type_name_mm(&other)
+                                        crate::value::type_name_mm(&other)
                                     ),
                                 ))
                             }
@@ -1459,12 +1445,12 @@ impl<'p> Vm<'p> {
                                 Value::Bool(true) => out.push(item),
                                 Value::Bool(false) => {}
                                 other => {
-                                    return Err(crate::interp::eng_builtin_err(
+                                    return Err(crate::value::eng_builtin_err(
                                         line as usize,
                                         higher_order_name(kind),
                                         &format!(
                                             "True သို့မဟုတ် False ပြန်ပေးသော ပြန်ခေါ် အလုပ် လိုအပ်ပါသည်၊ {} ရပါသည်",
-                                            crate::interp::type_name_mm(&other)
+                                            crate::value::type_name_mm(&other)
                                         ),
                                     ))
                                 }
@@ -1480,8 +1466,8 @@ impl<'p> Vm<'p> {
                     Instr::ListArg(name, line) => {
                         if let Some(other) = self.stack.last() {
                             if !matches!(other, Value::List(_)) {
-                                let got = crate::interp::type_name_mm(other);
-                                return Err(crate::interp::eng_builtin_err(
+                                let got = crate::value::type_name_mm(other);
+                                return Err(crate::value::eng_builtin_err(
                                     line as usize,
                                     &name,
                                     &format!("စာရင်း လိုအပ်ပါသည်၊ {} ရပါသည်", got),
@@ -1500,12 +1486,12 @@ impl<'p> Vm<'p> {
                         let mut items = match current {
                             Value::List(items) => items,
                             other => {
-                                return Err(crate::interp::eng_builtin_err(
+                                return Err(crate::value::eng_builtin_err(
                                     line as usize,
                                     &name,
                                     &format!(
                                         "စာရင်း လိုအပ်ပါသည်၊ {} ရပါသည်",
-                                        crate::interp::type_name_mm(&other)
+                                        crate::value::type_name_mm(&other)
                                     ),
                                 ))
                             }

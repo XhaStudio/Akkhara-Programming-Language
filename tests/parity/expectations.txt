@@ -31,11 +31,11 @@ native_range_for	match
 native_strings	match
 raise_uncaught	match
 
-app_errors	refuse	E176	a library import
-app_headless	refuse	E176	a library import
-app_lists	refuse	E176	a library import
+app_errors	refuse	E177	canvas
+app_headless	refuse	E177	E176
+app_lists	refuse	E177	listbox
 app_not_imported	refuse	E177	a library call
-app_run_closed	refuse	E176	a library import
+app_run_closed	match
 collections	refuse	E177	used as a float and as a string
 control_flow	match
 defaults	refuse	E177	the run-time name "seen"
@@ -81,7 +81,7 @@ parse_missing_period	refuse	E002
 parse_syntax_error	refuse	E001
 raise_catch	refuse	E177	a raise whose message is
 remaining_forms	refuse	E177	used as a string and as a int
-request_not_imported	refuse	E176	an HTTP get through "request"
+request_not_imported	refuse	E176	an HTTP send
 runtime_uncaught	refuse	E177	a function call to "nosuchfunction"
 shorthand	refuse	E177	a function call
 switch_forms	match
