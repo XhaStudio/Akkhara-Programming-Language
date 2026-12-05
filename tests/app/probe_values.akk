@@ -1,0 +1,32 @@
+# The value half of the compiled `App` library: a text box, a text area and a
+# checkbox, written and read back, then moved, resized, hidden and shown. The
+# window is closed before `run`, so the queued `WM_CLOSE` ends the loop at
+# once and the program exits without a person touching anything.
+နည်းပညာများ App ကို အသုံးပြုပါ။
+
+w အတွက် App ၏ screen(360, 260) ကို လုပ်ပါ။
+App ၏ title(w, "Akkhara App values") ကို လုပ်ပါ။
+
+name အတွက် App ၏ input(w, 20, 20, 160) ကို လုပ်ပါ။
+notes အတွက် App ၏ textarea(w, 20, 60, 160, 60) ကို လုပ်ပါ။
+ready အတွက် App ၏ checkbox(w, "Ready", 20, 130) ကို လုပ်ပါ။
+
+App ၏ set(name, "Aung") ကို လုပ်ပါ။
+App ၏ set(notes, 42) ကို လုပ်ပါ။
+App ၏ set(ready, မှန်) ကို လုပ်ပါ။
+App ၏ set(ready, မှား) ကို လုပ်ပါ။
+
+App ၏ move(name, 30, 25) ကို လုပ်ပါ။
+App ၏ size(name, 200, 30) ကို လုပ်ပါ။
+App ၏ hide(notes) ကို လုပ်ပါ။
+App ၏ show(notes) ကို လုပ်ပါ။
+App ၏ disable(name) ကို လုပ်ပါ။
+App ၏ enable(name) ကို လုပ်ပါ။
+
+App ၏ get(name) ကို ဖော်ပြပါ။
+App ၏ get(notes) ကို ဖော်ပြပါ။
+App ၏ get(ready) ကို ဖော်ပြပါ။
+
+App ၏ close(w) ကို လုပ်ပါ။
+App ၏ run(w) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။

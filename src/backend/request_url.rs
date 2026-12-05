@@ -84,15 +84,52 @@ impl Endpoint {
             self.url, line
         )
     }
+
+    /// The head of a `POST`, up to the number the body's length is written
+    /// after: the same request line, the library's `Content-Type`, and the
+    /// `Content-Length` label the runtime fills in.
+    pub(crate) fn post_head(&self) -> String {
+        format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ",
+            self.target,
+            self.host()
+        )
+    }
+
+    /// What follows the body's length in a `POST`: the head's end and the
+    /// body's start.
+    pub(crate) fn post_tail(&self) -> &'static str {
+        "\r\nConnection: close\r\n\r\n"
+    }
+
+    /// What a failed `POST` reports: the interpreter's `E081`, without the
+    /// transport wording, like [`Endpoint::failure`].
+    pub(crate) fn post_failure(&self, line: usize) -> String {
+        format!(
+            "E081 request ၏ POST \"{}\" တောင်းဆိုမှု မအောင်မြင်ပါ (လိုင်း {})",
+            self.url, line
+        )
+    }
 }
 
 /// Read the endpoint out of `url`, or answer the refusal: the interpreter's
 /// `E079` sentence for a URL it would not send, the build's `E177` for one
 /// that is reachable but outside what a compiled client can do.
 pub(crate) fn check(url: &str) -> Result<Endpoint, String> {
+    read(url, "get")
+}
+
+/// The `post` spelling of [`check`]: the same URL rules, with the method named
+/// in a refusal.
+pub(crate) fn check_post(url: &str) -> Result<Endpoint, String> {
+    read(url, "post")
+}
+
+fn read(url: &str, method: &str) -> Result<Endpoint, String> {
     crate::stdlib::request::check_url(url)?;
     let Some(rest) = url.strip_prefix("http://") else {
         return Err(unsupported(
+            method,
             "an \"https://\" URL (no TLS stack is linked into a compiled program)",
         ));
     };
@@ -106,20 +143,23 @@ pub(crate) fn check(url: &str) -> Result<Endpoint, String> {
         None => (rest, ""),
     };
     if authority.contains('@') {
-        return Err(unsupported("a URL with a user name or a password"));
+        return Err(unsupported(method, "a URL with a user name or a password"));
     }
     let (host, port) = match authority.rfind(':') {
         Some(at) => (&authority[..at], Some(&authority[at + 1..])),
         None => (authority, None),
     };
-    let address = address(host)?;
+    let address = address(host, method)?;
     let port = match port {
         None | Some("") => HTTP_PORT,
         Some(digits) => digits.parse::<u16>().map_err(|_| {
-            unsupported(&format!(
-                "the port \"{}\" (it has to be a number below 65536)",
-                digits
-            ))
+            unsupported(
+                method,
+                &format!(
+                    "the port \"{}\" (it has to be a number below 65536)",
+                    digits
+                ),
+            )
         })?,
     };
     let target = match target {
@@ -139,7 +179,7 @@ pub(crate) fn check(url: &str) -> Result<Endpoint, String> {
 
 /// A dotted IPv4 address's four bytes, or `E177` for anything that would
 /// need a resolver.
-fn address(host: &str) -> Result<[u8; 4], String> {
+fn address(host: &str, method: &str) -> Result<[u8; 4], String> {
     let parts: Vec<&str> = host.split('.').collect();
     if parts.len() == 4 {
         let mut bytes = [0u8; 4];
@@ -155,14 +195,17 @@ fn address(host: &str) -> Result<[u8; 4], String> {
             }
         }
     }
-    Err(unsupported(&format!(
-        "the host \"{}\" (a compiled program has no DNS resolver, so the URL has to name a dotted IPv4 address such as 127.0.0.1)",
-        host
-    )))
+    Err(unsupported(
+        method,
+        &format!(
+            "the host \"{}\" (a compiled program has no DNS resolver, so the URL has to name a dotted IPv4 address such as 127.0.0.1)",
+            host
+        ),
+    ))
 }
 
-fn unsupported(what: &str) -> String {
-    crate::shared::errors::native_unsupported(&format!("an HTTP get to {}", what))
+fn unsupported(method: &str, what: &str) -> String {
+    crate::shared::errors::native_unsupported(&format!("an HTTP {} to {}", method, what))
 }
 
 #[cfg(test)]
@@ -239,6 +282,42 @@ mod tests {
         );
         let refused = check("ftp://127.0.0.1/a").expect_err("no client for that scheme");
         assert!(refused.starts_with("E079"), "{}", refused);
+    }
+
+    #[test]
+    fn a_post_head_names_the_content_type_and_leaves_the_length_open() {
+        assert_eq!(
+            endpoint("http://127.0.0.1:8795/a").post_head(),
+            "POST /a HTTP/1.1\r\nHost: 127.0.0.1:8795\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "
+        );
+        assert_eq!(
+            endpoint("http://127.0.0.1/a").post_tail(),
+            "\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn the_post_spelling_checks_the_same_url_and_names_post() {
+        let refused = check_post("http://localhost/a").expect_err("no resolver");
+        assert!(refused.starts_with("E177"), "{}", refused);
+        assert!(refused.contains("an HTTP post"), "{}", refused);
+        assert!(check_post("https://127.0.0.1/a")
+            .expect_err("https needs TLS")
+            .contains("TLS"));
+        assert_eq!(
+            check_post("http://127.0.0.1:8795/a?x=1")
+                .expect("one endpoint")
+                .target,
+            "/a?x=1"
+        );
+    }
+
+    #[test]
+    fn a_post_failure_is_the_librarys_e081() {
+        assert_eq!(
+            endpoint("http://127.0.0.1/a").post_failure(3),
+            "E081 request ၏ POST \"http://127.0.0.1/a\" တောင်းဆိုမှု မအောင်မြင်ပါ (လိုင်း 3)"
+        );
     }
 
     #[test]

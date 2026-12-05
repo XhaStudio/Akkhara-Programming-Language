@@ -244,6 +244,12 @@ Language keywords the lexer also peels off when fused to a word:
 Response fields: `အခြေအနေကုဒ်` (status code), `အကြောင်းအရာ` (body),
 `အောင်မြင်မှု` (success boolean).
 
+Native backend (`akk build`): `get` and `post` both compile, for `http://` with
+a numeric IPv4 host, and the URL must be written where the call is. `https://`,
+a host name and a run-time URL are refused with `E177` (the backend has no TLS
+stack and no DNS resolver); a failed request raises `E080` for `get` and `E081`
+for `post`.
+
 ### `ကျပန်း` — random
 
 | Myanmar               | English        | Arguments      | Result             |

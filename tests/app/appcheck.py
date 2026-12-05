@@ -158,6 +158,60 @@ class Probe:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+def values_check(binary):
+    """Build and run the value probe: text, numbers, a checkbox, geometry.
+
+    No window has to be found or clicked here. The probe writes and reads its
+    own widgets, closes the window before `run`, and prints the three values
+    and `done`; the queued `WM_CLOSE` ends the loop at once. The expected
+    lines are what `src/runtime/app.rs` writes: text as it stands, an int
+    written as its digits, and a checkbox as `True`/`False`.
+    """
+    folder = tempfile.mkdtemp(prefix="akk-appvalues-")
+    failures = []
+    try:
+        source = os.path.join(folder, "probe_values.akk")
+        shutil.copyfile(os.path.join(HERE, "probe_values.akk"), source)
+        built = subprocess.run(
+            [binary, "build", source],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if built.returncode != 0:
+            return [
+                "`akk build probe_values.akk` failed:\n%s"
+                % (built.stderr or built.stdout)
+            ]
+        executable = os.path.splitext(source)[0]
+        if os.path.exists(executable + ".exe"):
+            executable += ".exe"
+        ran = subprocess.run(
+            [executable],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        lines = ran.stdout.splitlines()
+        expected = ["Aung", "42", "False", "done"]
+        if lines != expected:
+            failures.append("stdout %r, expected %r" % (lines, expected))
+        if ran.returncode != 0:
+            failures.append("the value probe exited %d" % ran.returncode)
+        if ran.stderr:
+            failures.append("stderr %r, expected nothing" % (ran.stderr,))
+    except subprocess.TimeoutExpired:
+        failures.append("the value probe did not exit")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return failures
+
+
 def run():
     if os.name != "nt":
         sys.exit(
@@ -221,6 +275,8 @@ def run():
             failures.append("stderr %r, expected nothing" % (probe.errors,))
     finally:
         probe.stop()
+
+    failures.extend(values_check(akk_binary()))
 
     if failures:
         print("appcheck: %d check(s) failed:" % len(failures))

@@ -41,7 +41,7 @@ use crate::backend::x86_64::encode::*;
 use crate::backend::x86_64::{Code, Data, Import};
 use crate::runtime::print::call_import;
 use crate::runtime::serve::TAG_RAISED;
-use crate::runtime::value::{TAG_INT, TAG_STR};
+use crate::runtime::value::{TAG_BOOL, TAG_FLOAT, TAG_INT, TAG_OBJECT, TAG_STR};
 use crate::runtime::Target;
 
 /// The class `rt_app_screen` registers: a compiled program owns one window
@@ -90,16 +90,59 @@ const MAX_WIDTH: i32 = 8000;
 const MIN_HEIGHT: i32 = 80;
 const MAX_HEIGHT: i32 = 8000;
 
+/// How many widgets one program may make: the record table's length.
+const MAX_WIDGETS: usize = 64;
+
+/// The edit controls' height, and the checkbox's.
+const INPUT_HEIGHT: i32 = 26;
+const CHECKBOX_HEIGHT: i32 = 24;
+
+/// `BS_AUTOCHECKBOX`, `WS_BORDER`, `WS_VSCROLL`, `ES_MULTILINE`,
+/// `ES_AUTOVSCROLL` and `ES_AUTOHSCROLL`, all as Windows numbers them.
+const BS_AUTOCHECKBOX: i32 = 0x0000_0003;
+const WS_BORDER: i32 = 0x0080_0000;
+const WS_VSCROLL: i32 = 0x0020_0000;
+const ES_MULTILINE: i32 = 0x0000_0004;
+const ES_AUTOVSCROLL: i32 = 0x0000_0040;
+const ES_AUTOHSCROLL: i32 = 0x0000_0080;
+/// The style each kind is created with: the same `WS_CHILD | WS_VISIBLE` a
+/// label and a button already had, plus what the control itself needs.
+const LABEL_STYLE: i32 = WS_CHILD_VISIBLE;
+const BUTTON_STYLE: i32 = WS_CHILD_VISIBLE;
+const CHECKBOX_STYLE: i32 = WS_CHILD_VISIBLE | BS_AUTOCHECKBOX;
+const INPUT_STYLE: i32 = WS_CHILD_VISIBLE | WS_BORDER | ES_AUTOHSCROLL;
+const TEXTAREA_STYLE: i32 =
+    WS_CHILD_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
+/// `BM_GETCHECK` / `BM_SETCHECK`, and the `SetWindowPos` flags that move a
+/// control without resizing it and resize it without moving it.
+const BM_GETCHECK: i32 = 0x00F0;
+const BM_SETCHECK: i32 = 0x00F1;
+const SWP_NOSIZE: i32 = 0x0001;
+const SWP_NOMOVE: i32 = 0x0002;
+const SWP_NOZORDER: i32 = 0x0004;
+const SWP_NOACTIVATE: i32 = 0x0010;
+
+/// What a handle that no widget owns reports.
+const MISSING_HANDLE: &str = "E121 App handle ကို ရှာမတွေ့ပါ။\n";
+/// A checkbox's `set` takes `True` or `False` only.
+const CHECKBOX_BOOL: &str =
+    "E122 \"checkbox\" widget သည် \"set\" ကို မထောက်ပံ့ပါ။ True သို့မဟုတ် False လိုအပ်ပါသည်။\n";
+
 /// The loader-filled slots: `kernel32.dll` contributes the module handle and
 /// the text conversion, `user32.dll` the window class, the window, the loop
 /// and the messages.
 pub(crate) struct AppApi {
     pub(crate) module: u32,
     pub(crate) to_wide: u32,
+    pub(crate) from_wide: u32,
     pub(crate) register: u32,
     pub(crate) create: u32,
     pub(crate) show: u32,
     pub(crate) set_text: u32,
+    pub(crate) get_text: u32,
+    pub(crate) send_message: u32,
+    pub(crate) set_position: u32,
+    pub(crate) enable_window: u32,
     pub(crate) get_message: u32,
     pub(crate) translate: u32,
     pub(crate) dispatch: u32,
@@ -134,6 +177,18 @@ pub(crate) fn declare_imports(
         name: "MultiByteToWideChar",
         slot: to_wide,
     });
+    let from_wide = data.reserve_slot();
+    imports.push(Import {
+        dll: "kernel32.dll",
+        name: "WideCharToMultiByte",
+        slot: from_wide,
+    });
+    let from_wide = data.reserve_slot();
+    imports.push(Import {
+        dll: "kernel32.dll",
+        name: "WideCharToMultiByte",
+        slot: from_wide,
+    });
     let mut user32 = |name: &'static str| {
         let slot = data.reserve_slot();
         imports.push(Import {
@@ -146,10 +201,15 @@ pub(crate) fn declare_imports(
     Some(AppApi {
         module,
         to_wide,
+        from_wide,
         register: user32("RegisterClassExW"),
         create: user32("CreateWindowExW"),
         show: user32("ShowWindow"),
         set_text: user32("SetWindowTextW"),
+        get_text: user32("GetWindowTextW"),
+        send_message: user32("SendMessageW"),
+        set_position: user32("SetWindowPos"),
+        enable_window: user32("EnableWindow"),
         get_message: user32("GetMessageW"),
         translate: user32("TranslateMessage"),
         dispatch: user32("DispatchMessageW"),
@@ -170,12 +230,21 @@ struct Ids {
     widget: u32,
     label: u32,
     button: u32,
+    input: u32,
+    textarea: u32,
+    checkbox: u32,
+    empty: u32,
     class_name: u32,
     default_title: u32,
     static_class: u32,
     button_class: u32,
+    edit_class: u32,
     second_window: u32,
     window_failed: u32,
+    missing: u32,
+    checkbox_bool: u32,
+    /// One 56-byte record a widget: `{ id, hwnd, kind, x, y, w, h }`.
+    records: u32,
     /// The window's `HWND`, or 0 before one exists: one window per program.
     hwnd: u32,
     /// How many widgets the program has made, so each handle has its own id.
@@ -198,12 +267,20 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, api: AppApi) {
         widget: data.intern("widget"),
         label: data.intern("label"),
         button: data.intern("button"),
+        input: data.intern("input"),
+        textarea: data.intern("textarea"),
+        checkbox: data.intern("checkbox"),
+        empty: data.intern(""),
         class_name: data.blob(&wide(WINDOW_CLASS)),
         default_title: data.blob(&wide(DEFAULT_TITLE)),
         static_class: data.blob(&wide("STATIC")),
         button_class: data.blob(&wide("BUTTON")),
+        edit_class: data.blob(&wide("EDIT")),
         second_window: data.intern(SECOND_WINDOW),
         window_failed: data.intern(WINDOW_FAILED),
+        missing: data.intern(MISSING_HANDLE),
+        checkbox_bool: data.intern(CHECKBOX_BOOL),
+        records: data.reserve_arena(56 * MAX_WIDGETS),
         hwnd: data.reserve_slot(),
         count: data.reserve_slot(),
         wndclass: data.reserve_arena(WNDCLASS_SIZE),
@@ -212,26 +289,14 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, api: AppApi) {
     emit_utf16(code, &api);
     emit_screen(code, &api, &ids);
     emit_title(code, &api, &ids);
-    widget(
-        code,
-        &api,
-        &ids,
-        "label",
-        ids.static_class,
-        ids.label,
-        None,
-        false,
-    );
-    widget(
-        code,
-        &api,
-        &ids,
-        "button",
-        ids.button_class,
-        ids.button,
-        Some(BUTTON_WIDTH),
-        true,
-    );
+    emit_widget(code, &api, &ids);
+    emit_lookup(code, &ids);
+    emit_get(code, &api, &ids);
+    emit_set(code, &api, &ids);
+    emit_move(code, &api, &ids);
+    emit_size(code, &api, &ids);
+    emit_show(code, &api, &ids);
+    emit_enable(code, &api, &ids);
     emit_run(code, &api, &ids);
     emit_close(code, &api, &ids);
     emit_wndproc(code, &api, &ids);
@@ -430,123 +495,548 @@ fn emit_title(code: &mut Code, api: &AppApi, ids: &Ids) {
     code.ret();
 }
 
-/// The shared body of `rt_app_label` and `rt_app_button`: create the
-/// control, then its `App-widget` handle. Slots: -8 text, -16 x, -24 y
-/// (as doubles), -32 the wide block, -40 x, -48 y (as pixels), -56 width,
-/// -64 the module handle, -72 the control, -80 the widget's id, -88 the
-/// handle object, -104 the button's id argument.
-fn widget(
-    code: &mut Code,
-    api: &AppApi,
-    ids: &Ids,
-    name: &str,
-    control: u32,
-    kind: u32,
-    width: Option<i32>,
-    with_id: bool,
-) {
-    let created = format!("app_{name}_created");
-    code.label(&format!("rt_app_{name}"));
+/// `rt_app_widget`: one routine for every kind of control. `rdi` is the
+/// window handle, `rsi` the kind (1 label, 2 button, 3 input, 4 textarea,
+/// 5 checkbox), `rdx` the caption's descriptor or 0, `rcx`/`r8` the `x`/`y`
+/// bits of their doubles, `r9` the width bits (0 asks for the caption's own
+/// width), `r10` the height bits (0 asks for the kind's own) and `r11` a
+/// button's build-time callback id. It creates the control with the class
+/// and style that kind needs, records its geometry for `move`/`size`, and
+/// answers the interpreter's `App-widget` handle.
+fn emit_widget(code: &mut Code, api: &AppApi, ids: &Ids) {
+    code.label("rt_app_widget");
     code.push(RBP);
     code.mov_rbp_rsp();
-    code.sub_rsp(208);
+    // -8 kind, -16 caption, -24 x bits, -32 y bits, -40 width bits,
+    // -48 height bits, -56 button id, -64 wide block, -72 x, -80 y, -88 w,
+    // -96 h (pixels), -104 class, -112 style, -120 module, -128 widget id,
+    // -136 control, -144 record, -152 handle.
+    code.sub_rsp(224);
     code.store(-8, RSI);
     code.store(-16, RDX);
     code.store(-24, RCX);
-    if with_id {
-        code.store(-104, R8);
-    }
-    code.mov_rr(RDI, RSI);
+    code.store(-32, R8);
+    code.store(-40, R9);
+    code.store(-48, R10);
+    code.store(-56, R11);
+    // The caption, converted once for both the control and its width.
+    code.load(RAX, -16);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "app_widget_no_text");
+    code.mov_rr(RDI, RAX);
     code.call("rt_app_utf16");
-    code.store(-32, RAX);
-    pixels(code, -16, -40, -32000, 32000, &format!("app_{name}_x"));
-    pixels(code, -24, -48, -32000, 32000, &format!("app_{name}_y"));
-    match width {
-        Some(width) => {
-            code.mov_imm32(RAX, width);
-            code.store(-56, RAX);
-        }
-        None => {
-            // A label is as wide as its text, one padding each side.
-            code.load(RAX, -32);
-            code.load_ptr(RAX, RAX);
-            code.shl_imm(RAX, 3);
-            code.add_imm32(RAX, LABEL_PADDING);
-            code.store(-56, RAX);
-        }
-    }
+    code.store(-64, RAX);
+    code.label("app_widget_no_text");
+    pixels(code, -24, -72, -32000, 32000, "app_widget_x");
+    pixels(code, -32, -80, -32000, 32000, "app_widget_y");
+    // A width of zero is the caption's own: eight pixels a UTF-16 unit, plus
+    // the padding a label or a checkbox needs.
+    code.load(RAX, -40);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "app_widget_width_auto");
+    pixels(code, -40, -88, 0, 8000, "app_widget_w");
+    code.jmp("app_widget_width_done");
+    code.label("app_widget_width_auto");
+    code.mov_imm32(RCX, LABEL_PADDING);
+    code.load(RAX, -8);
+    code.cmp_imm32(RAX, 5);
+    code.jcc(CC_NE, "app_widget_padding");
+    code.mov_imm32(RCX, 30);
+    code.label("app_widget_padding");
+    code.load(RAX, -64);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "app_widget_width_zero");
+    code.load_ptr(RAX, RAX);
+    code.shl_imm(RAX, 3);
+    code.add_rr(RAX, RCX);
+    code.store(-88, RAX);
+    code.jmp("app_widget_width_done");
+    code.label("app_widget_width_zero");
+    code.xor_rr(RAX, RAX);
+    code.store(-88, RAX);
+    code.label("app_widget_width_done");
+    // The height, from the call or from the kind.
+    code.load(RAX, -48);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "app_widget_height_auto");
+    pixels(code, -48, -96, 0, 8000, "app_widget_h");
+    code.jmp("app_widget_height_done");
+    code.label("app_widget_height_auto");
+    code.load(RAX, -8);
+    code.mov_imm32(RCX, LABEL_HEIGHT);
+    code.cmp_imm32(RAX, 2);
+    code.jcc(CC_NE, "app_widget_h_not_button");
+    code.mov_imm32(RCX, BUTTON_HEIGHT);
+    code.jmp("app_widget_h_store");
+    code.label("app_widget_h_not_button");
+    code.cmp_imm32(RAX, 3);
+    code.jcc(CC_NE, "app_widget_h_not_input");
+    code.mov_imm32(RCX, INPUT_HEIGHT);
+    code.jmp("app_widget_h_store");
+    code.label("app_widget_h_not_input");
+    code.cmp_imm32(RAX, 5);
+    code.jcc(CC_NE, "app_widget_h_store");
+    code.mov_imm32(RCX, CHECKBOX_HEIGHT);
+    code.label("app_widget_h_store");
+    code.store(-96, RCX);
+    code.label("app_widget_height_done");
+    // The class and the style that kind needs.
+    code.load(RAX, -8);
+    code.mov_data_address(R10, ids.static_class);
+    code.mov_imm32(R11, LABEL_STYLE);
+    code.cmp_imm32(RAX, 1);
+    code.jcc(CC_E, "app_widget_style_ready");
+    code.mov_data_address(R10, ids.button_class);
+    code.mov_imm32(R11, BUTTON_STYLE);
+    code.cmp_imm32(RAX, 2);
+    code.jcc(CC_E, "app_widget_style_ready");
+    code.mov_imm32(R11, CHECKBOX_STYLE);
+    code.cmp_imm32(RAX, 5);
+    code.jcc(CC_E, "app_widget_style_ready");
+    code.mov_data_address(R10, ids.edit_class);
+    code.mov_imm32(R11, INPUT_STYLE);
+    code.cmp_imm32(RAX, 3);
+    code.jcc(CC_E, "app_widget_style_ready");
+    code.mov_imm32(R11, TEXTAREA_STYLE);
+    code.label("app_widget_style_ready");
+    code.store(-104, R10);
+    code.store(-112, R11);
     code.xor_rr(RCX, RCX);
     call_import(code, api.module);
-    code.store(-64, RAX);
-    // The widget's own id: the count plus two (the window has one).
+    code.store(-120, RAX);
+    // The handle's own id: the count plus two (the window is one).
     code.mov_data_address(RCX, ids.count);
     code.load_ptr(RAX, RCX);
     code.add_imm32(RAX, 2);
-    code.store(-80, RAX);
+    code.store(-128, RAX);
     code.add_imm32(RAX, 1);
     code.store_ptr(RCX, RAX);
-    // `CreateWindowExW(0, class, text, WS_CHILD | WS_VISIBLE, x, y, width,
-    // height, parent, id, instance, 0)`.
+    // `CreateWindowExW(0, class, text, style, x, y, w, h, parent, id,
+    // instance, 0)`; a button's id is its callback's, every other control's
+    // is zero.
     code.xor_rr(RCX, RCX);
-    code.mov_data_address(RDX, control);
-    code.load(R8, -32);
-    code.add_imm32(R8, 8);
-    code.mov_imm32(R9, WS_CHILD_VISIBLE);
-    code.load(RAX, -40);
+    code.load(RDX, -104);
+    code.load(RAX, -64);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "app_widget_text_ready");
+    code.add_imm32(RAX, 8);
+    code.label("app_widget_text_ready");
+    code.mov_rr(R8, RAX);
+    code.load(R9, -112);
+    code.load(RAX, -72);
     code.store_rsp(0x20, RAX);
-    code.load(RAX, -48);
+    code.load(RAX, -80);
     code.store_rsp(0x28, RAX);
-    code.load(RAX, -56);
+    code.load(RAX, -88);
     code.store_rsp(0x30, RAX);
-    code.mov_imm32(
-        RAX,
-        if width.is_some() {
-            BUTTON_HEIGHT
-        } else {
-            LABEL_HEIGHT
-        },
-    );
+    code.load(RAX, -96);
     code.store_rsp(0x38, RAX);
     code.mov_data_address(RAX, ids.hwnd);
     code.load_ptr(RAX, RAX);
     code.store_rsp(0x40, RAX);
-    if with_id {
-        code.load(RAX, -104);
-    } else {
-        code.xor_rr(RAX, RAX);
-    }
+    code.load(RAX, -8);
+    code.cmp_imm32(RAX, 2);
+    code.jcc(CC_NE, "app_widget_no_id");
+    code.load(RAX, -56);
+    code.jmp("app_widget_id_ready");
+    code.label("app_widget_no_id");
+    code.xor_rr(RAX, RAX);
+    code.label("app_widget_id_ready");
     code.store_rsp(0x48, RAX);
-    code.load(RAX, -64);
+    code.load(RAX, -120);
     code.store_rsp(0x50, RAX);
     code.mov_imm32_zero(RAX, 0);
     code.store_rsp(0x58, RAX);
     call_import(code, api.create);
     code.test_rr(RAX, RAX);
-    code.jcc(CC_NE, &created);
+    code.jcc(CC_NE, "app_widget_created");
     code.mov_data_address(RDI, ids.window_failed);
     code.call("rt_app_fail");
-    code.label(&created);
-    code.store(-72, RAX);
-    // The handle: `{id, class: "widget", kind}`.
+    code.label("app_widget_created");
+    code.store(-136, RAX);
+    // The record `move`/`size`/`show` read back.
+    code.load(RAX, -128);
+    code.sub_imm32(RAX, 2);
+    code.mov_imm32(RDX, 56);
+    code.imul_rr(RAX, RDX);
+    code.mov_data_address(RCX, ids.records);
+    code.add_rr(RAX, RCX);
+    code.store(-144, RAX);
+    code.load(RCX, -128);
+    code.store_ptr(RAX, RCX);
+    code.load(RCX, -136);
+    code.store_ptr_disp32(RAX, 8, RCX);
+    code.load(RCX, -8);
+    code.store_ptr_disp32(RAX, 16, RCX);
+    code.load(RCX, -72);
+    code.store_ptr_disp32(RAX, 24, RCX);
+    code.load(RCX, -80);
+    code.store_ptr_disp32(RAX, 32, RCX);
+    code.load(RCX, -88);
+    code.store_ptr_disp32(RAX, 40, RCX);
+    code.load(RCX, -96);
+    code.store_ptr_disp32(RAX, 48, RCX);
+    // The handle itself.
     code.mov_data_address(RDI, ids.widget_class);
     code.call("rt_obj_new");
-    code.store(-88, RAX);
+    code.store(-152, RAX);
     code.mov_rr(RDI, RAX);
     code.mov_data_address(RSI, ids.id_field);
     code.mov_imm32(RDX, TAG_INT as i32);
-    code.load(RCX, -80);
+    code.load(RCX, -128);
     code.call("rt_obj_set");
-    code.load(RDI, -88);
+    code.load(RDI, -152);
     code.mov_data_address(RSI, ids.class_field);
     code.mov_imm32(RDX, TAG_STR as i32);
     code.mov_data_address(RCX, ids.widget);
     code.call("rt_obj_set");
-    code.load(RDI, -88);
+    code.mov_data_address(RCX, ids.label);
+    code.load(RAX, -8);
+    code.cmp_imm32(RAX, 1);
+    code.jcc(CC_E, "app_widget_kind_ready");
+    code.mov_data_address(RCX, ids.button);
+    code.cmp_imm32(RAX, 2);
+    code.jcc(CC_E, "app_widget_kind_ready");
+    code.mov_data_address(RCX, ids.input);
+    code.cmp_imm32(RAX, 3);
+    code.jcc(CC_E, "app_widget_kind_ready");
+    code.mov_data_address(RCX, ids.textarea);
+    code.cmp_imm32(RAX, 4);
+    code.jcc(CC_E, "app_widget_kind_ready");
+    code.mov_data_address(RCX, ids.checkbox);
+    code.label("app_widget_kind_ready");
+    code.load(RDI, -152);
     code.mov_data_address(RSI, ids.kind_field);
     code.mov_imm32(RDX, TAG_STR as i32);
-    code.mov_data_address(RCX, kind);
     code.call("rt_obj_set");
-    code.load(RAX, -88);
+    code.load(RAX, -152);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_lookup`: `rdi` a widget handle, `rax` its record; a handle no
+/// record holds prints `E121` and exits 1.
+fn emit_lookup(code: &mut Code, ids: &Ids) {
+    code.label("rt_app_lookup");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(64);
+    code.store(-8, RDI);
+    code.mov_rr(RAX, RDI);
+    code.mov_imm32(RSI, TAG_OBJECT as i32);
+    code.mov_data_address(RCX, ids.id_field);
+    code.xor_rr(RDX, RDX);
+    code.call("rt_obj_get");
+    code.load_ptr_disp32(RAX, RAX, 8);
+    code.store(-16, RAX);
+    code.mov_data_address(R10, ids.records);
+    code.mov_data_address(R11, ids.count);
+    code.load_ptr(R11, R11);
+    code.xor_rr(RCX, RCX);
+    code.label("app_lookup_loop");
+    code.cmp_rr(RCX, R11);
+    code.jcc(CC_AE, "app_lookup_missing");
+    code.mov_rr(RAX, RCX);
+    code.mov_imm32(RDX, 56);
+    code.imul_rr(RAX, RDX);
+    code.add_rr(RAX, R10);
+    code.load_ptr(RDX, RAX);
+    code.load(R9, -16);
+    code.cmp_rr(RDX, R9);
+    code.jcc(CC_E, "app_lookup_found");
+    code.inc(RCX);
+    code.jmp("app_lookup_loop");
+    code.label("app_lookup_missing");
+    code.mov_data_address(RDI, ids.missing);
+    code.call("rt_app_fail");
+    code.label("app_lookup_found");
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_get`: `rdi` a widget handle, `rax` a fresh `{tag, word}` pair --
+/// the text a label, button, input or textarea holds, or a checkbox's bool.
+fn emit_get(code: &mut Code, api: &AppApi, ids: &Ids) {
+    code.label("rt_app_get");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 handle, -16 record, -24 hwnd, -32 kind, -40 the check state or the
+    // unit count, -48 a pair, -56 the scratch block, -64 units, -72 bytes,
+    // -80 the descriptor, -88 the text, -96 the pair built last.
+    code.sub_rsp(256);
+    code.store(-8, RDI);
+    code.call("rt_app_lookup");
+    code.store(-16, RAX);
+    code.load_ptr_disp32(RCX, RAX, 8);
+    code.store(-24, RCX);
+    code.load_ptr_disp32(RCX, RAX, 16);
+    code.store(-32, RCX);
+    code.cmp_imm32(RCX, 5);
+    code.jcc(CC_NE, "app_get_text");
+    // A checkbox: `BM_GETCHECK` answers 0 or 1.
+    code.load(RCX, -24);
+    code.mov_imm32(RDX, BM_GETCHECK);
+    code.xor_rr(R8, R8);
+    code.xor_rr(R9, R9);
+    call_import(code, api.send_message);
+    code.store(-40, RAX);
+    code.mov_imm32(RDI, 16);
+    code.call("rt_alloc");
+    code.store(-48, RAX);
+    code.mov_imm32(RCX, TAG_BOOL as i32);
+    code.store_ptr(RAX, RCX);
+    code.load(RCX, -40);
+    code.store_ptr_disp32(RAX, 8, RCX);
+    code.load(RAX, -48);
+    code.leave();
+    code.ret();
+    code.label("app_get_text");
+    // 4 KiB of UTF-16 and 8 KiB of UTF-8 in one scratch block.
+    code.mov_imm32(RDI, 16384);
+    code.call("rt_alloc");
+    code.store(-56, RAX);
+    code.load(RCX, -24);
+    code.mov_rr(RDX, RAX);
+    code.mov_imm32(R8, 4096);
+    call_import(code, api.get_text);
+    code.store(-64, RAX);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_LE, "app_get_empty");
+    // `WideCharToMultiByte(CP_UTF8, 0, wide, units, dest, 8191, 0, 0)`.
+    code.mov_imm32(RCX, CP_UTF8);
+    code.xor_rr(RDX, RDX);
+    code.load(R8, -56);
+    code.load(R9, -64);
+    code.load(RAX, -56);
+    code.add_imm32(RAX, 8192);
+    code.store_rsp(0x20, RAX);
+    code.mov_imm32(RAX, 8191);
+    code.store_rsp(0x28, RAX);
+    code.xor_rr(RAX, RAX);
+    code.store_rsp(0x30, RAX);
+    code.store_rsp(0x38, RAX);
+    call_import(code, api.from_wide);
+    code.store(-72, RAX);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_LE, "app_get_empty");
+    code.mov_rr(RDI, RAX);
+    code.add_imm32(RDI, 8);
+    code.call("rt_alloc");
+    code.store(-80, RAX);
+    code.load(RCX, -72);
+    code.store_ptr(RAX, RCX);
+    code.lea_disp32(RDI, RAX, 8);
+    code.load(RSI, -56);
+    code.add_imm32(RSI, 8192);
+    code.load(RCX, -72);
+    code.rep_movsb();
+    code.load(RAX, -80);
+    code.jmp("app_get_pair");
+    code.label("app_get_empty");
+    code.mov_data_address(RAX, ids.empty);
+    code.label("app_get_pair");
+    code.store(-88, RAX);
+    code.mov_imm32(RDI, 16);
+    code.call("rt_alloc");
+    code.store(-96, RAX);
+    code.mov_imm32(RCX, TAG_STR as i32);
+    code.store_ptr(RAX, RCX);
+    code.load(RCX, -88);
+    code.store_ptr_disp32(RAX, 8, RCX);
+    code.load(RAX, -96);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_set`: `rdi` a widget handle, `rsi` the value's word and `rdx` its
+/// tag. Text widgets take any value (the display text is written), and a
+/// checkbox takes `True`/`False`.
+fn emit_set(code: &mut Code, api: &AppApi, ids: &Ids) {
+    code.label("rt_app_set");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 handle, -16 word, -24 tag, -32 record, -40 hwnd, -48 kind,
+    // -56 the wide block.
+    code.sub_rsp(128);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    code.call("rt_app_lookup");
+    code.store(-32, RAX);
+    code.load_ptr_disp32(RCX, RAX, 8);
+    code.store(-40, RCX);
+    code.load_ptr_disp32(RCX, RAX, 16);
+    code.store(-48, RCX);
+    code.cmp_imm32(RCX, 5);
+    code.jcc(CC_NE, "app_set_text");
+    code.load(RAX, -24);
+    code.cmp_imm32(RAX, TAG_BOOL as i32);
+    code.jcc(CC_E, "app_set_checkbox");
+    code.mov_data_address(RDI, ids.checkbox_bool);
+    code.call("rt_app_fail");
+    code.label("app_set_checkbox");
+    code.load(RCX, -40);
+    code.mov_imm32(RDX, BM_SETCHECK);
+    code.load(R8, -16);
+    code.and_imm32(R8, 1);
+    code.xor_rr(R9, R9);
+    call_import(code, api.send_message);
+    code.xor_rr(RAX, RAX);
+    code.leave();
+    code.ret();
+    code.label("app_set_text");
+    // The value as a text descriptor: a string is its own, a number and a
+    // bool are written exactly as they are printed.
+    code.load(RAX, -24);
+    code.cmp_imm32(RAX, TAG_STR as i32);
+    code.jcc(CC_E, "app_set_as_text");
+    code.cmp_imm32(RAX, TAG_INT as i32);
+    code.jcc(CC_E, "app_set_as_int");
+    code.cmp_imm32(RAX, TAG_FLOAT as i32);
+    code.jcc(CC_E, "app_set_as_float");
+    code.cmp_imm32(RAX, TAG_BOOL as i32);
+    code.jcc(CC_E, "app_set_as_bool");
+    code.mov_data_address(RAX, ids.empty);
+    code.jmp("app_set_have_text");
+    code.label("app_set_as_text");
+    code.load(RAX, -16);
+    code.jmp("app_set_have_text");
+    code.label("app_set_as_int");
+    code.load(RAX, -16);
+    code.call("rt_str_int");
+    code.jmp("app_set_have_text");
+    code.label("app_set_as_float");
+    code.load(RAX, -16);
+    code.call("rt_str_float");
+    code.jmp("app_set_have_text");
+    code.label("app_set_as_bool");
+    code.load(RAX, -16);
+    code.call("rt_str_bool");
+    code.label("app_set_have_text");
+    code.mov_rr(RDI, RAX);
+    code.call("rt_app_utf16");
+    code.store(-56, RAX);
+    code.load(RCX, -40);
+    code.load(RDX, -56);
+    code.add_imm32(RDX, 8);
+    call_import(code, api.set_text);
+    code.xor_rr(RAX, RAX);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_move`: `rdi` a widget handle, `rsi`/`rdx` the `x`/`y` bits.
+fn emit_move(code: &mut Code, api: &AppApi, _ids: &Ids) {
+    code.label("rt_app_move");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(128);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    code.call("rt_app_lookup");
+    code.store(-32, RAX);
+    code.load_ptr_disp32(RCX, RAX, 8);
+    code.store(-40, RCX);
+    pixels(code, -16, -48, -32000, 32000, "app_move_x");
+    pixels(code, -24, -56, -32000, 32000, "app_move_y");
+    code.load(RCX, -32);
+    code.load(RAX, -48);
+    code.store_ptr_disp32(RCX, 24, RAX);
+    code.load(RAX, -56);
+    code.store_ptr_disp32(RCX, 32, RAX);
+    // `SetWindowPos(hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER |
+    // SWP_NOACTIVATE)`.
+    code.load(RCX, -40);
+    code.xor_rr(RDX, RDX);
+    code.load(R8, -48);
+    code.load(R9, -56);
+    code.xor_rr(RAX, RAX);
+    code.store_rsp(0x20, RAX);
+    code.store_rsp(0x28, RAX);
+    code.mov_imm32(RAX, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    code.store_rsp(0x30, RAX);
+    call_import(code, api.set_position);
+    code.xor_rr(RAX, RAX);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_size`: `rdi` a widget handle, `rsi`/`rdx` the width/height bits.
+fn emit_size(code: &mut Code, api: &AppApi, _ids: &Ids) {
+    code.label("rt_app_size");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(128);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    code.call("rt_app_lookup");
+    code.store(-32, RAX);
+    code.load_ptr_disp32(RCX, RAX, 8);
+    code.store(-40, RCX);
+    pixels(code, -16, -48, 0, 8000, "app_size_w");
+    pixels(code, -24, -56, 0, 8000, "app_size_h");
+    code.load(RCX, -32);
+    code.load(RAX, -48);
+    code.store_ptr_disp32(RCX, 40, RAX);
+    code.load(RAX, -56);
+    code.store_ptr_disp32(RCX, 48, RAX);
+    // `SetWindowPos(hwnd, 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER |
+    // SWP_NOACTIVATE)`.
+    code.load(RCX, -40);
+    code.xor_rr(RDX, RDX);
+    code.xor_rr(R8, R8);
+    code.xor_rr(R9, R9);
+    code.load(RAX, -48);
+    code.store_rsp(0x20, RAX);
+    code.load(RAX, -56);
+    code.store_rsp(0x28, RAX);
+    code.mov_imm32(RAX, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    code.store_rsp(0x30, RAX);
+    call_import(code, api.set_position);
+    code.xor_rr(RAX, RAX);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_show` / `rt_app_hide`: `rdi` a handle, `rsi` 1 to show, 0 to hide.
+fn emit_show(code: &mut Code, api: &AppApi, _ids: &Ids) {
+    code.label("rt_app_show");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(64);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.call("rt_app_lookup");
+    code.load_ptr_disp32(RCX, RAX, 8);
+    code.load(RDX, -16);
+    code.test_rr(RDX, RDX);
+    code.jcc(CC_E, "app_show_hide");
+    code.mov_imm32(RDX, SW_SHOW);
+    code.jmp("app_show_call");
+    code.label("app_show_hide");
+    code.xor_rr(RDX, RDX);
+    code.label("app_show_call");
+    call_import(code, api.show);
+    code.xor_rr(RAX, RAX);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_app_enable` / `rt_app_disable`: `rdi` a handle, `rsi` 1 to enable.
+fn emit_enable(code: &mut Code, api: &AppApi, _ids: &Ids) {
+    code.label("rt_app_enable");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(64);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.call("rt_app_lookup");
+    code.load_ptr_disp32(RCX, RAX, 8);
+    code.load(RDX, -16);
+    call_import(code, api.enable_window);
+    code.xor_rr(RAX, RAX);
     code.leave();
     code.ret();
 }

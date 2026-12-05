@@ -1,0 +1,6 @@
+# A compiled POST: the address and request head are decided where the call is
+# written, the body is written at run time. Built only, never run.
+နည်းပညာများ request ကို သုံးမည်။
+
+answer သည် request.post("http://127.0.0.1:9/a", "x=1") ဖြစ်၏။
+answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

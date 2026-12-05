@@ -464,15 +464,34 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
     }
     // A compiled request can fail on the network, and that failure is the
-    // interpreter's `E080`: a `catch E080` clause may name it.
+    // interpreter's `E080`: a `catch E080` clause may name it. Both spellings
+    // count: `request ၏ <url>` and `request.get(<url>)`.
+    let is_request_call = |instruction: &MirInst, wanted: &[&str]| match instruction {
+        MirInst::HttpGet { .. } => wanted.contains(&"get"),
+        MirInst::LibCall { lib, func, .. } => {
+            crate::stdlib::resolve_library(lib, &program.libraries) == Some("request")
+                && wanted.contains(&func.as_str())
+        }
+        _ => false,
+    };
     if program
         .functions
         .iter()
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.insts)
-        .any(|instruction| matches!(instruction, MirInst::HttpGet { .. }))
+        .any(|instruction| is_request_call(instruction, &["get", "ရယူ"]))
     {
         raised.insert("E080");
+    }
+    // A compiled `post` fails on the network with the interpreter's `E081`.
+    if program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.insts)
+        .any(|instruction| is_request_call(instruction, &["post", "ပို့"]))
+    {
+        raised.insert("E081");
     }
     // A run-time panic is a pending error too, so a clause may name the code
     // the runtime raises for a call this program makes: `sqrt` of a negative
@@ -1887,13 +1906,44 @@ fn learn_instruction(
                 // `စောင့်` answers nothing; a use of its value is refused where
                 // it is read, as the interpreter's `E117` does.
                 "wait" => {}
+                // `request.get(url)`: the answer is the response object, and
+                // the URL has to be a constant so its address is built where
+                // the call is.
+                "get" if canonical == "request" => {
+                    let Operand::Const(Const::Str(url)) = &args[0] else {
+                        return Err(unsupported(
+                            "a library call to \"request.get\" whose URL is not a known constant",
+                        ));
+                    };
+                    crate::backend::request_url::check(url)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                // `request.post(url, body)`: the answer is the same response
+                // object a `get` answers, and the body is text.
+                "post" => {
+                    let Operand::Const(Const::Str(url)) = &args[0] else {
+                        return Err(unsupported(
+                            "a library call to \"request.post\" whose URL is not a known constant",
+                        ));
+                    };
+                    crate::backend::request_url::check_post(url)?;
+                    if let Some(kind) = kind_of(&args[1], typed) {
+                        if kind != Kind::Str {
+                            return Err(unsupported(&format!(
+                                "a library call to \"request.post\" with a {} body (it wants text)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
                 "stringify" | "pretty" => {
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
                 }
                 // `json.get`: the member's kind, which has to agree with the
                 // default's so the answer has one static kind; a container that
                 // is not a dict answers the default.
-                "get" => {
+                "get" if canonical == "json" => {
                     if let Some(kind) = kind_of(&args[1], typed) {
                         if kind != Kind::Str {
                             return Err(unsupported(&format!(
@@ -1972,7 +2022,14 @@ fn learn_instruction(
                                 }
                             }
                         }
+                        // A value whose tag is only known at run time is
+                        // looked up when it is a dict; any other kind answers
+                        // the default, so the member's tag is the pair itself.
+                        Some(Kind::Dynamic) => {
+                            changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                        }
                         Some(_) => {
+                            let _ = default_kind;
                             if let Some(kind) = default_kind {
                                 changed |= learn_temp(&mut typed.temps, *dest, kind)?;
                             }
@@ -1985,14 +2042,26 @@ fn learn_instruction(
                 // `json.parse` of a known text: the compiler reads it with the
                 // interpreter's own parser, so the tree and its kinds are the
                 // ones an interpreting run would build.
+                // `json.parse` of a known text: the compiler reads it with the
+                // interpreter's own parser, so the tree and its kinds are the
+                // ones an interpreting run would build. Any other text is read
+                // by the image's own reader, and the tree it builds carries its
+                // tags at run time, so the value is dynamic.
                 "parse" => {
-                    let Operand::Const(Const::Str(text)) = &args[0] else {
-                        return Err(unsupported(
-                            "`json.parse` of text that is not a known constant (the run-time parser is not in the slice)",
-                        ));
-                    };
-                    let tree = crate::stdlib::json::parse(text).map_err(json_parse_error)?;
-                    changed |= learn_collection(*dest, json_shape(&tree), typed)?;
+                    if let Operand::Const(Const::Str(text)) = &args[0] {
+                        let tree = crate::stdlib::json::parse(text).map_err(json_parse_error)?;
+                        changed |= learn_collection(*dest, json_shape(&tree), typed)?;
+                    } else {
+                        if let Some(kind) = kind_of(&args[0], typed) {
+                            if kind != Kind::Str {
+                                return Err(unsupported(&format!(
+                                    "a library call to \"json.parse\" of a {} (it wants text)",
+                                    kind.name()
+                                )));
+                            }
+                        }
+                        changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                    }
                 }
                 // `file`: the path and the written value are checked here,
                 // so the runtime only ever sees the kinds it can spell.
@@ -2077,6 +2146,47 @@ fn learn_instruction(
                     }
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
                 }
+                // The text widgets: a box is a number of its own, and a
+                // checkbox carries its caption as text.
+                "input" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_app_number(&args[1], typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                    changed |= learn_app_number(&args[3], typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "textarea" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    for position in 1..5 {
+                        changed |= learn_app_number(&args[position], typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "checkbox" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                    changed |= learn_app_number(&args[3], typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                // `get` answers text or a checkbox's `True`/`False`, so its
+                // kind is settled only at run time; `set` takes any value and
+                // converts it the way the library does.
+                "get" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                }
+                "set" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                }
+                "move" | "resize" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_app_number(&args[1], typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                }
+                "show" | "hide" | "enable" | "disable" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                }
                 "run" | "close" => {
                     changed |= learn_operand(&args[0], Kind::Object, typed)?;
                 }
@@ -2111,6 +2221,13 @@ fn learn_instruction(
                     changed |= learn_operand(index, Kind::Int, typed)?;
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
                 }
+                // A value whose tag is only known at run time (a parsed JSON
+                // text, a mixed read) is a list or a dict when the program
+                // runs, so the read dispatches on that tag and keeps the
+                // element's own tag beside it: the answer is dynamic too.
+                Some(Kind::Dynamic) => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                }
                 Some(other) => {
                     return Err(unsupported(&format!("an index into a {}", other.name())))
                 }
@@ -2141,6 +2258,11 @@ fn learn_instruction(
             // A text's length is its cluster count, which the runtime builds
             // from the syllable rules.
             Some(Kind::Str) => {
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+            }
+            // A dynamic value carries its tag at run time: the runtime reads
+            // the length of whatever kind the tag names.
+            Some(Kind::Dynamic) => {
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
             }
             Some(other) => return Err(unsupported(&format!("len() of a {}", other.name()))),
@@ -2457,6 +2579,7 @@ fn learn_builtin(
             match kind_of(&args[0], typed) {
                 Some(kind) if kind.is_collection() => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Int),
+                Some(Kind::Dynamic) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(other) => Err(unsupported(&format!("len() of a {}", other.name()))),
                 None => Ok(false),
             }

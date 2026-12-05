@@ -263,3 +263,60 @@ syscall။ `https://` ကို ဆက်လက် ငြင်းသည် (TLS
   `Stmt::FuncCallAssign` အဖြစ် ပြောင်းသည်။ native နှင့် `--vm` နှစ်ခုလုံးတွင်
   ဥပမာက `30` ပြသည်။
 - စမ်းသပ်မှု ၃ ခု ထပ်တိုးပြီး (`--bin akk` ၃၃၄ → ၃၃၇) အားလုံး အောင်။
+
+### check — request library: `post` နှင့် dot-form `get` (v3.1.9-alpha.13)
+
+- `request.post(url, body)` ကို native backend (`akk build`) တွင် ထောက်ပံ့ပြီ။
+  `ပို့` alias လည်း အလုပ်လုပ်သည်။ URL ကို GET idiom ကဲ့သို့ compile-time
+  constant အဖြစ် ရေးရသည်; body ကို run-time တွင် `rt_http_post_request` က
+  `Content-Type: application/x-www-form-urlencoded` နှင့် byte-length ဖြင့်
+  တည်ဆောက်သည်။
+- `request.get(url)` dot-form ကို ယခင် panic ဖြစ်နေရာမှ ပြင်ပြီ — json ၏
+  `get` typing arm နှင့် တိုက်မိနေခဲ့သည်; ယခု library အလိုက် ခွဲထားသည်။
+  ယခု GET အလုပ်လုပ်သည် (စမ်းသပ်မှုတွင် `200 ok`)။
+- ကွန်ရက် ကျရှုံးလျှင် GET တွင် `E080`၊ POST တွင် `E081`။ run-time URL
+  သို့မဟုတ် body က text မဟုတ်လျှင် `E177` documented refusal ဖြင့်
+  ငြင်းသည်။
+- https/DNS resolver မရှိသေးပါ — `https://` နှင့် host name ကို `E177`
+  ဖြင့် ငြင်းသည် (TLS stack မရှိ)။
+- Gate: `cargo test --bin akk` ၃၄၀ အောင် (request_url unit test ၃ ခု အသစ်)။
+  `python tests/request/requestcheck.py` — GET `200`/`404`၊ POST `201`
+  (body ၂၄ byte၊ content type)၊ GET `E080`၊ POST `E081` အားလုံး အောင်။
+  `tests/native/fixtures/request_post_ok.akk` ကို native suite တွင်
+  ထပ်ထည့်ပြီ။
+
+### check — request လုပ်ငန်း ပြီးစီးမှု (v3.1.9-alpha.13)
+
+- `cargo test --bin akk` — ၃၄၀ အောင်၊ ၀ ကျရှုံး။ (request_url unit test
+  ၃ ခု အသစ် ပါဝင်သည်။)
+- `cargo test --test native the_server_library_builds_a_serving_program` — ၁
+  အောင် (ယင်းထဲတွင် `request_ok`၊ `request_post_ok`၊
+  `request_https_refused`၊ `request_dynamic_refused` တို့ ပါဝင်သည်)။
+- `python tests/request/requestcheck.py` — `requestcheck: 9 lines, both
+  engines alike, and the failures are E080 and E081`၊ exit 0။ GET `200`၊
+  GET `404`၊ POST `201` (body ၂၄ byte၊ `application/x-www-form-urlencoded`)၊
+  GET `E080`၊ POST `E081` — interpreter နှင့် compiled နှစ်ဖက်လုံး တူညီသည်။
+- `src/stdlib/request/README.md` ကို ကုဒ်နှင့် ကိုက်ညီအောင် ပြင်ပြီ —
+  response ၏ အကွက် ၃ ခု (`အခြေအနေကုဒ်`၊ `အကြောင်းအရာ`၊ `အောင်မြင်မှု`)၊
+  error ကုဒ် `E079`/`E080`/`E081`၊ POST ၏ content type တစ်မျိုးတည်း၊
+  ၂၀ စက္ကန့် timeout နှင့် compiled ကန့်သတ်ချက် (`http://`၊ ဂဏန်း IPv4၊
+  constant URL၊ `E177`)။
+- မဖြေရှင်းရသေးသည် (ဤလုပ်ငန်းနှင့် မဆိုင်): `cargo test --test native
+  unsupported_constructs_are_refused_by_name` ၏ `closure` case — VM က
+  nested function `inner` ကို `E032` ဖြင့် ငြင်းသည်။
+
+### check — App widgets နှင့် value/geometry (v3.1.9-alpha.14)
+
+- `cargo check --bin akk` — error ၀။ `cargo build --bin akk` — အောင်;
+  `target/debug/akk.exe --version` သည် `akk 3.1.9-alpha.14` ပြန်သည်။
+- `cargo test --bin akk` — ၃၄၀ အောင်၊ ၀ ကျရှုံး။
+- `python tests/app/appcheck.py` — `appcheck: the window opened, the button's
+  callback ran, every check passed`၊ exit 0။ value probe အသစ်
+  (`tests/app/probe_values.akk`) သည် `Aung`, `42`, `False`, `done` ကို
+  ပုံနှိပ်ပြီး exit 0 ဖြင့် ဆုံးသည် — input/textarea/checkbox၊ `get`/`set`၊
+  `move`/`size`/`hide`/`show`/`disable`/`enable`၊ `close` ပြီး `run`။
+- မထည့်ရသေးသည်: `table`, `image`, `canvas`, `choice`, `listbox`, `items`,
+  `cell`, `number`, `color`, `font`, `on_key`, `every`, `dialog` — ခေါ်လျှင်
+  `E177`။
+- GUI စစ်ဆေးမှုသည် desktop session လိုသည်; headless တွင် window မဖွင့်နိုင်။
+- မဖြေရှင်းရသေးသည် (App နှင့် မဆိုင်): `closure` refusal case အတိုင်း။

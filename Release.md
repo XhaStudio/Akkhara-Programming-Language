@@ -1,3 +1,59 @@
+# Akkhara `v3.1.9-alpha.14` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၅
+**အထူးအဆင့် (tag):** `v3.1.9-alpha.14`
+
+ဤဗားရှင်းတွင် **App (GUI) library** ကို native backend (`akk build <file>` /
+`akk <file>`) တွင် အသုံးပြုနိုင်အောင် တိုးချဲ့ပါသည်။ ယခင်က `screen`, `title`,
+`label`, `button`, `run`, `close` သာ ရှိခဲ့သည်။
+
+## ၁။ Widget အသစ်များ
+
+- **`input` နှင့် `textarea`**: Win32 `EDIT` control ဖန်တီးသည်။ `textarea` တွင်
+  `ES_MULTILINE` ပါသည်။ စာသားကို UTF-8 အဖြစ် သိမ်းပြီး `SetWindowTextW` သို့
+  `MultiByteToWideChar`, ပြန်ဖတ်ရန် `GetWindowTextW` နှင့်
+  `WideCharToMultiByte` ကို သုံးသည်။
+- **`checkbox`**: Win32 `BUTTON` control (`BS_AUTOCHECKBOX`) ဖန်တီးသည်။ အတွင်းတန်ဖိုး
+  ကို `BM_GETCHECK`/`BM_SETCHECK` ဖြင့် ဖတ်/ရေးပြီး မြန်မာ `မှန်`/`မှား`
+  (`True`/`False`) အဖြစ် ပြန်သည်။
+- widget routine အသစ် များအစား **`rt_app_widget(kind, ...)` တစ်ခုတည်း** (kind ၁–၅)
+  ဖြင့် control ဖန်တီးသည်; handle တစ်ခုချင်းစီကို ၅၆-byte record × ၆၄ slot
+  ဇယားတွင် သိမ်းသည်။
+
+## ၂။ တန်ဖိုးနှင့် အရွယ်အစား
+
+- **`App.get`** သည် `{tag, word}` pair ပြန်သည် — text widgets အတွက် စာသား၊
+  checkbox အတွက် မှန်/မှား။ result ကို dynamic value အဖြစ် ပေးသဖြင့် print
+  နှင့် `ရေးပါ` တို့သည် ရှိပြီးသား dynamic လမ်းကြောင်းအတိုင်း အလုပ်လုပ်သည်။
+- **`App.set`** သည် စာသား၊ ကိန်း၊ မှန်/မှား သုံးမျိုးလုံးကို လက်ခံသည်။
+- **`move`, `size`, `show`, `hide`, `enable`, `disable`** သည် `SetWindowPos`
+  နှင့် `EnableWindow` ကို သုံးသည် (`size` ကို native function အမည် `resize`
+  ဖြင့် မှတ်ထားသည် — `file.size` နှင့် မတိုက်မိနိုင်ရန်)။
+
+## ၃။ စစ်ဆေးမှု ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် |
+|---|---|
+| `cargo check --bin akk` | အောင် (error ၀) |
+| `cargo build --bin akk` | အောင် (`target/debug/akk.exe`) |
+| `akk --version` | `3.1.9-alpha.14` |
+| `cargo test --bin akk` | ၃၄၀ အောင် |
+| `python tests/app/appcheck.py` | အောင် (exit 0) — value probe အပါ |
+
+value probe (`tests/app/probe_values.akk`) သည် window ဖွင့်၊ input/textarea/checkbox
+ရေး/ဖတ်၊ move/size/hide/show/disable/enable လုပ်၊ `close` ပြီး `run` သည်
+`Aung`, `42`, `False`, `done` ကို ပုံနှိပ်ပြီး exit 0 ဖြင့် ဆုံးသည်။
+
+## ၄။ ရိုးသားသော ကန့်သတ်ချက်
+
+- **မထည့်ရသေးသည်**: `table`, `image`, `canvas`, `choice`, `listbox`, `items`,
+  `cell`, `number`, `color`, `font`, `on_key`, `every`, `dialog` — ခေါ်လျှင်
+  ယခင်အတိုင်း `E177` ဖြင့် ငြင်းသည်။
+- GUI စစ်ဆေးမှုသည် **Windows desktop session** လိုသည်; headless တွင် window
+  မဖွင့်နိုင်၍ `tests/app/appcheck.py` မအောင်နိုင်။
+- `cargo test --test native` ၏ `closure` refusal case သည် ယခင်ကတည်းက မအောင်
+  (App နှင့် မဆိုင်ပါ)။
+
 # Akkhara `v3.1.9-alpha.13` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၄

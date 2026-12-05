@@ -53,6 +53,37 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     let crlf2 = data.blob(b"\r\n\r\n");
     let space = data.blob(b" ");
     emit_get(code, &names, crlf2, space);
+    emit_post(code);
+}
+
+/// `rt_http_post_request`: `rdi` the head (up to the length's digits), `rsi`
+/// the tail and `rdx` the body text; the whole request as a fresh string in
+/// `rax`. The body's byte count is written between the head and the tail, so
+/// `Content-Length` is the length of the text the program actually sends.
+pub(crate) fn emit_post(code: &mut Code) {
+    code.label("rt_http_post_request");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(112);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    // The builder is three words at `rbp - 80` (capacity, length, block).
+    code.lea_disp8(RDI, RBP, -80);
+    code.call("rt_sb_init");
+    code.load(RAX, -24);
+    code.load_ptr(RAX, RAX);
+    code.call("rt_str_int");
+    code.store(-32, RAX);
+    for slot in [-8i32, -32, -16, -24] {
+        code.lea_disp8(RDI, RBP, -80);
+        code.load(RSI, slot);
+        code.call("rt_sb_append");
+    }
+    code.lea_disp8(RDI, RBP, -80);
+    code.call("rt_sb_finish");
+    code.leave();
+    code.ret();
 }
 
 /// The interned strings the routine names.

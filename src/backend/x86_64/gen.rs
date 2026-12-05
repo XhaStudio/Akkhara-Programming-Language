@@ -890,18 +890,126 @@ impl Gen {
                     "rt_app_close"
                 });
             }
+            // Every widget goes through one runtime routine: `rdi` the
+            // window handle, `rsi` the kind (1 label, 2 button, 3 input,
+            // 4 textarea, 5 checkbox), `rdx` the caption or 0, `rcx`/`r8` the
+            // `x`/`y` bits, `r9` the width bits (0 asks the runtime for the
+            // caption's own width), `r10` the height bits (0 likewise) and
+            // `r11` a button's build-time id.
+            "input" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, 3);
+                code.xor_rr(RDX, RDX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                self.load_number(code, data, &args[3], XMM2)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                code.movq_gpr_xmm(R9, XMM2);
+                code.xor_rr(R10, R10);
+                code.xor_rr(R11, R11);
+                code.call("rt_app_widget");
+            }
+            "textarea" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, 4);
+                code.xor_rr(RDX, RDX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                self.load_number(code, data, &args[3], XMM2)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                code.movq_gpr_xmm(R9, XMM2);
+                self.load_number(code, data, &args[4], XMM0)?;
+                code.movq_gpr_xmm(R10, XMM0);
+                code.xor_rr(R11, R11);
+                code.call("rt_app_widget");
+            }
+            "checkbox" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, 5);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RDX, RAX);
+                self.load_number(code, data, &args[2], XMM0)?;
+                self.load_number(code, data, &args[3], XMM1)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                code.xor_rr(R9, R9);
+                code.xor_rr(R10, R10);
+                code.xor_rr(R11, R11);
+                code.call("rt_app_widget");
+            }
+            // `App.get(widget)`: the runtime answers a fresh `{tag, word}`
+            // pair, so the value keeps its kind (text, or a checkbox's bool).
+            "get" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.call("rt_app_get");
+            }
+            // `App.set(widget, value)`: the value's tag travels beside its
+            // word, and a dynamic value is the pair itself.
+            "set" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                let kind = self.kind(&args[1])?;
+                self.load(code, data, &args[1]);
+                if kind == Kind::Dynamic {
+                    code.mov_rr(R10, RAX);
+                    code.load_ptr_disp32(RSI, R10, 8);
+                    code.load_ptr_disp32(RDX, R10, 0);
+                } else {
+                    code.mov_rr(RSI, RAX);
+                    code.mov_imm32(RDX, kind.tag() as i32);
+                }
+                code.call("rt_app_set");
+            }
+            "move" | "resize" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                code.movq_gpr_xmm(RDX, XMM1);
+                code.call(if name == "move" {
+                    "rt_app_move"
+                } else {
+                    "rt_app_size"
+                });
+            }
+            "show" | "hide" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, i32::from(name == "show"));
+                code.call("rt_app_show");
+            }
+            "enable" | "disable" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, i32::from(name == "enable"));
+                code.call("rt_app_enable");
+            }
             "label" | "button" => {
                 self.load(code, data, &args[0]);
                 code.mov_rr(RDI, RAX);
                 self.load(code, data, &args[1]);
-                code.mov_rr(RSI, RAX);
+                code.mov_rr(RDX, RAX);
                 self.load_number(code, data, &args[2], XMM0)?;
                 self.load_number(code, data, &args[3], XMM1)?;
-                code.movq_gpr_xmm(RDX, XMM0);
-                code.movq_gpr_xmm(RCX, XMM1);
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                code.xor_rr(R9, R9);
+                code.xor_rr(R10, R10);
                 if name == "label" {
-                    code.call("rt_app_label");
+                    code.xor_rr(R11, R11);
+                    code.mov_imm32(RSI, 1);
+                    code.call("rt_app_widget");
                 } else {
+                    code.mov_imm32(RSI, 2);
+                    code.mov_imm64(R9, 100f64.to_bits());
+                    code.mov_imm64(R10, 28f64.to_bits());
                     // The button's id names its callback: `native_app_click`
                     // compares `100 + the callback's index`, and a button
                     // with no callback takes `0`, which no branch answers.
@@ -923,8 +1031,8 @@ impl Gen {
                         }
                         None => 0,
                     };
-                    code.mov_imm32(R8, id);
-                    code.call("rt_app_button");
+                    code.mov_imm32(R11, id);
+                    code.call("rt_app_widget");
                 }
             }
             other => {
@@ -1567,6 +1675,20 @@ impl Gen {
                 let index = indices
                     .first()
                     .ok_or_else(|| unsupported("an index with no part"))?;
+                // A base whose tag is only known at run time: the runtime
+                // checks whether it is a dict or a sequence and reads the
+                // element with its stored tag.
+                if base_kind == Kind::Dynamic {
+                    self.load(code, data, base);
+                    code.mov_rr(RDI, RAX);
+                    self.load(code, data, index);
+                    code.mov_rr(RSI, RAX);
+                    code.mov_imm32(RDX, self.kind(index)?.tag() as i32);
+                    code.mov_imm32(RCX, *line as i32);
+                    code.call("rt_dyn_index");
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
+                }
                 // Evaluate the base, then the index, left to right.
                 self.load(code, data, base);
                 // A text read walks its clusters: the runtime builds the list
@@ -1685,10 +1807,29 @@ impl Gen {
                         code.mov_imm32(RDX, i32::from(name == "pretty"));
                         code.call("rt_json_write");
                     }
+                    // `request.get(url)`: the same one request the `၏` form
+                    // sends, with its address built here.
+                    "get" if canonical == "request" => {
+                        let Operand::Const(Const::Str(url)) = &args[0] else {
+                            return Err(unsupported(
+                                "a library call to \"request.get\" whose URL is not a known constant",
+                            ));
+                        };
+                        let endpoint = crate::backend::request_url::check(url)?;
+                        let request = data.intern(&endpoint.request_text());
+                        let address = data.blob(&endpoint.sockaddr());
+                        let message = data.intern(&endpoint.failure(*line));
+                        let identity = data.intern("E080");
+                        code.mov_data_address(RDI, request);
+                        code.mov_data_address(RSI, address);
+                        code.mov_data_address(RDX, message);
+                        code.mov_data_address(RCX, identity);
+                        code.call("rt_http_get");
+                    }
                     // `json.get(container, key, default)`: a dict is looked up
                     // and the default answers a missing key or any other
                     // container, exactly the interpreter's lenient read.
-                    "get" => {
+                    "get" if canonical == "json" => {
                         let kind = self.kind(&Operand::Temp(*dest))?;
                         if self.kind(&args[0])? == Kind::Dict {
                             let default_tag = self.kind(&args[2])?.tag();
@@ -1736,6 +1877,47 @@ impl Gen {
                                 code.load_ptr_disp32(RAX, RAX, 8);
                                 code.label(&done);
                             }
+                        } else if self.kind(&args[0])? == Kind::Dynamic {
+                            // A container whose tag is only known at run time:
+                            // a dict is looked up, and any other kind answers
+                            // the default pair, exactly as the interpreter's
+                            // lenient read does.
+                            let miss = format!("json_get_dyn_miss{}", self.next_site());
+                            let done = format!("json_get_dyn_done{}", self.next_site());
+                            let default_kind = self.kind(&args[2])?;
+                            code.push(RDI);
+                            code.push(RSI);
+                            code.push(RDX);
+                            code.push(R8);
+                            code.mov_imm32(RDI, 16);
+                            code.call("rt_alloc");
+                            code.pop(R8);
+                            code.pop(RDX);
+                            code.pop(RSI);
+                            code.pop(RDI);
+                            if default_kind == Kind::Dynamic {
+                                code.load_ptr(RCX, RDX);
+                                code.store_ptr_disp32(RAX, 0, RCX);
+                                code.load_ptr_disp32(RCX, RDX, 8);
+                                code.store_ptr_disp32(RAX, 8, RCX);
+                            } else {
+                                code.mov_imm32(RCX, default_kind.tag() as i32);
+                                code.store_ptr_disp32(RAX, 0, RCX);
+                                code.store_ptr_disp32(RAX, 8, RDX);
+                            }
+                            code.push(RAX);
+                            code.mov_rr(R10, RDI);
+                            code.load_ptr_disp32(RCX, R10, 0);
+                            code.cmp_imm32(RCX, crate::runtime::value::TAG_DICT as i32);
+                            code.jcc(CC_NE, &miss);
+                            code.load_ptr_disp32(RDI, R10, 8);
+                            code.call("rt_json_get");
+                            code.test_rr(RAX, RAX);
+                            code.jcc(CC_NE, &done);
+                            code.label(&miss);
+                            code.pop(RAX);
+                            code.jmp(&done);
+                            code.label(&done);
                         } else {
                             // No members: the answer is the default, which the
                             // argument loop already evaluated.
@@ -1898,15 +2080,45 @@ impl Gen {
                         code.mov_imm32_zero(RCX, u32::from(name == "append"));
                         code.call("rt_file_store");
                     }
+                    // `json.parse` of a known text is read here, by the same
+                    // Rust parser the interpreter uses; any other text is read
+                    // by `rt_json_parse`, the image's own reader.
                     "parse" => {
-                        let Operand::Const(Const::Str(text)) = &args[0] else {
+                        if let Operand::Const(Const::Str(text)) = &args[0] {
+                            let tree = crate::stdlib::json::parse(text)
+                                .map_err(super::json_parse_error)?;
+                            json_constant(code, data, &tree);
+                        } else {
+                            self.load(code, data, &args[0]);
+                            code.call("rt_json_parse");
+                        }
+                    }
+                    // `request.post(url, body)`: the URL is read here, and the
+                    // request text is built at run time because the body's
+                    // length is only known then.
+                    "post" => {
+                        let Operand::Const(Const::Str(url)) = &args[0] else {
                             return Err(unsupported(
-                                "`json.parse` of text that is not a known constant (the run-time parser is not in the slice)",
+                                "a library call to \"request.post\" whose URL is not a known constant",
                             ));
                         };
-                        let tree =
-                            crate::stdlib::json::parse(text).map_err(super::json_parse_error)?;
-                        json_constant(code, data, &tree);
+                        let endpoint = crate::backend::request_url::check_post(url)?;
+                        let head = data.intern(&endpoint.post_head());
+                        let tail = data.intern(endpoint.post_tail());
+                        let address = data.blob(&endpoint.sockaddr());
+                        let message = data.intern(&endpoint.post_failure(*line));
+                        let identity = data.intern("E081");
+                        // The body text arrived in `rsi` with the other
+                        // arguments; it travels to the builder in `rdx`.
+                        code.mov_data_address(RDI, head);
+                        code.mov_rr(RDX, RSI);
+                        code.mov_data_address(RSI, tail);
+                        code.call("rt_http_post_request");
+                        code.mov_rr(RDI, RAX);
+                        code.mov_data_address(RSI, address);
+                        code.mov_data_address(RDX, message);
+                        code.mov_data_address(RCX, identity);
+                        code.call("rt_http_get");
                     }
                     // A route registration was read by `routes::collect` before
                     // this function ran; the table it built is what step 4's
@@ -1956,11 +2168,17 @@ impl Gen {
                 // builds into the same shape. A dynamic value is the element's
                 // own `{ tag, word }` pair, so the runtime dispatches on the
                 // tag it was stored with.
+                let kind = self.kind(value)?;
                 self.load(code, data, value);
-                if self.kind(value)? == Kind::Str {
-                    code.call("rt_clusters_list");
+                if kind == Kind::Dynamic {
+                    code.mov_rr(RDI, RAX);
+                    code.call("rt_dyn_len");
+                } else {
+                    if kind == Kind::Str {
+                        code.call("rt_clusters_list");
+                    }
+                    code.load_ptr_disp32(RAX, RAX, 8);
                 }
-                code.load_ptr_disp32(RAX, RAX, 8);
                 self.store(code, &Operand::Temp(*dest));
             }
             MirInst::Destructure { names, value, line } => {
@@ -2412,10 +2630,17 @@ impl Gen {
                 // A text's length is its cluster count, which the runtime
                 // builds into a list descriptor -- `len` of a text that is not
                 // a known constant (a parameter, say) needs that conversion.
-                if kind == Kind::Str {
-                    code.call("rt_clusters_list");
+                // A dynamic value carries its tag at run time, so the runtime
+                // dispatches on it.
+                if kind == Kind::Dynamic {
+                    code.mov_rr(RDI, RAX);
+                    code.call("rt_dyn_len");
+                } else {
+                    if kind == Kind::Str {
+                        code.call("rt_clusters_list");
+                    }
+                    code.load_ptr_disp32(RAX, RAX, 8);
                 }
-                code.load_ptr_disp32(RAX, RAX, 8);
             }
             Builtin::Str => {
                 let arg = args

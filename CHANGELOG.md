@@ -1,6 +1,45 @@
 # Changelog
 
+## 3.1.9-alpha.14
+
+### Added
+
+- The App (GUI) library has native widgets beyond `label` and `button`:
+  `input` and `textarea` (`EDIT`, the latter multiline) and `checkbox`
+  (`BUTTON`, auto checkbox). A handle is kept in a 56-byte record table
+  (64 slots), and one `rt_app_widget` routine (kind 1-5) builds every widget.
+- `App.get` returns the text of an input/textarea or `မှန်`/`မှား` for a
+  checkbox as a dynamic value, so printing and `ရေးပါ` work on it. `App.set`
+  takes text, a number or a boolean.
+- `move`, `size` (native `resize`), `show`, `hide`, `enable` and `disable`
+  move, resize and enable or disable a widget window.
+- `tests/app/probe_values.akk` writes and reads its own widgets and prints
+  `Aung`, `42`, `False`, `done`; `tests/app/appcheck.py` builds and runs it.
+- `akk --version` reports `3.1.9-alpha.14`.
+
+### Not yet
+
+- `table`, `image`, `canvas`, `choice`, `listbox`, `items`, `cell`, `number`,
+  `color`, `font`, `on_key`, `every` and `dialog` are still refused with
+  `E177`.
+
 ## 3.1.9-alpha.13
+
+### Added
+
+- `ဂျေဆန် ၏ ဖတ်` reads text that is only known when the program runs: the
+  native backend's own reader (strings with `\uXXXX` and surrogate pairs,
+  numbers, arrays, objects keeping the first place and the last value of a
+  duplicate key, depth 128) builds a dynamic value, and `len`, `value[key]`,
+  printing, `ရေးပါ`/`လှပစွာ` and `ရယူ` work on it. A malformed text is `E132`
+  with the reason and the offset; a constant text is still read at build time.
+- `request.post(url, body)` compiles. The URL is a constant, like `request`'s
+  `get` idiom; the body is written at run time as
+  `Content-Type: application/x-www-form-urlencoded` with its byte length.
+  `ပို့` is the Myanmar spelling, and the dot form `request.get(url)` compiles
+  too. A failed request raises `E081` for `post` and `E080` for `get`; a URL
+  known only at run time, a non-text body, `https://` and a host name are the
+  documented `E177` refusals (there is no TLS stack or DNS resolver).
 
 ### Fixed
 
@@ -12,10 +51,11 @@
   earlier line). The `random` library cases and the `အချိန်`/`ဂျေဆန်` cases in
   `cargo test --test native` pass again.
 - Two native tests whose reference was the removed interpreter now run their
-  reference program with `akk --vm`: the unsupported-construct refusals and the
-  run-time `ဂျေဆန် ၏ ဖတ်` case. `cargo test --test native` is 26 of 27; the
-  remaining failure is the `closure` refusal case, where the VM itself reports
-  `E032` for `inner` instead of accepting the program.
+  reference program with `akk --vm`. The run-time `ဂျေဆန် ၏ ဖတ်` case is now
+  `json_parse_of_runtime_text_matches_the_vm`: the backend reads the text itself
+  and the built program prints what the VM prints. `cargo test --test native`
+  is 26 of 27; the remaining failure is the `closure` refusal case, where the
+  VM itself reports `E032` for `inner` instead of accepting the program.
 - `akk --version` reports `3.1.9-alpha.13`.
 
 ## 3.1.9-alpha.12

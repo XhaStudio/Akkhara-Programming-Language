@@ -19,6 +19,7 @@ pub(crate) mod float;
 pub(crate) mod heap;
 pub(crate) mod http;
 pub(crate) mod json;
+pub(crate) mod json_parse;
 pub(crate) mod net;
 pub(crate) mod object;
 pub(crate) mod panic;
@@ -132,6 +133,7 @@ pub(crate) fn emit(
     random::emit(code, data);
     time::emit(code, data, platform.sleep, platform.now);
     json::emit(code, data);
+    json_parse::emit(code, data);
     file::emit(code, data, target, file_api);
     net::emit(code, data, target, net_api);
     http::emit(code, data);

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Cross-check the compiled `request` client with the interpreter's.
 
-`probe_request.akk` sends three requests to a server this driver starts on
-`127.0.0.1:8795` and prints what the library answered: the status, the body
-and `အောင်မြင်မှု`, for a `200` and for a `404`. Its last request goes to a
-port nothing answers, so both engines stop with the interpreter's `E080` and
-exit 1 -- the network's own failure path.
+`probe_request.akk` sends two GETs and one POST to a server this driver
+starts on `127.0.0.1:8795` and prints what the library answered: the status,
+the body and `အောင်မြင်မှု`, for `200`, `404` and `201`. Its last request goes
+to a port nothing answers, so both engines stop with `E080` and exit 1 -- the
+network's own failure path. A second program POSTs to that closed port and
+must stop with `E081`.
 
 The program is run twice: once by the interpreter, once built with
 `akk build`. The two runs must print exactly the same lines, so a compiled
@@ -45,6 +46,9 @@ SCRIPT = "probe_request.akk"
 
 GREETING = "မင်္ဂလာပါ"
 NOT_FOUND = "မရှိပါ"
+# `/submit` answers 201 with the body it read, so both engines show the server
+# took the whole body (24 UTF-8 bytes) and the library's own content type.
+CREATED = "created 24 application/x-www-form-urlencoded"
 EXPECTED = [
     "200",
     GREETING,
@@ -52,7 +56,18 @@ EXPECTED = [
     "404",
     NOT_FOUND,
     "False",
+    "201",
+    CREATED,
+    "True",
 ]
+
+# The POST's failure path is checked with its own program: the first failing
+# GET above stops the run before a second request could be made.
+FAILING_POST = """နည်းပညာများ request ကို သုံးမည်။
+
+answer သည် request.post("http://127.0.0.1:8796/none", "x=1") ဖြစ်၏။
+answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+"""
 
 
 def akk_binary():
@@ -94,6 +109,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        kind = self.headers.get("Content-Type", "-")
+        answer = ("created %d %s" % (len(body), kind)).encode("utf-8")
+        self.send_response(201)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
 
     def log_message(self, *args):
         pass
@@ -144,6 +169,33 @@ def main():
             executable += ".exe"
         compiled = run([executable], directory)
 
+        failing = os.path.join(directory, "failing_post.akk")
+        with open(failing, "w", encoding="utf-8") as handle:
+            handle.write(FAILING_POST)
+        built_failing = run([binary, "build", failing], directory)
+        failed_post = None
+        if built_failing.returncode == 0:
+            executable_failing = os.path.splitext(failing)[0]
+            if os.path.exists(executable_failing + ".exe"):
+                executable_failing += ".exe"
+            failed_post = run([executable_failing], directory)
+        else:
+            failures.append(
+                "post: `akk build` refused a POST to a closed port: %s"
+                % (built_failing.stderr or built_failing.stdout)
+            )
+        if failed_post is not None:
+            if failed_post.returncode != 1:
+                failures.append(
+                    "post: a failed POST should exit 1, got %d"
+                    % failed_post.returncode
+                )
+            if "E081" not in failed_post.stderr:
+                failures.append(
+                    "post: the failure should name E081, stderr was %r"
+                    % failed_post.stderr
+                )
+
         for label, result in (("interpreter", interpreted), ("native", compiled)):
             printed = lines(result.stdout)
             if printed != EXPECTED:
@@ -171,8 +223,8 @@ def main():
             print("  - " + failure)
         return 1
     print(
-        "requestcheck: %d lines, both engines alike, and both failures are E080"
-        % len(EXPECTED)
+        "requestcheck: %d lines, both engines alike, and the failures are E080 "
+        "and E081" % len(EXPECTED)
     )
     return 0
 

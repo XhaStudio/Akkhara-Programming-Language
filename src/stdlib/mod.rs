@@ -82,6 +82,7 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
         // matches the table and calls the compiled handler (`runtime::serve`).
         "request" => match func {
             "ရယူ" | "get" => Some(("get", 1)),
+            "ပို့" | "post" => Some(("post", 2)),
             _ => None,
         },
         "server" => match func {
@@ -106,6 +107,17 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
             "title" => Some(("title", 2)),
             "label" => Some(("label", 4)),
             "button" => Some(("button", 4)),
+            "input" => Some(("input", 4)),
+            "textarea" => Some(("textarea", 5)),
+            "checkbox" => Some(("checkbox", 4)),
+            "get" => Some(("get", 1)),
+            "set" => Some(("set", 2)),
+            "move" => Some(("move", 3)),
+            "size" => Some(("resize", 3)),
+            "show" => Some(("show", 1)),
+            "hide" => Some(("hide", 1)),
+            "enable" => Some(("enable", 1)),
+            "disable" => Some(("disable", 1)),
             "run" => Some(("run", 1)),
             "close" => Some(("close", 1)),
             _ => None,

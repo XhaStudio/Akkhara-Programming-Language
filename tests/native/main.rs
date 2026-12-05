@@ -1084,6 +1084,24 @@ fn the_server_library_builds_a_serving_program() {
             failures.push(format!("{name}: the build wrote no executable"));
         }
     }
+    // A POST builds too: the head is decided where the call is, and the body
+    // is the text written there.
+    {
+        let name = "request_post_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a POST to a dotted address: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
     // `https://` and a URL known only at run time are the documented
     // refusals: `E177`, naming what has to be written instead.
     for (name, reason) in [
@@ -3222,13 +3240,12 @@ print(ဂျေဆန်.ရေးပါ(f));
     );
 }
 
-/// `ဂျေဆန် ၏ ဖတ်` reads its text where the program is built, so text that is
-/// only known when the program runs has no native form yet: the build refuses
-/// with `E177` rather than guessing, while the interpreter still parses it. A
+/// `ဂျေဆန် ၏ ဖတ်` reads text that is only known when the program runs with the
+/// backend's own reader, and the built program prints what the VM prints. A
 /// constant text that is malformed is `E132` at build time, with the reason
-/// and the offset the interpreter's sentence names.
+/// and the offset the library's sentence names.
 #[test]
-fn json_parse_of_runtime_text_is_refused_by_the_native_backend() {
+fn json_parse_of_runtime_text_matches_the_vm() {
     if !cfg!(target_arch = "x86_64") {
         eprintln!("skipping: the native backend writes x86_64 only");
         return;
@@ -3255,13 +3272,22 @@ print(d);
     assert_eq!(program_output(text(&reference.stdout)), "မြန်မာ\n");
 
     let built = build(&source, false);
-    let stderr = text(&built.stderr);
     assert!(
-        !built.status.success(),
-        "the build should refuse text that is not a known constant"
+        built.status.success(),
+        "the build should read run-time text: {}",
+        text(&built.stderr)
     );
-    assert!(stderr.contains("E177"), "stderr was {stderr}");
-    assert!(stderr.contains("json.parse"), "stderr was {stderr}");
+    let compiled = execute(&executable_for(&source));
+    assert!(
+        compiled.status.success(),
+        "the built program should read run-time text: {}",
+        text(&compiled.stderr)
+    );
+    assert_eq!(
+        program_output(text(&compiled.stdout)),
+        program_output(text(&reference.stdout)),
+        "the built program should print what the VM prints"
+    );
 
     let broken = dir.join("json_broken_text.akk");
     fs::write(

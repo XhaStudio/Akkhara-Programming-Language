@@ -50,20 +50,18 @@ with `ကို လုပ်ရန် ... ဖြင့်`; multiple arguments a
 ## The response object
 
 Both GET and POST produce a response object (`တုံ့ပြန်ချက်`). Read its
-fields with the same `၏` particle:
+fields with the same `၏` particle. The object carries exactly three:
 
-| Field         | Type       | Meaning                         |
-| ------------- | ---------- | ------------------------------- |
-| `အခြေအနေကုဒ်` | ကိန်းပြည့် | HTTP status code, e.g. `200`    |
-| `စာသား`       | စာသား      | response body as text           |
-| `အောင်မြင်`   | မှန်/မှား  | `မှန်` when the status is 2xx   |
-| `လိပ်စာ`      | စာသား      | the final URL (after redirects) |
+| Field           | Type       | Meaning                                  |
+| --------------- | ---------- | ---------------------------------------- |
+| `အခြေအနေကုဒ်`   | ကိန်းပြည့် | HTTP status code, e.g. `200`             |
+| `အကြောင်းအရာ`   | စာသား      | response body as text                    |
+| `အောင်မြင်မှု`    | မှန်/မှား  | `မှန်` when the status is below 400      |
 
 ```
 response ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
-response ၏ စာသား ကို ဖော်ပြပါ။
-response ၏ အောင်မြင် ကို ဖော်ပြပါ။
-response ၏ လိပ်စာ ကို ဖော်ပြပါ။
+response ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
+response ၏ အောင်မြင်မှု ကို ဖော်ပြပါ။
 ```
 
 ## Full example
@@ -73,46 +71,39 @@ response ၏ လိပ်စာ ကို ဖော်ပြပါ။
 
 response သည် request ၏ "https://api.example.com/data" ဖြစ်၏။
 response ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+response ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
 
 y အတွက် request ၏ "https://api.example.com/submit" သို့ "a=1&b=2" ကို ပို့ပါ။
-y ၏ စာသား ကို ဖော်ပြပါ။
+y ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
 ```
 
-## Content types
+## Content type
 
-The POST body's `Content-Type` is chosen automatically:
-
-- starts with `{` or `[` → `application/json`
-- contains `=` and no spaces → `application/x-www-form-urlencoded`
-- otherwise → `text/plain; charset=utf-8`
+The POST body is always sent as `application/x-www-form-urlencoded`, the
+same encoding Python's `requests.post(url, data="...")` uses. There is no
+automatic JSON or plain-text content type: write the body in that form,
+and let the server read it.
 
 ## Errors
 
 A non-2xx response is **not** an error — you get a normal response
-object so you can inspect `အခြေအနေကုဒ်` and `စာသား` yourself (an API's
+object so you can inspect `အခြေအနေကုဒ်` and `အကြောင်းအရာ` yourself (an API's
 JSON error message is often the useful part). Only the problems below
 raise a catchable Akkhara error:
 
 | Code   | Cause                                                                                |
 | ------ | ------------------------------------------------------------------------------------ |
-| `E068` | the library was used without `နည်းပညာများ request ကို အသုံးပြုပါ။`                   |
-| `E070` | transport failure — no internet, DNS failure, connection refused, TLS error, timeout |
-| `E071` | the response body couldn't be read                                                   |
-| `E072` | invalid URL — empty, missing `http://`/`https://`, or missing host                   |
-| `E073` | response larger than the 10 MB limit                                                 |
-| `E074` | nothing readable after `၏`                                                           |
-| `E075` | malformed `ပို့ပါ` statement                                                         |
-| `E076` | that field doesn't exist on the object (the message lists the ones that do)          |
-| `E077` | `၏` used on a non-object value                                                       |
-| `E078` | URL or POST body wasn't text                                                         |
+| `E079` | the URL is empty, or does not start with `http://` or `https://`                     |
+| `E080` | transport failure on a GET — no internet, DNS failure, connection refused, TLS error, timeout |
+| `E081` | transport failure on a POST — the same causes                                        |
 
 All of them work with `စမ်းရန် / ဖမ်းပါ`:
 
 ```
 စမ်းရန်
     response သည် request ၏ "https://api.example.com/data" ဖြစ်၏။
-    response ၏ စာသား ကို ဖော်ပြပါ။
-E070 ကို ဖမ်းပါ။
+    response ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
+E080 ကို ဖမ်းပါ။
     "အင်တာနက် ချိတ်ဆက်၍ မရပါ" ကို ဖော်ပြပါ။
 ပြီး။
 ```
@@ -121,9 +112,26 @@ Use `E ကို ဖမ်းပါ။` to catch any error regardless of code.
 
 ## Limits
 
-- 30-second request timeout
-- 10 MB maximum response size
+- 20-second connect and request timeout
 - non-UTF-8 responses are decoded leniently rather than failing
+
+## Compiled programs (`akk build`)
+
+The library also compiles. A compiled program links no TLS stack and no
+resolver, so it supports only part of what an interpreted run does:
+
+- `http://` only; an `https://` URL is refused (no TLS stack is linked in)
+- a dotted IPv4 address only; `localhost` and every DNS name are refused
+- the URL has to be a constant written where the call is, so the request
+  line and the address are built before the program runs; a URL computed
+  at run time is refused
+- A GET is written `<var> သည် request ၏ "http://127.0.0.1/a" ဖြစ်၏။` or
+  `request.get(...)`; a POST is `request.post(url, body)` (or `ပို့`), and
+  its body is built at run time
+
+Those refusals are reported with `E177`, naming what has to be written
+instead (see `KEYWORDS_AND_FUNCTIONS.md`). A failed compiled request
+raises the same `E080` (GET) and `E081` (POST) an interpreted run does.
 
 ## Files
 

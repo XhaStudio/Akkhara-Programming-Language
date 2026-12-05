@@ -1,57 +1,1351 @@
-=== env
-MINGW64_NT-10.0-26200 DESKTOP-BG3BD1P 3.6.10-5a1665c8.x86_64 2026-09-28 10:40 UTC x86_64 Msys
-rustc 1.99.0 (b940084d7 2026-09-28)
-cargo 1.99.0 (5f94df478 2026-08-27)
-check.sh: line 18: cc: command not found
-perl: /usr/bin/perl
-make: MISSING
-pkg-config: MISSING
-8
-=== build + tests (debug)
---- build: exit=101
-error: linking with `link.exe` failed: exit code: 1
-error: linking with `link.exe` failed: exit code: 1
-error: linking with `link.exe` failed: exit code: 1
-error: linking with `link.exe` failed: exit code: 1
-error: linking with `link.exe` failed: exit code: 1
-error: linking with `link.exe` failed: exit code: 1
-error: linking with `link.exe` failed: exit code: 1
-error: could not compile `khronos_api` (build script) due to 1 previous error
-warning: build failed, waiting for other jobs to finish...
-error: could not compile `num-traits` (build script) due to 1 previous error
-error: could not compile `quote` (build script) due to 1 previous error
-error: could not compile `windows_x86_64_msvc` (build script) due to 1 previous error
-error: could not compile `proc-macro2` (build script) due to 1 previous error
-error: could not compile `crc32fast` (build script) due to 1 previous error
-error: could not compile `zerocopy` (build script) due to 1 previous error
-build failed: tail of log
-          
+warning: field `1` is never read
+  --> src\frontend\ast\expr.rs:44:20
+   |
+44 |     Neg(Box<Expr>, usize),                     // unary minus, line
+   |     ---            ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+44 -     Neg(Box<Expr>, usize),                     // unary minus, line
+44 +     Neg(Box<Expr>, ()),                     // unary minus, line
+   |
 
-error: linking with `link.exe` failed: exit code: 1
-  |
-  = note: "link.exe" "/NOLOGO" "C:\\Users\\Administrator\\Downloads\\Akkhara-compiler-research\\main\\target\\debug\\build\\proc-macro2-f53a34703f179e48\\rustcLXZMtO\\symbols.o" "<2 object files omitted>" "<sysroot>\\lib\\rustlib\\x86_64-pc-windows-msvc\\lib/{libstd-*,libpanic_unwind-*,libcfg_if-*,libwindows_link-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libunwind-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "kernel32.lib" "kernel32.lib" "kernel32.lib" "ntdll.lib" "userenv.lib" "ws2_32.lib" "dbghelp.lib" "/defaultlib:msvcrt" "/NXCOMPAT" "/OUT:C:\\Users\\Administrator\\Downloads\\Akkhara-compiler-research\\main\\target\\debug\\build\\proc-macro2-f53a34703f179e48\\build_script_build-f53a34703f179e48.exe" "/OPT:REF,NOICF" "/DEBUG" "/PDBALTPATH:%_PDB%" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\intrinsic.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\liballoc.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libcore.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libstd.natvis" "/DELAYLOAD:opengl32.dll" "/DELAYLOAD:gdi32.dll" "/DELAYLOAD:user32.dll" "/DELAYLOAD:dwmapi.dll" "/DELAYLOAD:uxtheme.dll" "/DELAYLOAD:imm32.dll" "/DELAYLOAD:shell32.dll" "/DELAYLOAD:ole32.dll" "/DELAYLOAD:combase.dll" "/DELAYLOAD:ws2_32.dll" "/DELAYLOAD:crypt32.dll" "/DELAYLOAD:secur32.dll" "/DELAYLOAD:bcrypt.dll" "/DELAYLOAD:bcryptprimitives.dll" "/DELAYLOAD:advapi32.dll" "delayimp.lib" "/IGNORE:4199"
-  = note: some arguments are omitted. use `--verbose` to show all linker arguments
-  = note: link: extra operand 'C:\\Users\\Administrator\\Downloads\\Akkhara-compiler-research\\main\\target\\debug\\build\\proc-macro2-f53a34703f179e48\\build_script_build-f53a34703f179e48.build_script_build.5afabac5e44aee4f-cgu.0.rcgu.o'
-          Try 'link --help' for more information.
-          
+warning: field `2` is never read
+  --> src\frontend\ast\expr.rs:82:32
+   |
+82 |     HttpGet(String, Box<Expr>, usize),
+   |     -------                    ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+82 -     HttpGet(String, Box<Expr>, usize),
+82 +     HttpGet(String, Box<Expr>, ()),
+   |
 
-error: linking with `link.exe` failed: exit code: 1
-  |
-  = note: "link.exe" "/NOLOGO" "C:\\Users\\Administrator\\Downloads\\Akkhara-compiler-research\\main\\target\\debug\\build\\zerocopy-5766fcab8d03e74e\\rustcFUfllx\\symbols.o" "<3 object files omitted>" "<sysroot>\\lib\\rustlib\\x86_64-pc-windows-msvc\\lib/{libstd-*,libpanic_unwind-*,libcfg_if-*,libwindows_link-*,librustc_demangle-*,libstd_detect-*,libhashbrown-*,librustc_std_workspace_alloc-*,libunwind-*,librustc_std_workspace_core-*,liballoc-*,libcore-*,libcompiler_builtins-*}.rlib" "kernel32.lib" "kernel32.lib" "kernel32.lib" "ntdll.lib" "userenv.lib" "ws2_32.lib" "dbghelp.lib" "/defaultlib:msvcrt" "/NXCOMPAT" "/OUT:C:\\Users\\Administrator\\Downloads\\Akkhara-compiler-research\\main\\target\\debug\\build\\zerocopy-5766fcab8d03e74e\\build_script_build-5766fcab8d03e74e.exe" "/OPT:REF,NOICF" "/DEBUG" "/PDBALTPATH:%_PDB%" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\intrinsic.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\liballoc.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libcore.natvis" "/NATVIS:<sysroot>\\lib\\rustlib\\etc\\libstd.natvis" "/DELAYLOAD:opengl32.dll" "/DELAYLOAD:gdi32.dll" "/DELAYLOAD:user32.dll" "/DELAYLOAD:dwmapi.dll" "/DELAYLOAD:uxtheme.dll" "/DELAYLOAD:imm32.dll" "/DELAYLOAD:shell32.dll" "/DELAYLOAD:ole32.dll" "/DELAYLOAD:combase.dll" "/DELAYLOAD:ws2_32.dll" "/DELAYLOAD:crypt32.dll" "/DELAYLOAD:secur32.dll" "/DELAYLOAD:bcrypt.dll" "/DELAYLOAD:bcryptprimitives.dll" "/DELAYLOAD:advapi32.dll" "delayimp.lib" "/IGNORE:4199"
-  = note: some arguments are omitted. use `--verbose` to show all linker arguments
-  = note: link: extra operand 'C:\\Users\\Administrator\\Downloads\\Akkhara-compiler-research\\main\\target\\debug\\build\\zerocopy-5766fcab8d03e74e\\build_script_build-5766fcab8d03e74e.build_script_build.ae74e38026cb1bff-cgu.0.rcgu.o'
-          Try 'link --help' for more information.
-          
+warning: field `unit` is never read
+   --> src\frontend\ast\stmt.rs:172:9
+    |
+170 |     Wait {
+    |     ---- field in this variant
+171 |         amount: Expr,
+172 |         unit: WaitUnit,
+    |         ^^^^
+    |
+    = note: `Stmt` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
 
-note: `link.exe` returned an unexpected error
+warning: function `op_name_mm` is never used
+   --> src\value\mod.rs:174:4
+    |
+174 | fn op_name_mm(op: char) -> &'static str {
+    |    ^^^^^^^^^^
 
-note: you may need to install Visual Studio build tools with the "C++ build tools" workload
+warning: constant `LIB_REQUEST_NAME` is never used
+   --> src\value\mod.rs:305:7
+    |
+305 | const LIB_REQUEST_NAME: &str = "request";
+    |       ^^^^^^^^^^^^^^^^
 
-error: could not compile `khronos_api` (build script) due to 1 previous error
-warning: build failed, waiting for other jobs to finish...
-error: could not compile `num-traits` (build script) due to 1 previous error
-error: could not compile `quote` (build script) due to 1 previous error
-error: could not compile `windows_x86_64_msvc` (build script) due to 1 previous error
-error: could not compile `proc-macro2` (build script) due to 1 previous error
-error: could not compile `crc32fast` (build script) due to 1 previous error
-error: could not compile `zerocopy` (build script) due to 1 previous error
+warning: constant `RESP_CLASS` is never used
+   --> src\value\mod.rs:306:7
+    |
+306 | const RESP_CLASS: &str = "request-response";
+    |       ^^^^^^^^^^
+
+warning: constant `RESP_STATUS` is never used
+   --> src\value\mod.rs:307:7
+    |
+307 | const RESP_STATUS: &str = "အခြေအနေကုဒ်";
+    |       ^^^^^^^^^^^
+
+warning: constant `RESP_BODY` is never used
+   --> src\value\mod.rs:308:7
+    |
+308 | const RESP_BODY: &str = "အကြောင်းအရာ";
+    |       ^^^^^^^^^
+
+warning: constant `RESP_OK` is never used
+   --> src\value\mod.rs:309:7
+    |
+309 | const RESP_OK: &str = "အောင်မြင်မှု";
+    |       ^^^^^^^
+
+warning: function `http_response_to_value` is never used
+   --> src\value\mod.rs:311:4
+    |
+311 | fn http_response_to_value(r: crate::stdlib::request::HttpResponse) -> Value {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `LIB_SERVER_NAME` is never used
+   --> src\value\mod.rs:342:7
+    |
+342 | const LIB_SERVER_NAME: &str = "server";
+    |       ^^^^^^^^^^^^^^^
+
+warning: constant `LIB_SERVER_NAME_MM` is never used
+   --> src\value\mod.rs:343:7
+    |
+343 | const LIB_SERVER_NAME_MM: &str = "ဆာဗာ";
+    |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_REQUEST_CLASS` is never used
+   --> src\value\mod.rs:344:7
+    |
+344 | const SERVER_REQUEST_CLASS: &str = "server-request";
+    |       ^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_RESPONSE_CLASS` is never used
+   --> src\value\mod.rs:345:7
+    |
+345 | const SERVER_RESPONSE_CLASS: &str = "server-response";
+    |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_STATUS` is never used
+   --> src\value\mod.rs:346:7
+    |
+346 | const SERVER_STATUS: &str = "status";
+    |       ^^^^^^^^^^^^^
+
+warning: constant `SERVER_STATUS_MM` is never used
+   --> src\value\mod.rs:347:7
+    |
+347 | const SERVER_STATUS_MM: &str = "အခြေအနေကုဒ်";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_BODY` is never used
+   --> src\value\mod.rs:348:7
+    |
+348 | const SERVER_BODY: &str = "body";
+    |       ^^^^^^^^^^^
+
+warning: constant `SERVER_BODY_MM` is never used
+   --> src\value\mod.rs:349:7
+    |
+349 | const SERVER_BODY_MM: &str = "အကြောင်းအရာ";
+    |       ^^^^^^^^^^^^^^
+
+warning: constant `SERVER_DEFAULT_CONTENT_TYPE` is never used
+   --> src\value\mod.rs:351:7
+    |
+351 | const SERVER_DEFAULT_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_CONTENT_TYPE` is never used
+   --> src\value\mod.rs:352:7
+    |
+352 | const SERVER_CONTENT_TYPE: &str = "content_type";
+    |       ^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_CONTENT_TYPE_MM` is never used
+   --> src\value\mod.rs:353:7
+    |
+353 | const SERVER_CONTENT_TYPE_MM: &str = "အမျိုးအစား";
+    |       ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_HEADERS` is never used
+   --> src\value\mod.rs:355:7
+    |
+355 | const SERVER_HEADERS: &str = "headers";
+    |       ^^^^^^^^^^^^^^
+
+warning: constant `SERVER_HEADERS_MM` is never used
+   --> src\value\mod.rs:356:7
+    |
+356 | const SERVER_HEADERS_MM: &str = "ခေါင်းစီး";
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_PATH_PARAMS` is never used
+   --> src\value\mod.rs:358:7
+    |
+358 | const SERVER_PATH_PARAMS: &str = "path_params";
+    |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_PATH_PARAMS_MM` is never used
+   --> src\value\mod.rs:359:7
+    |
+359 | const SERVER_PATH_PARAMS_MM: &str = "လမ်းအပိုင်း";
+    |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_QUERY_PARAMS` is never used
+   --> src\value\mod.rs:362:7
+    |
+362 | const SERVER_QUERY_PARAMS: &str = "query_params";
+    |       ^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_QUERY_PARAMS_MM` is never used
+   --> src\value\mod.rs:363:7
+    |
+363 | const SERVER_QUERY_PARAMS_MM: &str = "မေးခွန်းအပိုင်း";
+    |       ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_HEAD_METHOD` is never used
+   --> src\value\mod.rs:366:7
+    |
+366 | const SERVER_HEAD_METHOD: &str = "HEAD";
+    |       ^^^^^^^^^^^^^^^^^^
+
+warning: enum `PathPart` is never used
+   --> src\value\mod.rs:371:6
+    |
+371 | enum PathPart {
+    |      ^^^^^^^^
+
+warning: struct `ServerRoute` is never constructed
+   --> src\value\mod.rs:379:8
+    |
+379 | struct ServerRoute {
+    |        ^^^^^^^^^^^
+
+warning: function `split_route_path` is never used
+   --> src\value\mod.rs:394:4
+    |
+394 | fn split_route_path(path: &str) -> Vec<PathPart> {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `route_shape` is never used
+   --> src\value\mod.rs:404:4
+    |
+404 | fn route_shape(parts: &[PathPart]) -> String {
+    |    ^^^^^^^^^^^
+
+warning: function `route_is_literal` is never used
+   --> src\value\mod.rs:415:4
+    |
+415 | fn route_is_literal(route: &ServerRoute) -> bool {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `match_route` is never used
+   --> src\value\mod.rs:423:4
+    |
+423 | fn match_route(route: &ServerRoute, path: &str) -> Option<Vec<(String, String)>> {
+    |    ^^^^^^^^^^^
+
+warning: function `pairs_to_dict` is never used
+   --> src\value\mod.rs:454:4
+    |
+454 | fn pairs_to_dict(pairs: &[(String, String)]) -> Value {
+    |    ^^^^^^^^^^^^^
+
+warning: function `server_request_value` is never used
+   --> src\value\mod.rs:466:4
+    |
+466 | fn server_request_value(
+    |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `server_reply_value` is never used
+   --> src\value\mod.rs:530:4
+    |
+530 | fn server_reply_value(
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `server_set_field` is never used
+   --> src\value\mod.rs:560:4
+    |
+560 | fn server_set_field(fields: &mut Vec<(String, Value)>, name: &str, mm: &str, value: Value) {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `server_field` is never used
+   --> src\value\mod.rs:570:4
+    |
+570 | fn server_field<'a>(fields: &'a [(String, Value)], name: &str, mm: &str) -> Option<&'a Value> {
+    |    ^^^^^^^^^^^^
+
+warning: function `server_headers_of` is never used
+   --> src\value\mod.rs:578:4
+    |
+578 | fn server_headers_of(fields: &[(String, Value)]) -> Vec<(String, String)> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `server_response_of` is never used
+   --> src\value\mod.rs:591:4
+    |
+591 | fn server_response_of(value: Option<Value>) -> (u16, String, String, Vec<(String, String)>) {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `server_route_err` is never used
+   --> src\value\mod.rs:641:4
+    |
+641 | fn server_route_err(msg: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `server_listen_err` is never used
+   --> src\value\mod.rs:645:4
+    |
+645 | fn server_listen_err(msg: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: constant `LIB_JSON_NAME` is never used
+   --> src\value\mod.rs:669:7
+    |
+669 | const LIB_JSON_NAME: &str = "json";
+    |       ^^^^^^^^^^^^^
+
+warning: constant `LIB_JSON_NAME_MM` is never used
+   --> src\value\mod.rs:670:7
+    |
+670 | const LIB_JSON_NAME_MM: &str = "ဂျေဆန်";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `LIB_FILE_NAME` is never used
+   --> src\value\mod.rs:678:7
+    |
+678 | const LIB_FILE_NAME: &str = "file";
+    |       ^^^^^^^^^^^^^
+
+warning: constant `LIB_FILE_NAME_MM` is never used
+   --> src\value\mod.rs:679:7
+    |
+679 | const LIB_FILE_NAME_MM: &str = "ဖိုင်";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `LIB_APP_NAME` is never used
+   --> src\value\mod.rs:810:7
+    |
+810 | const LIB_APP_NAME: &str = "App";
+    |       ^^^^^^^^^^^^
+
+warning: constant `APP_WINDOW_CLASS` is never used
+   --> src\value\mod.rs:811:7
+    |
+811 | const APP_WINDOW_CLASS: &str = "App-window";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `APP_WIDGET_CLASS` is never used
+   --> src\value\mod.rs:812:7
+    |
+812 | const APP_WIDGET_CLASS: &str = "App-widget";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: function `app_window_handle` is never used
+   --> src\value\mod.rs:814:4
+    |
+814 | fn app_window_handle(id: u64) -> Value {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `app_widget_handle` is never used
+   --> src\value\mod.rs:824:4
+    |
+824 | fn app_widget_handle(id: u64, kind: &str) -> Value {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `app_handle_id` is never used
+   --> src\value\mod.rs:837:4
+    |
+837 | fn app_handle_id(v: &Value, fn_name: &str, line: usize) -> Result<u64, String> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `app_argc` is never used
+   --> src\value\mod.rs:858:4
+    |
+858 | fn app_argc(fn_name: &str, got: usize, min: usize, max: usize, line: usize) -> Result<(), String> {
+    |    ^^^^^^^^
+
+warning: function `app_want_text_err` is never used
+   --> src\value\mod.rs:875:4
+    |
+875 | fn app_want_text_err(fn_name: &str, line: usize, want: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `app_num` is never used
+   --> src\value\mod.rs:883:4
+    |
+883 | fn app_num(v: &Value, fn_name: &str, line: usize) -> Result<f32, String> {
+    |    ^^^^^^^
+
+warning: function `app_func_name` is never used
+   --> src\value\mod.rs:893:4
+    |
+893 | fn app_func_name(v: &Value, fn_name: &str, line: usize) -> Result<String, String> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `app_items` is never used
+   --> src\value\mod.rs:906:4
+    |
+906 | fn app_items(v: &Value, fn_name: &str, line: usize) -> Result<Vec<String>, String> {
+    |    ^^^^^^^^^
+
+warning: function `app_row_cells` is never used
+   --> src\value\mod.rs:920:4
+    |
+920 | fn app_row_cells(row: &Value) -> Vec<String> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `app_rows` is never used
+   --> src\value\mod.rs:930:4
+    |
+930 | fn app_rows(v: &Value, fn_name: &str, line: usize) -> Result<Vec<Vec<String>>, String> {
+    |    ^^^^^^^^
+
+warning: function `app_items_value` is never used
+   --> src\value\mod.rs:945:4
+    |
+945 | fn app_items_value(
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `app_index` is never used
+   --> src\value\mod.rs:990:4
+    |
+990 | fn app_index(v: &Value, fn_name: &str, line: usize) -> Result<usize, String> {
+    |    ^^^^^^^^^
+
+warning: function `app_value_from` is never used
+    --> src\value\mod.rs:1009:4
+     |
+1009 | fn app_value_from(v: &Value) -> crate::stdlib::app::AppValue {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `app_value_to` is never used
+    --> src\value\mod.rs:1018:4
+     |
+1018 | fn app_value_to(v: crate::stdlib::app::AppValue) -> Value {
+     |    ^^^^^^^^^^^^
+
+warning: function `app_err` is never used
+    --> src\value\mod.rs:1037:4
+     |
+1037 | fn app_err(e: String, line: usize) -> String {
+     |    ^^^^^^^
+
+warning: function `app_parse_number` is never used
+    --> src\value\mod.rs:1046:4
+     |
+1046 | fn app_parse_number(text: &str) -> Option<Value> {
+     |    ^^^^^^^^^^^^^^^^
+
+warning: function `lib_fn_argc` is never used
+    --> src\value\mod.rs:1347:4
+     |
+1347 | fn lib_fn_argc(
+     |    ^^^^^^^^^^^
+
+warning: function `lib_fn_argc_range` is never used
+    --> src\value\mod.rs:1371:4
+     |
+1371 | fn lib_fn_argc_range(
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: constant `FX_SEED` is never used
+    --> src\value\mod.rs:1425:7
+     |
+1425 | const FX_SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+     |       ^^^^^^^
+
+warning: function `index_target_err` is never used
+    --> src\value\mod.rs:2081:4
+     |
+2081 | fn index_target_err(line: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^
+
+warning: function `loop_not_numeric_err` is never used
+    --> src\value\mod.rs:2156:4
+     |
+2156 | fn loop_not_numeric_err(line: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `loop_not_iterable_err` is never used
+    --> src\value\mod.rs:2163:4
+     |
+2163 | fn loop_not_iterable_err(line: usize, type_name: &str) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `cmp_type_err` is never used
+    --> src\value\mod.rs:2170:4
+     |
+2170 | fn cmp_type_err(line: usize, t1: &str, t2: &str, op: &str) -> String {
+     |    ^^^^^^^^^^^^
+
+warning: function `bool_operand` is never used
+    --> src\value\mod.rs:2200:4
+     |
+2200 | fn bool_operand(v: &Value, line: usize) -> Result<bool, String> {
+     |    ^^^^^^^^^^^^
+
+warning: function `compare_values` is never used
+    --> src\value\mod.rs:2216:4
+     |
+2216 | fn compare_values(lhs: &Value, rhs: &Value, op: &str, line: usize) -> Result<bool, String> {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `ord` is never used
+    --> src\value\mod.rs:2248:4
+     |
+2248 | fn ord(a: f64, b: f64, op: &str) -> bool {
+     |    ^^^
+
+warning: function `numeric_fold` is never used
+    --> src\value\mod.rs:2265:4
+     |
+2265 | fn numeric_fold(lv: &Value, rv: &Value, op: char) -> Option<Value> {
+     |    ^^^^^^^^^^^^
+
+warning: function `arith` is never used
+    --> src\value\mod.rs:2286:4
+     |
+2286 | fn arith(
+     |    ^^^^^
+
+warning: function `binary_op` is never used
+    --> src\value\mod.rs:2299:4
+     |
+2299 | fn binary_op(
+     |    ^^^^^^^^^
+
+warning: function `numeric_op` is never used
+    --> src\value\mod.rs:2370:4
+     |
+2370 | fn numeric_op(a: f64, b: f64, op: char, line: usize) -> Result<Value, String> {
+     |    ^^^^^^^^^^
+
+warning: function `recursion_depth_err` is never used
+    --> src\value\mod.rs:2627:4
+     |
+2627 | fn recursion_depth_err(line: usize, limit: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^
+
+warning: function `zero_step_err` is never used
+    --> src\value\mod.rs:2635:4
+     |
+2635 | fn zero_step_err(line: usize) -> String {
+     |    ^^^^^^^^^^^^^
+
+warning: function `mentions` is never used
+    --> src\value\mod.rs:2832:4
+     |
+2832 | fn mentions(expr: &Expr, name: &str) -> bool {
+     |    ^^^^^^^^
+
+warning: function `has_embedded` is never used
+   --> src\project\bundle.rs:140:8
+    |
+140 | pub fn has_embedded(name: &str) -> bool {
+    |        ^^^^^^^^^^^^
+
+warning: fields `loaded` and `loading` are never read
+  --> src\project\library.rs:24:5
+   |
+23 | pub struct LibraryLoader {
+   |            ------------- fields in this struct
+24 |     loaded: HashMap<String, ()>,
+   |     ^^^^^^
+...
+28 |     loading: HashSet<String>,
+   |     ^^^^^^^
+
+warning: methods `mark_loaded`, `is_loaded`, `begin_loading`, `end_loading`, `find_dynamic_source`, and `find_script_source` are never used
+   --> src\project\library.rs:88:12
+    |
+ 77 | impl LibraryLoader {
+    | ------------------ methods in this implementation
+...
+ 88 |     pub fn mark_loaded(&mut self, name: &str) {
+    |            ^^^^^^^^^^^
+...
+ 92 |     pub fn is_loaded(&self, name: &str) -> bool {
+    |            ^^^^^^^^^
+...
+149 |     pub fn begin_loading(&mut self, name: &str) -> bool {
+    |            ^^^^^^^^^^^^^
+...
+153 |     pub fn end_loading(&mut self, name: &str) {
+    |            ^^^^^^^^^^^
+...
+163 |     pub fn find_dynamic_source(&self, name: &str) -> Option<String> {
+    |            ^^^^^^^^^^^^^^^^^^^
+...
+180 |     pub fn find_script_source(&self, name: &str) -> Option<String> {
+    |            ^^^^^^^^^^^^^^^^^^
+
+warning: constant `BUTTON_WIDTH` is never used
+  --> src\runtime\app.rs:85:7
+   |
+85 | const BUTTON_WIDTH: i32 = 100;
+   |       ^^^^^^^^^^^^
+
+warning: field `slot` is never read
+  --> src\shared\sym.rs:23:16
+   |
+21 | pub(crate) struct Sym {
+   |                   --- field in this struct
+22 |     name: std::sync::Arc<str>,
+23 |     pub(crate) slot: Cell<u32>,
+   |                ^^^^
+   |
+   = note: `Sym` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> src\shared\sym.rs:35:19
+   |
+26 | impl Sym {
+   | -------- method in this implementation
+...
+35 |     pub(crate) fn as_str(&self) -> &str {
+   |                   ^^^^^^
+
+warning: enum `AppValue` is never used
+  --> src\stdlib\app\mod.rs:59:10
+   |
+59 | pub enum AppValue {
+   |          ^^^^^^^^
+
+warning: method `as_text` is never used
+  --> src\stdlib\app\mod.rs:73:12
+   |
+70 | impl AppValue {
+   | ------------- method in this implementation
+...
+73 |     pub fn as_text(&self) -> String {
+   |            ^^^^^^^
+
+warning: function `err_not_a_handle` is never used
+   --> src\stdlib\app\mod.rs:105:4
+    |
+105 | fn err_not_a_handle(id: u64, want: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `err_unknown_handle` is never used
+   --> src\stdlib\app\mod.rs:112:4
+    |
+112 | fn err_unknown_handle(id: u64) -> String {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `err_unsupported` is never used
+   --> src\stdlib\app\mod.rs:119:4
+    |
+119 | fn err_unsupported(kind: &str, op: &str, detail: &str) -> String {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `err_run` is never used
+   --> src\stdlib\app\mod.rs:126:4
+    |
+126 | fn err_run(detail: &str) -> String {
+    |    ^^^^^^^
+
+warning: function `err_bad_event` is never used
+   --> src\stdlib\app\mod.rs:130:4
+    |
+130 | fn err_bad_event(fn_name: &str, detail: &str) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `err_bad_color` is never used
+   --> src\stdlib\app\mod.rs:134:4
+    |
+134 | fn err_bad_color(name: &str) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `err_missing_callback` is never used
+   --> src\stdlib\app\mod.rs:151:8
+    |
+151 | pub fn err_missing_callback(name: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `err_not_a_number` is never used
+   --> src\stdlib\app\mod.rs:161:8
+    |
+161 | pub fn err_not_a_number(text: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: struct `Color` is never constructed
+   --> src\stdlib\app\mod.rs:173:12
+    |
+173 | pub struct Color {
+    |            ^^^^^
+
+warning: methods `to_color32`, `lighten`, and `darken` are never used
+   --> src\stdlib\app\mod.rs:180:8
+    |
+179 | impl Color {
+    | ---------- methods in this implementation
+180 |     fn to_color32(self) -> Color32 {
+    |        ^^^^^^^^^^
+...
+184 |     fn lighten(self, amount: f32) -> Color32 {
+    |        ^^^^^^^
+...
+192 |     fn darken(self, amount: f32) -> Color32 {
+    |        ^^^^^^
+
+warning: function `parse_color` is never used
+   --> src\stdlib\app\mod.rs:203:8
+    |
+203 | pub fn parse_color(name: &str) -> Result<Color, String> {
+    |        ^^^^^^^^^^^
+
+warning: constant `DEFAULT_WINDOW_BG` is never used
+   --> src\stdlib\app\mod.rs:261:7
+    |
+261 | const DEFAULT_WINDOW_BG: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF4);
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `DEFAULT_TEXT` is never used
+   --> src\stdlib\app\mod.rs:262:7
+    |
+262 | const DEFAULT_TEXT: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
+    |       ^^^^^^^^^^^^
+
+warning: constant `DEFAULT_FIELD_BG` is never used
+   --> src\stdlib\app\mod.rs:263:7
+    |
+263 | const DEFAULT_FIELD_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `DEFAULT_BUTTON_BG` is never used
+   --> src\stdlib\app\mod.rs:264:7
+    |
+264 | const DEFAULT_BUTTON_BG: Color32 = Color32::from_rgb(0xE0, 0xE0, 0xE0);
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `DISABLED_BG` is never used
+   --> src\stdlib\app\mod.rs:265:7
+    |
+265 | const DISABLED_BG: Color32 = Color32::from_rgb(0xEC, 0xEC, 0xEC);
+    |       ^^^^^^^^^^^
+
+warning: constant `DISABLED_TEXT` is never used
+   --> src\stdlib\app\mod.rs:266:7
+    |
+266 | const DISABLED_TEXT: Color32 = Color32::from_rgb(0x9E, 0x9E, 0x9E);
+    |       ^^^^^^^^^^^^^
+
+warning: constant `BORDER` is never used
+   --> src\stdlib\app\mod.rs:267:7
+    |
+267 | const BORDER: Color32 = Color32::from_rgb(0x8C, 0x8C, 0x8C);
+    |       ^^^^^^
+
+warning: constant `SELECTED_BG` is never used
+   --> src\stdlib\app\mod.rs:269:7
+    |
+269 | const SELECTED_BG: Color32 = Color32::from_rgb(0xCC, 0xE0, 0xFF);
+    |       ^^^^^^^^^^^
+
+warning: constant `HOVER_BG` is never used
+   --> src\stdlib\app\mod.rs:270:7
+    |
+270 | const HOVER_BG: Color32 = Color32::from_rgb(0xEE, 0xF3, 0xFA);
+    |       ^^^^^^^^
+
+warning: constant `HEADER_BG` is never used
+   --> src\stdlib\app\mod.rs:271:7
+    |
+271 | const HEADER_BG: Color32 = Color32::from_rgb(0xE4, 0xE8, 0xEF);
+    |       ^^^^^^^^^
+
+warning: constant `GRID_LINE` is never used
+   --> src\stdlib\app\mod.rs:272:7
+    |
+272 | const GRID_LINE: Color32 = Color32::from_rgb(0xD0, 0xD4, 0xDA);
+    |       ^^^^^^^^^
+
+warning: constant `DEFAULT_FONT_SIZE` is never used
+   --> src\stdlib\app\mod.rs:274:7
+    |
+274 | const DEFAULT_FONT_SIZE: f32 = 14.0;
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: enum `Kind` is never used
+   --> src\stdlib\app\mod.rs:282:10
+    |
+282 | pub enum Kind {
+    |          ^^^^
+
+warning: method `name` is never used
+   --> src\stdlib\app\mod.rs:297:12
+    |
+295 | impl Kind {
+    | --------- method in this implementation
+296 |     /// The english name used in messages (`App.get` on a canvas, ...).
+297 |     pub fn name(self) -> &'static str {
+    |            ^^^^
+
+warning: enum `WidgetValue` is never used
+   --> src\stdlib\app\mod.rs:315:6
+    |
+315 | enum WidgetValue {
+    |      ^^^^^^^^^^^
+
+warning: enum `DrawOp` is never used
+   --> src\stdlib\app\mod.rs:325:6
+    |
+325 | enum DrawOp {
+    |      ^^^^^^
+
+warning: struct `Widget` is never constructed
+   --> src\stdlib\app\mod.rs:354:8
+    |
+354 | struct Widget {
+    |        ^^^^^^
+
+warning: associated items `new`, `font_size`, and `rect` are never used
+   --> src\stdlib\app\mod.rs:389:8
+    |
+388 | impl Widget {
+    | ----------- associated items in this implementation
+389 |     fn new(id: u64, kind: Kind) -> Self {
+    |        ^^^
+...
+416 |     fn font_size(&self) -> f32 {
+    |        ^^^^^^^^^
+...
+422 |     fn rect(&self, origin: Pos2) -> Rect {
+    |        ^^^^
+
+warning: struct `KeyBinding` is never constructed
+   --> src\stdlib\app\mod.rs:431:8
+    |
+431 | struct KeyBinding {
+    |        ^^^^^^^^^^
+
+warning: struct `Timer` is never constructed
+   --> src\stdlib\app\mod.rs:437:8
+    |
+437 | struct Timer {
+    |        ^^^^^
+
+warning: struct `Window` is never constructed
+   --> src\stdlib\app\mod.rs:443:8
+    |
+443 | struct Window {
+    |        ^^^^^^
+
+warning: enum `GuiEvent` is never used
+   --> src\stdlib\app\mod.rs:464:10
+    |
+464 | pub enum GuiEvent {
+    |          ^^^^^^^^
+
+warning: struct `Session` is never constructed
+   --> src\stdlib\app\mod.rs:483:8
+    |
+483 | struct Session {
+    |        ^^^^^^^
+
+warning: struct `Model` is never constructed
+   --> src\stdlib\app\mod.rs:491:8
+    |
+491 | struct Model {
+    |        ^^^^^
+
+warning: static `MODEL` is never used
+   --> src\stdlib\app\mod.rs:499:8
+    |
+499 | static MODEL: Mutex<Model> = Mutex::new(Model {
+    |        ^^^^^
+
+warning: function `model` is never used
+   --> src\stdlib\app\mod.rs:507:4
+    |
+507 | fn model() -> MutexGuard<'static, Model> {
+    |    ^^^^^
+
+warning: static `EVENTS` is never used
+   --> src\stdlib\app\mod.rs:514:8
+    |
+514 | static EVENTS: Mutex<Option<Receiver<GuiEvent>>> = Mutex::new(None);
+    |        ^^^^^^
+
+warning: function `events` is never used
+   --> src\stdlib\app\mod.rs:516:4
+    |
+516 | fn events() -> MutexGuard<'static, Option<Receiver<GuiEvent>>> {
+    |    ^^^^^^
+
+warning: function `next_id` is never used
+   --> src\stdlib\app\mod.rs:520:4
+    |
+520 | fn next_id() -> u64 {
+    |    ^^^^^^^
+
+warning: methods `window_index`, `window_mut`, `widget_index`, `widget_mut`, and `canvas_mut` are never used
+   --> src\stdlib\app\mod.rs:525:8
+    |
+524 | impl Model {
+    | ---------- methods in this implementation
+525 |     fn window_index(&self, id: u64) -> Result<usize, String> {
+    |        ^^^^^^^^^^^^
+...
+539 |     fn window_mut(&mut self, id: u64) -> Result<&mut Window, String> {
+    |        ^^^^^^^^^^
+...
+545 |     fn widget_index(&self, id: u64) -> Result<(usize, usize), String> {
+    |        ^^^^^^^^^^^^
+...
+557 |     fn widget_mut(&mut self, id: u64) -> Result<&mut Widget, String> {
+    |        ^^^^^^^^^^
+...
+564 |     fn canvas_mut(&mut self, id: u64) -> Result<&mut Widget, String> {
+    |        ^^^^^^^^^^
+
+warning: function `screen` is never used
+   --> src\stdlib\app\mod.rs:583:8
+    |
+583 | pub fn screen(width: f32, height: f32) -> u64 {
+    |        ^^^^^^
+
+warning: function `title` is never used
+   --> src\stdlib\app\mod.rs:606:8
+    |
+606 | pub fn title(id: u64, text: &str) -> Result<(), String> {
+    |        ^^^^^
+
+warning: function `close` is never used
+   --> src\stdlib\app\mod.rs:614:8
+    |
+614 | pub fn close(id: u64) -> Result<(), String> {
+    |        ^^^^^
+
+warning: function `add_widget` is never used
+   --> src\stdlib\app\mod.rs:626:4
+    |
+626 | fn add_widget(window: u64, widget: Widget) -> Result<u64, String> {
+    |    ^^^^^^^^^^
+
+warning: function `label` is never used
+   --> src\stdlib\app\mod.rs:635:8
+    |
+635 | pub fn label(window: u64, text: &str, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^
+
+warning: function `button` is never used
+   --> src\stdlib\app\mod.rs:646:8
+    |
+646 | pub fn button(
+    |        ^^^^^^
+
+warning: function `input` is never used
+   --> src\stdlib\app\mod.rs:664:8
+    |
+664 | pub fn input(window: u64, x: f32, y: f32, width: f32) -> Result<u64, String> {
+    |        ^^^^^
+
+warning: function `textarea` is never used
+   --> src\stdlib\app\mod.rs:675:8
+    |
+675 | pub fn textarea(window: u64, x: f32, y: f32, width: f32, height: f32) -> Result<u64, String> {
+    |        ^^^^^^^^
+
+warning: function `checkbox` is never used
+   --> src\stdlib\app\mod.rs:686:8
+    |
+686 | pub fn checkbox(window: u64, text: &str, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^^^^
+
+warning: function `choice` is never used
+   --> src\stdlib\app\mod.rs:697:8
+    |
+697 | pub fn choice(window: u64, items: Vec<String>, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^^
+
+warning: function `listbox` is never used
+   --> src\stdlib\app\mod.rs:713:8
+    |
+713 | pub fn listbox(
+    |        ^^^^^^^
+
+warning: function `table` is never used
+   --> src\stdlib\app\mod.rs:733:8
+    |
+733 | pub fn table(
+    |        ^^^^^
+
+warning: function `image` is never used
+   --> src\stdlib\app\mod.rs:754:8
+    |
+754 | pub fn image(window: u64, path: &str, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^
+
+warning: function `canvas` is never used
+   --> src\stdlib\app\mod.rs:771:8
+    |
+771 | pub fn canvas(window: u64, x: f32, y: f32, width: f32, height: f32) -> Result<u64, String> {
+    |        ^^^^^^
+
+warning: function `get` is never used
+   --> src\stdlib\app\mod.rs:788:8
+    |
+788 | pub fn get(id: u64) -> Result<AppValue, String> {
+    |        ^^^
+
+warning: function `set` is never used
+   --> src\stdlib\app\mod.rs:825:8
+    |
+825 | pub fn set(id: u64, value: AppValue) -> Result<(), String> {
+    |        ^^^
+
+warning: function `items` is never used
+   --> src\stdlib\app\mod.rs:924:8
+    |
+924 | pub fn items(id: u64) -> Result<AppValue, String> {
+    |        ^^^^^
+
+warning: function `set_items` is never used
+   --> src\stdlib\app\mod.rs:942:8
+    |
+942 | pub fn set_items(id: u64, value: AppValue) -> Result<(), String> {
+    |        ^^^^^^^^^
+
+warning: function `cell` is never used
+   --> src\stdlib\app\mod.rs:996:8
+    |
+996 | pub fn cell(id: u64, row: usize, column: usize) -> Result<AppValue, String> {
+    |        ^^^^
+
+warning: function `set_cell` is never used
+    --> src\stdlib\app\mod.rs:1018:8
+     |
+1018 | pub fn set_cell(id: u64, row: usize, column: usize, value: &AppValue) -> Result<(), String> {
+     |        ^^^^^^^^
+
+warning: function `move_to` is never used
+    --> src\stdlib\app\mod.rs:1038:8
+     |
+1038 | pub fn move_to(id: u64, x: f32, y: f32) -> Result<(), String> {
+     |        ^^^^^^^
+
+warning: function `resize` is never used
+    --> src\stdlib\app\mod.rs:1047:8
+     |
+1047 | pub fn resize(id: u64, width: f32, height: f32) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `color` is never used
+    --> src\stdlib\app\mod.rs:1056:8
+     |
+1056 | pub fn color(id: u64, fg: Option<&str>, bg: Option<&str>) -> Result<(), String> {
+     |        ^^^^^
+
+warning: function `font` is never used
+    --> src\stdlib\app\mod.rs:1073:8
+     |
+1073 | pub fn font(id: u64, name: &str, size: f32) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `show` is never used
+    --> src\stdlib\app\mod.rs:1082:8
+     |
+1082 | pub fn show(id: u64) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `hide` is never used
+    --> src\stdlib\app\mod.rs:1088:8
+     |
+1088 | pub fn hide(id: u64) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `enable` is never used
+    --> src\stdlib\app\mod.rs:1095:8
+     |
+1095 | pub fn enable(id: u64) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `disable` is never used
+    --> src\stdlib\app\mod.rs:1101:8
+     |
+1101 | pub fn disable(id: u64) -> Result<(), String> {
+     |        ^^^^^^^
+
+warning: function `rect` is never used
+    --> src\stdlib\app\mod.rs:1111:8
+     |
+1111 | pub fn rect(id: u64, x: f32, y: f32, w: f32, h: f32, color: &str) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `circle` is never used
+    --> src\stdlib\app\mod.rs:1124:8
+     |
+1124 | pub fn circle(id: u64, x: f32, y: f32, r: f32, color: &str) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `line` is never used
+    --> src\stdlib\app\mod.rs:1133:8
+     |
+1133 | pub fn line(id: u64, x1: f32, y1: f32, x2: f32, y2: f32, color: &str) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `text` is never used
+    --> src\stdlib\app\mod.rs:1146:8
+     |
+1146 | pub fn text(id: u64, x: f32, y: f32, content: &str, color: &str) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `clear` is never used
+    --> src\stdlib\app\mod.rs:1159:8
+     |
+1159 | pub fn clear(id: u64) -> Result<(), String> {
+     |        ^^^^^
+
+warning: function `on_key` is never used
+    --> src\stdlib\app\mod.rs:1171:8
+     |
+1171 | pub fn on_key(window: u64, key: &str, func: &str) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `every` is never used
+    --> src\stdlib\app\mod.rs:1192:8
+     |
+1192 | pub fn every(window: u64, ms: u64, func: &str) -> Result<(), String> {
+     |        ^^^^^
+
+warning: function `parse_key` is never used
+    --> src\stdlib\app\mod.rs:1210:4
+     |
+1210 | fn parse_key(name: &str) -> Option<egui::Key> {
+     |    ^^^^^^^^^
+
+warning: function `key_works_while_typing` is never used
+    --> src\stdlib\app\mod.rs:1290:4
+     |
+1290 | fn key_works_while_typing(key: egui::Key) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `message` is never used
+    --> src\stdlib\app\mod.rs:1303:8
+     |
+1303 | pub fn message(text: &str) {
+     |        ^^^^^^^
+
+warning: function `ask` is never used
+    --> src\stdlib\app\mod.rs:1312:8
+     |
+1312 | pub fn ask(text: &str) -> bool {
+     |        ^^^
+
+warning: function `pick_file` is never used
+    --> src\stdlib\app\mod.rs:1325:8
+     |
+1325 | pub fn pick_file() -> String {
+     |        ^^^^^^^^^
+
+warning: function `myanmar_font_candidates` is never used
+    --> src\stdlib\app\mod.rs:1340:4
+     |
+1340 | fn myanmar_font_candidates() -> Vec<(String, PathBuf)> {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `LOADED_FAMILIES` is never used
+    --> src\stdlib\app\mod.rs:1405:8
+     |
+1405 | static LOADED_FAMILIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+     |        ^^^^^^^^^^^^^^^
+
+warning: function `install_fonts` is never used
+    --> src\stdlib\app\mod.rs:1407:4
+     |
+1407 | fn install_fonts(ctx: &egui::Context) {
+     |    ^^^^^^^^^^^^^
+
+warning: function `family_for` is never used
+    --> src\stdlib\app\mod.rs:1454:4
+     |
+1454 | fn family_for(widget: &Widget) -> FontFamily {
+     |    ^^^^^^^^^^
+
+warning: function `font_id` is never used
+    --> src\stdlib\app\mod.rs:1469:4
+     |
+1469 | fn font_id(widget: &Widget) -> FontId {
+     |    ^^^^^^^
+
+warning: enum `Action` is never used
+    --> src\stdlib\app\mod.rs:1479:6
+     |
+1479 | enum Action {
+     |      ^^^^^^
+
+warning: struct `GuiApp` is never constructed
+    --> src\stdlib\app\mod.rs:1490:8
+     |
+1490 | struct GuiApp {
+     |        ^^^^^^
+
+warning: function `paint_window` is never used
+    --> src\stdlib\app\mod.rs:1544:4
+     |
+1544 | fn paint_window(ui: &mut egui::Ui, window_id: u64, actions: &mut Vec<Action>) {
+     |    ^^^^^^^^^^^^
+
+warning: function `paint_widget` is never used
+    --> src\stdlib\app\mod.rs:1657:4
+     |
+1657 | fn paint_widget(
+     |    ^^^^^^^^^^^^
+
+warning: function `run_actions` is never used
+    --> src\stdlib\app\mod.rs:2064:4
+     |
+2064 | fn run_actions(actions: &mut Vec<Action>) {
+     |    ^^^^^^^^^^^
+
+warning: function `gui_thread` is never used
+    --> src\stdlib\app\mod.rs:2118:4
+     |
+2118 | fn gui_thread(root: u64, tx: Sender<GuiEvent>) {
+     |    ^^^^^^^^^^
+
+warning: function `gui_session` is never used
+    --> src\stdlib\app\mod.rs:2152:4
+     |
+2152 | fn gui_session(root: u64) -> Option<String> {
+     |    ^^^^^^^^^^^
+
+warning: function `event_loop_hook` is never used
+    --> src\stdlib\app\mod.rs:2193:4
+     |
+2193 | fn event_loop_hook(builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>) {
+     |    ^^^^^^^^^^^^^^^
+
+warning: function `run` is never used
+    --> src\stdlib\app\mod.rs:2234:8
+     |
+2234 | pub fn run(
+     |        ^^^
+
+warning: struct `HttpResponse` is never constructed
+  --> src\stdlib\request\mod.rs:33:12
+   |
+33 | pub struct HttpResponse {
+   |            ^^^^^^^^^^^^
+
+warning: constant `REQUEST_TIMEOUT_SECS` is never used
+  --> src\stdlib\request\mod.rs:41:7
+   |
+41 | const REQUEST_TIMEOUT_SECS: u64 = 20;
+   |       ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `agent` is never used
+  --> src\stdlib\request\mod.rs:48:4
+   |
+48 | fn agent() -> ureq::Agent {
+   |    ^^^^^
+
+warning: function `to_http_response` is never used
+  --> src\stdlib\request\mod.rs:63:4
+   |
+63 | fn to_http_response(status: u16, resp: ureq::Response) -> HttpResponse {
+   |    ^^^^^^^^^^^^^^^^
+
+warning: function `get` is never used
+  --> src\stdlib\request\mod.rs:93:8
+   |
+93 | pub fn get(url: &str) -> Result<HttpResponse, String> {
+   |        ^^^
+
+warning: function `post` is never used
+   --> src\stdlib\request\mod.rs:108:8
+    |
+108 | pub fn post(url: &str, data: &str) -> Result<HttpResponse, String> {
+    |        ^^^^
+
+warning: constant `MAX_BODY` is never used
+  --> src\stdlib\server\mod.rs:31:11
+   |
+31 | pub const MAX_BODY: usize = 1 << 20; // 1 MiB
+   |           ^^^^^^^^
+
+warning: constant `MAX_HEAD` is never used
+  --> src\stdlib\server\mod.rs:34:7
+   |
+34 | const MAX_HEAD: usize = 64 << 10; // 64 KiB
+   |       ^^^^^^^^
+
+warning: constant `READ_TIMEOUT` is never used
+  --> src\stdlib\server\mod.rs:39:7
+   |
+39 | const READ_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^
+
+warning: struct `Request` is never constructed
+  --> src\stdlib\server\mod.rs:43:12
+   |
+43 | pub struct Request {
+   |            ^^^^^^^
+
+warning: struct `Listener` is never constructed
+  --> src\stdlib\server\mod.rs:53:12
+   |
+53 | pub struct Listener {
+   |            ^^^^^^^^
+
+warning: struct `Pending` is never constructed
+  --> src\stdlib\server\mod.rs:60:12
+   |
+60 | pub struct Pending {
+   |            ^^^^^^^
+
+warning: associated items `bind` and `accept` are never used
+  --> src\stdlib\server\mod.rs:69:12
+   |
+66 | impl Listener {
+   | ------------- associated items in this implementation
+...
+69 |     pub fn bind(port: u16) -> Result<Listener, String> {
+   |            ^^^^
+...
+80 |     pub fn accept(&self) -> Result<Pending, String> {
+   |            ^^^^^^
+
+warning: method `respond` is never used
+   --> src\stdlib\server\mod.rs:114:12
+    |
+103 | impl Pending {
+    | ------------ method in this implementation
+...
+114 |     pub fn respond(
+    |            ^^^^^^^
+
+warning: function `clean_header_value` is never used
+   --> src\stdlib\server\mod.rs:144:4
+    |
+144 | fn clean_header_value(text: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `response_head` is never used
+   --> src\stdlib\server\mod.rs:152:4
+    |
+152 | fn response_head(
+    |    ^^^^^^^^^^^^^
+
+warning: function `decode_component` is never used
+   --> src\stdlib\server\mod.rs:182:8
+    |
+182 | pub fn decode_component(text: &str, plus_is_space: bool) -> String {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `split_query` is never used
+   --> src\stdlib\server\mod.rs:222:8
+    |
+222 | pub fn split_query(query: &str) -> Vec<(String, String)> {
+    |        ^^^^^^^^^^^
+
+warning: function `reason` is never used
+   --> src\stdlib\server\mod.rs:238:4
+    |
+238 | fn reason(status: u16) -> &'static str {
+    |    ^^^^^^
+
+warning: function `read_request` is never used
+   --> src\stdlib\server\mod.rs:265:4
+    |
+265 | fn read_request(stream: &TcpStream) -> Result<Request, (u16, String)> {
+    |    ^^^^^^^^^^^^
+
+warning: variants `Minutes` and `Hours` are never constructed
+  --> src\stdlib\time\mod.rs:24:5
+   |
+22 | pub enum WaitUnit {
+   |          -------- variants in this enum
+23 |     Seconds,
+24 |     Minutes,
+   |     ^^^^^^^
+25 |     Hours,
+   |     ^^^^^
+   |
+   = note: `WaitUnit` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: `akkhara` (bin "akk") generated 207 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.11s
