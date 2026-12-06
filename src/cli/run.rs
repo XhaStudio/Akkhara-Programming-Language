@@ -203,7 +203,13 @@ pub(crate) fn run_source(
     // `Running`: the native executable is about to start.
     reporter.running();
     let out = single_file_cache_path(anchor);
-    let outcome = match run_native(&src, &out, true) {
+    let mut loader = crate::project::library::loader_for(
+        libraries_dir(),
+        Path::new(anchor),
+        &search_dirs,
+        dependencies,
+    );
+    let outcome = match run_native(&src, &mut loader, &out, true) {
         Ok(outcome) => outcome,
         Err((message, code)) => {
             eprintln!("{}", message);
@@ -345,148 +351,18 @@ pub(crate) fn cmd_run(no_warn: bool, file: Option<&str>) -> i32 {
 /// folder is created, and the `.akop` transcript is written beside the
 /// executable.
 pub(crate) fn run_bundle(program: bundle::Bundle) -> i32 {
-    let no_warn = env::args().skip(1).any(|a| a == "--no-warn");
-    let mut options = RunOptions::from_flags(program.flags);
-    if no_warn {
-        options.warnings = false;
-    }
-
     let anchor = plain_path(&program.anchor);
-    let exe_dir = program
-        .anchor
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
 
-    // Frozen order for a built file: the embedded scripts (the loader checks
-    // them before any folder) first, then a script in the current directory,
-    // then `<exe dir>/libraries`, then a built-in library.
-    let mut search_dirs = Vec::new();
-    if let Ok(cwd) = env::current_dir() {
-        search_dirs.push(cwd);
-    }
-    search_dirs.push(exe_dir);
-
-    // A bytecode bundle carries instructions, not source: decode them and run
-    // the VM. Nothing is lexed, parsed or compiled at start-up.
-    if let Some(bytes) = &program.bytecode {
-        return run_bundle_bytecode(bytes, &options, &anchor);
-    }
-
-    // A build from before this version carries the program's source text,
-    // which only the tree-walking interpreter could run. That engine is gone,
-    // so the file is refused with the code that says exactly that.
+    // A build from before this version carries the program in a form only the
+    // interpreter and the bytecode VM could run. Both engines are gone, so the
+    // file is refused with the code that says exactly that: nothing of it is
+    // decoded, and `akk build` is the way to get a native executable.
     eprintln!(
         "E179 ဤ ဖိုင် \"{}\" ကို interpreter ပါသော ဗားရှင်းဖြင့် build ထားသဖြင့် ယခု မဖွင့်နိုင်ပါ။ `akk build` ဖြင့် ပြန် build ပါ။",
         anchor
     );
     1
 }
-/// Run a built file whose payload is compiled instructions.
-///
-/// Output streams as the program produces it (so an input prompt appears
-/// before the read blocks) and `[run] transcript` is honored exactly as the
-/// source-carrying bundle path does it: the same `<anchor>.akop`, the same
-/// contents, the same closing line.
-pub(crate) fn run_bundle_bytecode(bytes: &[u8], options: &RunOptions, anchor: &str) -> i32 {
-    let program = match bytecode::Program::decode(bytes) {
-        Ok(program) => program,
-        Err(e) => {
-            eprintln!("{}", e);
-            if options.transcript {
-                save_terminal_log(anchor, None, &e);
-            }
-            return 1;
-        }
-    };
-    let mut vm = bytecode::Vm::streaming(&program);
-    let result = vm.run();
-    match result {
-        Ok(()) => {
-            // A built file never prints a timer; its compile time was shown
-            // by the `akk build`/`akk run` that produced it.
-            let closing_line = String::new();
-            if options.transcript {
-                save_terminal_log(anchor, Some(vm.log.clone()), &closing_line);
-            }
-            0
-        }
-        Err(e) => {
-            eprintln!("{}", e);
-            if options.transcript {
-                save_terminal_log(anchor, Some(vm.log.clone()), &e);
-            }
-            1
-        }
-    }
-}
-
-/// `akk --vm <file>` -- compile the program to bytecode and run it on the
-/// stack machine in `bytecode`. Output goes to stdout exactly as a normal run
-/// prints it; a compile or runtime error is printed once and exits 1.
-pub(crate) fn run_bytecode(file: &str, no_warn: bool) -> i32 {
-    let src = match fs::read_to_string(file) {
-        Ok(src) => src,
-        Err(e) => {
-            eprintln!("ဖိုင် \"{}\" ကို ဖတ်၍မရပါ - {}", file, e);
-            return 1;
-        }
-    };
-    // The static warnings a normal run shows first, from the same parse tree,
-    // so both backends put identical text on stderr ahead of the run.
-    let stmts = match lexer::lex_source(&src).and_then(|tokens| parser::parse_source(&tokens, &src))
-    {
-        Ok(stmts) => stmts,
-        Err(e) => {
-            eprintln!("{}", e);
-            return 1;
-        }
-    };
-    if !no_warn {
-        let mut search_dirs = Vec::new();
-        if let Some(parent) = std::path::Path::new(file).parent() {
-            if !parent.as_os_str().is_empty() {
-                search_dirs.push(parent.to_path_buf());
-            }
-        }
-        for warning in
-            crate::sema::check::library_warnings(libraries_dir(), &stmts, &search_dirs, &[])
-        {
-            eprintln!("{}", warning);
-        }
-    }
-    // Script libraries next to the program (and in the working directory),
-    // plus installed packages next to the binary: the same places the
-    // interpreter's loader looks.
-    let mut libraries = crate::project::library::LibraryLoader::new(libraries_dir());
-    if let Some(parent) = std::path::Path::new(file).parent() {
-        if !parent.as_os_str().is_empty() {
-            libraries.add_script_dir(parent.to_path_buf());
-        }
-    }
-    if let Ok(cwd) = env::current_dir() {
-        libraries.add_script_dir(cwd);
-    }
-    match bytecode::compile_with_libraries(&stmts, &src, &mut libraries) {
-        Ok(program) => {
-            // Streamed, exactly like a normal run: a prompt has to be on
-            // screen before the read that follows it blocks.
-            let mut vm = bytecode::Vm::streaming(&program);
-            match vm.run() {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("{}", e);
-                    1
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("{}", e);
-            1
-        }
-    }
-}
-
 /// Run a built file, inheriting this process's stdio, and return its exit code.
 pub(crate) fn run_executable(path: &Path, args: &[&str]) -> i32 {
     // A bare `one.exe` would be looked up on PATH, not in the current folder,
@@ -556,21 +432,81 @@ pub(crate) fn run_compiled_file(
             .unwrap_or_else(|| PathBuf::from("."))
     });
     let extra = manifest.map(dependency_paths).unwrap_or_default();
+    let options = manifest
+        .map(|m| RunOptions::from_manifest(&m.run, no_warn))
+        .unwrap_or_else(|| RunOptions::defaults(no_warn));
+    let anchor = plain_path(&out);
     if build_is_current(&out, &root, None, &extra) {
-        return run_executable(&out, &[]);
+        return run_compiled(out.as_path(), options, &anchor);
     }
     if let Err(code) = build_single_file(file, no_warn, manifest) {
         return code;
     }
-    run_executable(&out, &[])
+    run_compiled(out.as_path(), options, &anchor)
 }
 
-/// Compile one source file into `build/<file_name>.exe` beside it, creating
-/// the `build` folder when it is not there yet. Bytecode is used
-/// when the program can be carried that way (no imported scripts, and no
-/// construct the VM refuses with `E170`); a program that needs the bytecode
-/// VM's fallback -- an `App` or `request` library, a script import -- is
-/// embedded as source, which still runs identically.
+/// Run a compiled file and keep the `<anchor>.akop` transcript when the run
+/// options ask for one. The executable's output still reaches the terminal as
+/// it arrives; it is copied to the transcript on the way (so a prompt appears
+/// before the read that follows it blocks).
+fn run_compiled(path: &Path, options: RunOptions, anchor: &str) -> i32 {
+    if !options.transcript {
+        return run_executable(path, &[]);
+    }
+    let exe = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut child = match process::Command::new(&exe)
+        .stdin(process::Stdio::inherit())
+        .stdout(process::Stdio::piped())
+        .stderr(process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            let message = format!("ဖိုင် \"{}\" ကို ဖွင့်၍မရပါ - {}", plain_path(path), e);
+            eprintln!("{}", message);
+            save_terminal_log(anchor, None, &message);
+            return 1;
+        }
+    };
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_pipe = std::thread::spawn(move || match stdout {
+        Some(pipe) => pump(pipe, true, false),
+        None => String::new(),
+    });
+    let err_pipe = std::thread::spawn(move || match stderr {
+        Some(pipe) => pump(pipe, true, true),
+        None => String::new(),
+    });
+    let code = match child.wait() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            let message = format!("ပရိုဂရမ် ပြီးဆုံးသည်ကို မစောင့်နိုင်ပါ - {}", e);
+            eprintln!("{}", message);
+            save_terminal_log(anchor, None, &message);
+            return 1;
+        }
+    };
+    let printed = out_pipe.join().unwrap_or_default();
+    let errors = err_pipe.join().unwrap_or_default();
+    let closing = if code == 0 || errors.trim().is_empty() {
+        ""
+    } else {
+        errors.trim_end()
+    };
+    let output = if printed.is_empty() {
+        None
+    } else {
+        Some(printed)
+    };
+    save_terminal_log(anchor, output, closing);
+    code
+}
+
+/// Compile one source file into `build/<file_name>.exe` beside it with the
+/// native backend, creating the `build` folder when it is not there yet.
+/// There is no source-payload fallback any more: a program that uses a
+/// builtin library or imports a script is compiled the same way as any other.
 pub(crate) fn build_single_file(
     file: &str,
     no_warn: bool,
@@ -621,7 +557,23 @@ pub(crate) fn build_single_file(
     }
 
     let out = single_file_cache_path(file);
-    match crate::backend::build_source(&src, &out, true) {
+    if let Some(dir) = out.parent() {
+        if let Err(e) = fs::create_dir_all(dir) {
+            eprintln!(
+                "ဖိုဒါ \"{}\" ကို ဖန်တီး၍မရပါ - {}",
+                plain_path(dir),
+                e
+            );
+            return Err(1);
+        }
+    }
+    let mut loader = crate::project::library::loader_for(
+        libraries_dir(),
+        Path::new(file),
+        &search_dirs,
+        &dependencies,
+    );
+    match crate::backend::build_source_with_libraries(&src, &mut loader, &out, true) {
         Ok(()) => {
             progress::compiled_in(started.elapsed().as_secs_f64());
             Ok(())
@@ -643,7 +595,12 @@ pub(crate) fn build_single_file(
 /// `Err` is a message and exit code for a program that never started: a
 /// refused build, or an executable that could not be launched.
 #[allow(clippy::result_large_err)]
-fn run_native(source: &str, out: &Path, show: bool) -> Result<RunOutcome, (String, i32)> {
+fn run_native(
+    source: &str,
+    loader: &mut crate::project::library::LibraryLoader,
+    out: &Path,
+    show: bool,
+) -> Result<RunOutcome, (String, i32)> {
     if let Some(dir) = out.parent() {
         if let Err(e) = fs::create_dir_all(dir) {
             return Err((
@@ -652,7 +609,7 @@ fn run_native(source: &str, out: &Path, show: bool) -> Result<RunOutcome, (Strin
             ));
         }
     }
-    crate::backend::build_source(source, out, true).map_err(|e| (e, 1))?;
+    crate::backend::build_source_with_libraries(source, loader, out, true).map_err(|e| (e, 1))?;
 
     let exe = fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf());
     let started = std::time::Instant::now();
@@ -835,7 +792,9 @@ pub(crate) fn cmd_report(folder: &str, no_warn: bool) {
             .join("akk-report")
             .join(std::process::id().to_string())
             .join(&name);
-        let outcome = match run_native(&src, &out, false) {
+        let mut loader =
+            crate::project::library::loader_for(libraries_dir(), file, &search_dirs, &[]);
+        let outcome = match run_native(&src, &mut loader, &out, false) {
             Ok(outcome) => outcome,
             Err((message, _)) => {
                 println!("[ERROR] သတိပေးချက် {}၊ အမှား 1", found_warnings.len());

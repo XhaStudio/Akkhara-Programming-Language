@@ -243,7 +243,16 @@ pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
         }
     };
     let out = single_file_output(file);
-    match crate::backend::build_source(&src, &out, optimize) {
+    // A script next to the file (or in the working directory) is compiled in,
+    // the same way a run finds it.
+    let search_dirs: Vec<PathBuf> = env::current_dir().into_iter().collect();
+    let mut loader = crate::project::library::loader_for(
+        libraries_dir(),
+        Path::new(file),
+        &search_dirs,
+        &[],
+    );
+    match crate::backend::build_source_with_libraries(&src, &mut loader, &out, optimize) {
         Ok(()) => {
             // A program that now compiles leaves no stale diagnostics file
             // from an earlier failed build.
@@ -260,12 +269,11 @@ pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
     }
 }
 
-/// `akk build` -- write one executable that runs this project.
+/// `akk build` -- compile this project to a native executable.
 ///
-/// The output is a copy of `akk` with the program's compiled instructions
-/// appended after it. It is not machine code and it does not run faster; a
-/// built file only saves typing `akk run`. Building never runs the program
-/// and writes no `.akop`.
+/// The output is machine code for this machine, built by the same backend a
+/// run uses, so a built file runs without `akk` and without an interpreter.
+/// Building never runs the program and writes no `.akop`.
 pub(crate) fn cmd_build(no_warn: bool) -> i32 {
     let cwd = match env::current_dir() {
         Ok(cwd) => cwd,
@@ -400,14 +408,6 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
         }
     }
 
-    let mut embedded = match collect_embedded(&stmts, &manifest.root, &search_dirs, &dependencies) {
-        Ok(scripts) => scripts,
-        Err(e) => return fail(&[], &e),
-    };
-    // Dependencies first: a name that is both a path dependency and a
-    // neighbouring script resolves to the dependency at run time.
-    embedded.sort_by_key(|script| script.kind);
-
     let static_warnings = if no_warn || !manifest.run.warnings {
         Vec::new()
     } else {
@@ -423,53 +423,38 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
     reporter.building_done();
     let _ = write_warnings(&static_warnings);
 
-    // bit0 has deps, bit1 transcript, bit2 warnings, bit3 timing. `--no-warn`
-    // at build time bakes the warnings off; it can still be given at run time.
-    let has_deps: u32 = if embedded.is_empty() { 0 } else { 0b0001 };
-    let transcript_bit: u32 = if manifest.run.transcript { 0b0010 } else { 0 };
-    let warnings_bit: u32 = if manifest.run.warnings && !no_warn {
-        0b0100
-    } else {
-        0
-    };
-    let timing_bit: u32 = if manifest.run.timing { 0b1000 } else { 0 };
-    let run_flags = has_deps | transcript_bit | warnings_bit | timing_bit;
-
-    // Every built file carries instructions: the interpreter that ran the
-    // source a `bundle` build used to embed is gone, so a program that brings
-    // in a library is refused here (`E170`) rather than linked into a file
-    // nothing could run. A program the VM cannot compile fails the build with
-    // the compiler's own message too, instead of producing a broken file.
-    if !embedded.is_empty() {
-        return fail(
-            &static_warnings,
-            "E170 ဤ ဗားရှင်းတွင် နည်းပညာ (library) ပါသော ပရောဂျက်ကို build ၍ မရပါ။ နည်းပညာ မပါသော ပရောဂျက်ကို build ပါ။",
-        );
-    }
-    let compiled = match bytecode::compile_with_source(&stmts, &src).and_then(|program| program.encode()) {
-        Ok(bytes) => bytes,
-        Err(e) => return fail(&static_warnings, &e),
-    };
-
-    let input = bundle::BuildInput {
-        source: &src,
-        bytecode: Some(&compiled),
-        deps: &embedded,
-        run_flags,
-    };
-    let bytes = match bundle::write_bundle(&out, &input) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            eprintln!("{}", e);
-            return 1;
+    // The entry and the scripts it uses go through the native backend, the
+    // same path `akk run` and `akk build <file>` take, so a project that
+    // brings in a library (builtin or `use`d) compiles like any other.
+    let mut loader = crate::project::library::loader_for(
+        libraries_dir(),
+        &manifest.entry_path(),
+        &search_dirs,
+        &dependencies,
+    );
+    if let Some(dir) = out.parent() {
+        if let Err(e) = fs::create_dir_all(dir) {
+            return fail(
+                &static_warnings,
+                &format!("ဖိုဒါ \"{}\" ကို ဖန်တီး၍မရပါ - {}", plain_path(dir), e),
+            );
         }
-    };
+    }
+    if let Err(e) = crate::backend::build_source_with_libraries(
+        &src,
+        &mut loader,
+        &out,
+        manifest.build.optimize,
+    ) {
+        return fail(&static_warnings, &e);
+    }
 
     // A clean build leaves no diagnostics behind, even from an earlier
     // failed one.
     let _ = fs::remove_file(&info);
 
     // `Compiled in` first, then the file it wrote: the order the header lists.
+    let bytes = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     progress::compiled_in(started.elapsed().as_secs_f64());
     reporter.finished(&plain_path(&out), bytes);
     0

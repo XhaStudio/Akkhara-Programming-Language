@@ -205,18 +205,20 @@ fn new_then_run_prints_only_program_output() {
 }
 
 #[test]
-fn run_project_runtime_error() {
+fn run_project_refuses_an_unknown_call() {
     let dir = temp_dir("run-error");
     let project = new_demo(&dir);
-    // This call is E031: `tests/cli.rs`'s runtime_uncaught case pins that code.
+    // The interpreter reported this call as the run-time `E031`. The native
+    // build resolves every callee while it compiles, so the project is refused
+    // before an executable exists (E177) and nothing of the program runs.
     write_main_akk(&project, "\"before\" ကို ပြပါ။\nnosuchfunction ကို လုပ်ပါ။\n");
     let out = akk(&project, &["run"]);
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(1));
-    assert!(without_timing_line(text(&out.stdout)).contains("before"));
-    let running = stderr.find("Running").expect("Running line");
-    let error = stderr.find("E031").expect("E031 in stderr");
-    assert!(running < error, "error must follow Running: {stderr}");
+    assert!(without_timing_line(text(&out.stdout)).is_empty());
+    assert!(!stderr.contains("Running"), "stderr: {stderr}");
+    assert!(stderr.contains("E177"), "stderr: {stderr}");
+    assert!(stderr.contains("nosuchfunction"), "stderr: {stderr}");
     let _ = fs::remove_dir_all(&dir);
 }
 

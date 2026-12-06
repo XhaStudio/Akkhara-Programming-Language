@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 // modules moved; the call sites read the same.
 pub(crate) use crate::frontend::{lexer, parser};
 pub(crate) use crate::project::{bundle, library, manifest};
-pub(crate) use crate::vm as bytecode;
 
 /// Read the arguments and run one command. Returns the exit code the process
 /// should end with.
@@ -45,24 +44,29 @@ pub fn run() -> i32 {
 
     // `--no-warn` turns the static warnings off (see `sema::warnings`). It is
     // accepted before or after the file name / subcommand, so it is taken out
-    // of the argument list here rather than parsed per command. `--vm` runs a
-    // program on the bytecode compiler instead of the tree walker, and is
-    // taken out the same way.
+    // of the argument list here rather than parsed per command.
     //
-    // Both flags are read from the untouched list on purpose. Commands used to
+    // The flag is read from the untouched list on purpose: commands used to
     // re-read `env::args()` *after* the filter below had removed `--no-warn`,
-    // so `akk --vm --no-warn prog.akk` still printed warnings: the flag was
-    // accepted but had no effect. The values computed here are the ones every
-    // command receives now, which is why `run_bytecode` is given `no_warn`.
+    // so `akk --no-warn prog.akk` printed warnings anyway: the flag was
+    // accepted but had no effect.
     let args: Vec<String> = env::args().collect();
+    // `--vm` ran a program on the bytecode VM, which is gone. Ignoring the
+    // flag would run the program on the native backend instead of the engine
+    // that was asked for, so it is refused by name.
+    if args.iter().any(|a| a == "--vm") {
+        eprintln!(
+            "`--vm` ကို ဖြုတ်ပြီးပါပြီ — ပရိုဂရမ်ကို native backend ဖြင့် `akk <file name>` ဖြင့် ဖွင့်ပါ။"
+        );
+        return 1;
+    }
     let no_warn = args.iter().any(|a| a == "--no-warn");
-    let bytecode_mode = args.iter().any(|a| a == "--vm");
     // `--no-opt` is only read by `akk build <file>`: it compiles without the
     // MIR passes, so the slice can be checked with the optimiser off too.
     let no_opt = args.iter().any(|a| a == "--no-opt");
     let args: Vec<String> = args
         .into_iter()
-        .filter(|a| a != "--no-warn" && a != "--vm" && a != "--no-opt")
+        .filter(|a| a != "--no-warn" && a != "--no-opt")
         .collect();
 
     if args.len() < 2 {
@@ -83,8 +87,6 @@ pub fn run() -> i32 {
             check::cmd_check();
             0
         }
-        // `akk --vm <file>` -- compile to bytecode and run it.
-        _ if bytecode_mode => run::run_bytecode(&args[1], no_warn),
         "report" => {
             let folder = args.get(2).map(String::as_str).unwrap_or("output");
             run::cmd_report(folder, no_warn);
@@ -192,7 +194,6 @@ pub(crate) fn print_usage() {
     eprintln!("       akk report [folder]        (ဖိုဒါထဲရှိ .akk အားလုံးကို ဖွင့်သည်)");
     eprintln!("       akk --version | -v");
     eprintln!("       akk --check");
-    eprintln!("       akk --vm <file name>       (bytecode စက်ဖြင့် ဖွင့်သည်)");
     eprintln!("       akk ir [--opt] <file name>  (symbol table, HIR နှင့် MIR ကို ပြသည်၊ --opt ဖြင့် optimize ပြီး MIR ပါ ပြသည်)");
     eprintln!("       akk install [library]      (အမည် မပါလျှင် akk.toml မှီခိုချက်များကို install လုပ်သည်)");
     eprintln!("       akk update [version]");

@@ -939,12 +939,6 @@ fn interpret(source: &Path) -> Output {
     run(&mut Command::new(akk()).arg(source))
 }
 
-/// `akk --vm <path>`: the bytecode VM, the reference for a program the native
-/// backend refuses but the language still accepts.
-fn run_vm(source: &Path) -> Output {
-    run(&mut Command::new(akk()).arg("--vm").arg(source))
-}
-
 /// `akk build <path>` (plus `--no-opt`), which must write the executable.
 fn build(source: &Path, optimize: bool) -> Output {
     let mut command = Command::new(akk());
@@ -2084,16 +2078,6 @@ fn unsupported_constructs_are_refused_by_name() {
             let dir = work_dir(case.name, label);
             let source = dir.join(format!("{}.akk", case.name));
             fs::write(&source, case.source).expect("the source");
-
-            let reference = run_vm(&source);
-            if !reference.status.success() {
-                failures.push(format!(
-                    "{name}: the vm should accept this program, it exited {}\n    stderr: {}",
-                    reference.status,
-                    text(&reference.stderr).trim()
-                ));
-                continue;
-            }
 
             let built = build(&source, optimize);
             if built.status.code() != Some(1) {
@@ -3241,11 +3225,11 @@ print(ဂျေဆန်.ရေးပါ(f));
 }
 
 /// `ဂျေဆန် ၏ ဖတ်` reads text that is only known when the program runs with the
-/// backend's own reader, and the built program prints what the VM prints. A
+/// backend's own reader, and the built program prints the parsed value. A
 /// constant text that is malformed is `E132` at build time, with the reason
 /// and the offset the library's sentence names.
 #[test]
-fn json_parse_of_runtime_text_matches_the_vm() {
+fn json_parse_of_runtime_text_is_read_and_refused() {
     if !cfg!(target_arch = "x86_64") {
         eprintln!("skipping: the native backend writes x86_64 only");
         return;
@@ -3263,14 +3247,6 @@ print(d);
     )
     .expect("the source");
 
-    let reference = run_vm(&source);
-    assert!(
-        reference.status.success(),
-        "the vm parses run-time text: {}",
-        text(&reference.stderr)
-    );
-    assert_eq!(program_output(text(&reference.stdout)), "မြန်မာ\n");
-
     let built = build(&source, false);
     assert!(
         built.status.success(),
@@ -3285,8 +3261,9 @@ print(d);
     );
     assert_eq!(
         program_output(text(&compiled.stdout)),
-        program_output(text(&reference.stdout)),
-        "the built program should print what the VM prints"
+        "မြန်မာ
+",
+        "the built program should print the parsed value"
     );
 
     let broken = dir.join("json_broken_text.akk");
@@ -3299,13 +3276,6 @@ print(d);
 "#,
     )
     .expect("the source");
-
-    let reference = run_vm(&broken);
-    let reference_stderr = text(&reference.stderr);
-    assert!(
-        reference_stderr.contains("E132"),
-        "stderr was {reference_stderr}"
-    );
 
     let built = build(&broken, false);
     let stderr = text(&built.stderr);
@@ -3536,6 +3506,79 @@ fn the_app_library_builds_a_window_program() {
     assert!(
         failures.is_empty(),
         "{} App check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// A script library next to the program (`နည်းပညာများ Tools ကို သုံးမည်။`)
+/// is compiled into the executable: the call through the library name becomes
+/// a call to the function `Tools.akk` defined. Both build modes have to print
+/// what the interpreter prints, so a run and a build agree on the library.
+#[test]
+fn a_script_library_is_compiled_into_the_executable() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let expected_stdout = "မင်္ဂလာပါ Aung\n5\n";
+    let mut failures = Vec::new();
+    for optimize in [true, false] {
+        let label = if optimize { "opt" } else { "no-opt" };
+        let dir = work_dir("script_library", label);
+        let source = dir.join("script_library.akk");
+        fs::copy(
+            fixtures().join("script_library.akk"),
+            &source,
+        )
+        .expect("the fixture");
+        fs::copy(fixtures().join("Tools.akk"), dir.join("Tools.akk")).expect("the library");
+
+        // The reference is `akk <path>`, which now compiles the library in
+        // too; its output is the language's own answer.
+        let reference = interpret(&source);
+        if !reference.status.success() {
+            failures.push(format!(
+                "script_library ({label}): the interpreter failed with {}\n    stderr: {}",
+                reference.status,
+                text(&reference.stderr).trim()
+            ));
+            continue;
+        }
+        if program_output(text(&reference.stdout)) != expected_stdout {
+            failures.push(format!(
+                "script_library ({label}): the interpreter wrote {:?}, expected {:?}",
+                program_output(text(&reference.stdout)),
+                expected_stdout
+            ));
+        }
+
+        let built = build(&source, optimize);
+        if !built.status.success() {
+            failures.push(format!(
+                "script_library ({label}): `akk build` failed with {}\n    stderr: {}",
+                built.status,
+                text(&built.stderr).trim()
+            ));
+            continue;
+        }
+        let native = execute(&executable_for(&source));
+        let native_stdout = program_output(text(&native.stdout));
+        if native_stdout != expected_stdout {
+            failures.push(format!(
+                "script_library ({label}): stdout was {native_stdout:?}, expected {expected_stdout:?}"
+            ));
+        }
+        if native.status.code() != Some(0) {
+            failures.push(format!(
+                "script_library ({label}): exit was {:?}, expected 0",
+                native.status.code()
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} script-library check(s) failed:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );

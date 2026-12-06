@@ -1,0 +1,14 @@
+ပုံသေ Point(x, y) သည်
+    အလုပ် Point သည်
+        အတု x က x။အတု y က y။
+    ပြီး။
+ပြီး။
+
+p သည် Point(3, 4) ဖြစ်၏။
+print(p ၏ x);
+print(p ၏ y);
+q သည် Point(8, 9) ဖြစ်၏။
+print(q ၏ x);
+print(q ၏ y);
+print(p ၏ x);
+print(p ၏ y);

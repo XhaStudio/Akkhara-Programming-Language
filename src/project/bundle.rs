@@ -73,12 +73,9 @@ pub struct EmbeddedScript {
 
 /// A validated built file, read back from memory.
 pub struct Bundle {
-    /// The program's source text. Empty for a bytecode bundle, which carries
-    /// instructions instead.
+    /// The program's source text. Empty when the body held compiled
+    /// instructions: that engine is gone, so the file is refused (`E179`).
     pub source: String,
-    /// The compiled program, when this was built with
-    /// `[build] mode = "bytecode"`. Read back with `bytecode::Program::decode`.
-    pub bytecode: Option<Vec<u8>>,
     /// Embedded scripts, dependencies first (`KIND_DEPENDENCY`), then
     /// neighbouring scripts (`KIND_SCRIPT`), each in build order.
     pub deps: Vec<EmbeddedScript>,
@@ -174,7 +171,6 @@ pub fn probe() -> Option<Bundle> {
 #[derive(Debug)]
 struct Parsed {
     source: String,
-    bytecode: Option<Vec<u8>>,
     deps: Vec<EmbeddedScript>,
     flags: u32,
 }
@@ -227,7 +223,6 @@ pub fn read_bundle(path: &Path, slot: &[u8; SLOT_LEN]) -> Result<Bundle, String>
     let parsed = parse_body(&body)?;
     Ok(Bundle {
         source: parsed.source,
-        bytecode: parsed.bytecode,
         deps: parsed.deps,
         flags: parsed.flags,
         anchor: path.to_path_buf(),
@@ -279,24 +274,22 @@ fn parse_body(body: &[u8]) -> Result<Parsed, String> {
 
     let payload = &body[source_start..source_end];
     let deps = decode_deps(&body[source_end..deps_end])?;
-    // A bytecode payload is instructions, not text, and it never carries
-    // scripts: the compiler refuses library calls before a build gets here.
-    let (source, bytecode) = if kind == BUNDLE_KIND_BYTECODE {
+    // A bytecode payload is instructions, not text. It is still accepted so an
+    // old file is refused as a legacy build (`E179`) instead of as a new-format
+    // one; the instructions are never decoded. It never carries scripts: the
+    // compiler refuses library calls before a build gets here.
+    let source = if kind == BUNDLE_KIND_BYTECODE {
         if !deps.is_empty() {
             return Err(structural("bytecode ထုပ်ပိုးဖိုင်တွင် နည်းပညာ မပါရပါ"));
         }
-        (String::new(), Some(payload.to_vec()))
+        String::new()
     } else {
-        (
-            String::from_utf8(payload.to_vec())
-                .map_err(|_| structural("program သည် UTF-8 မဟုတ်ပါ"))?,
-            None,
-        )
+        String::from_utf8(payload.to_vec())
+            .map_err(|_| structural("program သည် UTF-8 မဟုတ်ပါ"))?
     };
 
     Ok(Parsed {
         source,
-        bytecode,
         deps,
         flags,
     })
@@ -411,8 +404,10 @@ fn write_into(
     // executed: this only proves the bytes are what a run will accept.
     let checked = read_bundle(tmp, &patched)?;
     let payload_matches = match input.bytecode {
-        Some(bytes) => checked.bytecode.as_ref().map(Vec::len) == Some(bytes.len()),
-        None => checked.bytecode.is_none() && checked.source.len() == input.source.len(),
+        // The instructions are never decoded, so the body's own validation is
+        // the whole round trip: a bytecode payload is accepted as written.
+        Some(_) => true,
+        None => checked.source.len() == input.source.len(),
     };
     if !payload_matches {
         return Err("E161 ရေးပြီးသော ထုပ်ပိုးဖိုင်ကို ပြန်ဖတ်၍ မကိုက်ညီပါ။".to_string());
@@ -639,7 +634,9 @@ mod tests {
         };
         let body = encode_body(&input);
         let parsed = parse_body(&body).expect("valid body");
-        assert_eq!(parsed.bytecode.as_deref(), Some(&instructions[..]));
+        // The instructions are not decoded any more: the engine that ran them
+        // is gone. The body is still accepted so the file is refused as a
+        // legacy build (`E179`), with no source text and no scripts.
         assert!(parsed.source.is_empty());
         assert!(parsed.deps.is_empty());
 

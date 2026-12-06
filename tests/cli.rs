@@ -27,6 +27,13 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case {
+        name: "self_field_short",
+        exit: 0,
+        stdout: &["3", "4", "8", "9", "3", "4"],
+        stderr_code: None,
+        stdin: &[],
+    },
     // --- programs that run to completion -----------------------------------
     Case {
         name: "hello",
@@ -713,16 +720,7 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Output {
 /// piped to the program's stdin one line at a time (the pipe is closed
 /// afterward, so reads hit EOF); otherwise stdin is /dev/null.
 fn run_fixture(name: &str, stdin_lines: &[&str]) -> Output {
-    run_fixture_with(name, stdin_lines, &[])
-}
-
-/// `run_fixture` with extra arguments in front of the fixture path, so the
-/// same expectations can be checked against the bytecode VM (`--vm`) as well.
-fn run_fixture_with(name: &str, stdin_lines: &[&str], extra: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_akk"));
-    for arg in extra {
-        cmd.arg(arg);
-    }
     cmd.arg(fixtures_dir().join(format!("{name}.akk")));
     if stdin_lines.is_empty() {
         cmd.stdin(std::process::Stdio::null());
@@ -752,142 +750,22 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
-/// Drops a `Compiled in ...` line, which `akk run` prints when it had to
-/// build. Fixture expectations list just the program's output, so comparing
-/// against it word for word would fail otherwise.
-fn without_timing_line(stdout: String) -> String {
-    let lines: Vec<&str> = stdout
-        .lines()
-        .filter(|line| !line.starts_with("Compiled in "))
-        .collect();
-    if lines.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", lines.join("\n"))
-    }
-}
-
-fn expected_stdout(lines: &[&str]) -> String {
-    if lines.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", lines.join("\n"))
-    }
-}
-
-/// The fixtures the bytecode backend compiles today. Every one of them must
-/// produce exactly what the interpreter produces -- the list is the promise
-/// that `akk --vm` never silently diverges, so it only grows when a feature
-/// actually lands.
-const VM_FIXTURES: &[&str] = &[
-    "eng_builtin",
-    "eng_lib",
-    "eng_lib_catch",
-    "div_zero",
-    "mod_zero",
-    "mutating",
-    "json_lib",
-    "json_values",
-    "file_lib",
-    "defaults",
-    "error_catch",
-    "raise_catch",
-    "raise_uncaught",
-    "functions",
-    "shorthand",
-    "lib_alias",
-    "lib_call_forms",
-    "eng_break_error",
-    "eng_catch",
-    "eng_control",
-    "eng_declare",
-    "eng_fn",
-    "eng_input",
-    "eng_loop",
-    "eng_loop_catch",
-    "eng_parse_error",
-    "eng_print",
-    "eng_return_error",
-    "eng_type_error",
-    "eng_use_error",
-    "runtime_uncaught",
-    "lambda_value",
-    "lambda_arg",
-    "lambda_return",
-    "lambda_capture",
-    "lambda_stmt_error",
-    "remaining_forms",
-    "switch_forms",
-    "destructure_forms",
-];
-
-/// Check one run against its `Case`, pushing a line per mismatch.
-fn check_case(case: &Case, output: &Output, vm: bool) -> Vec<String> {
-    let mut failures = Vec::new();
-    let label = if vm {
-        format!("{} (--vm)", case.name)
-    } else {
-        case.name.to_string()
-    };
-    let exit = output.status.code().unwrap_or(-1);
-    let stdout = without_timing_line(text(&output.stdout));
-    let stderr = text(&output.stderr);
-
-    if exit != case.exit {
-        failures.push(format!(
-            "{label}: exit code {exit}, expected {}\n    stderr: {}",
-            case.exit,
-            stderr.trim()
-        ));
-    }
-
-    let want_stdout = expected_stdout(case.stdout);
-    if stdout != want_stdout {
-        failures.push(format!(
-            "{label}: stdout was {:?}, expected {:?}",
-            stdout, want_stdout
-        ));
-    }
-
-    match case.stderr_code {
-        Some(code) if !stderr.contains(code) => failures.push(format!(
-            "{label}: stderr did not contain {code}\n    stderr: {}",
-            stderr.trim()
-        )),
-        None if !stderr.is_empty() => {
-            failures.push(format!("{label}: unexpected stderr: {}", stderr.trim()))
-        }
-        _ => {}
-    }
-    failures
-}
-
-// `fixtures_match_expected_behavior` (every case through `akk <file>`) is gone
-// with the tree walker: `akk <file>` builds natively now, and whether that
-// build matches the language is what `tests/parity/` records, fixture by
-// fixture, in its golden corpus.
-
-/// The same expectations, through the bytecode compiler and VM. A fixture that
-/// hits `E170` here is a bug in this list, not a pass: the compiler either runs
-/// the program exactly or refuses it loudly.
 #[test]
-fn vm_fixtures_match_expected_behavior() {
-    let mut failures = Vec::new();
-    for name in VM_FIXTURES {
-        let Some(case) = CASES.iter().find(|case| case.name == *name) else {
-            failures.push(format!("{name}: not in CASES"));
-            continue;
-        };
-        let output = run_fixture_with(case.name, case.stdin, &["--vm"]);
-        failures.extend(check_case(case, &output, true));
-    }
-    assert!(
-        failures.is_empty(),
-        "{} bytecode fixture(s) failed:\n\n{}",
-        failures.len(),
-        failures.join("\n\n")
-    );
+fn self_field_short_assignments_preserve_each_object() {
+    let output = run_fixture("self_field_short", &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "3\n4\n8\n9\n3\n4\n");
+
+    // The original long spelling must still work.
+    let output = run_fixture("objects", &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).starts_with("Point {x: 3, y: 4}\n3\n4\n"));
 }
+
+// `vm_fixtures_match_expected_behavior` is gone with the bytecode VM: with
+// `--vm` removed there is no second engine to check these fixtures against.
+// Their behavior -- including the ones the native backend refuses (`E177`) --
+// is recorded fixture by fixture in the golden corpus under `tests/parity/`.
 
 // `user_raise_output_matches_between_engines` compared the tree walker with the
 // VM byte for byte. `raise_catch` and `raise_uncaught` are outside the native

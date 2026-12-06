@@ -5,9 +5,9 @@
 //! becomes `HirStmt::Opaque` instead of disappearing.
 //!
 //! `mir` turns the nested tree into basic blocks and refuses -- with `E176`,
-//! naming the construct and the line -- anything it cannot represent yet, in
-//! the same spirit as the bytecode compiler's `E170`. Refusing is deliberate:
-//! an IR that silently approximated a construct would be a different language.
+//! naming the construct and the line -- anything it cannot represent yet.
+//! Refusing is deliberate: an IR that silently approximated a construct would
+//! be a different language.
 
 use super::builder::Builder;
 use super::hir::*;
@@ -19,8 +19,28 @@ use crate::types::Type;
 
 /// Lower the parsed program to HIR.
 pub(crate) fn hir(stmts: &[Stmt]) -> HirProgram {
+    hir_with_units(stmts, &[])
+}
+
+/// Lower a program together with the script libraries it imports.
+///
+/// Each library's statements are lowered first, in `units` order, and the
+/// statements they produce are the program body's opening statements: a
+/// library's top-level code runs before the program's first statement. Its
+/// functions and classes are registered like the program's own, which is what
+/// makes a library call a plain call after the native backend has compiled
+/// them in. The library names are also what an `Import` statement is accepted
+/// against -- an import of anything else is still refused.
+pub(crate) fn hir_with_units(main: &[Stmt], units: &[(&str, &[Stmt])]) -> HirProgram {
     let mut lower = Lower::new();
-    let body = lower.stmts(stmts);
+    for (name, _) in units {
+        lower.script_libraries.insert((*name).to_string());
+    }
+    let mut body = Vec::new();
+    for (_, stmts) in units {
+        body.extend(lower.stmts(stmts));
+    }
+    body.extend(lower.stmts(main));
     let main = HirFn {
         name: "<main>".to_string(),
         params: Vec::new(),
@@ -34,6 +54,7 @@ pub(crate) fn hir(stmts: &[Stmt]) -> HirProgram {
         functions: lower.functions,
         symbols,
         unresolved,
+        script_libraries: lower.script_libraries.into_iter().collect(),
     }
 }
 
@@ -44,6 +65,9 @@ struct Lower {
     /// `အတု` is a keyword, so this hidden binding cannot collide with a name a
     /// program writes.
     class_self: Option<VarId>,
+    /// The script libraries compiled into this program (see
+    /// `hir_with_units`). An `Import` naming one of them is accepted.
+    script_libraries: std::collections::HashSet<String>,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -55,6 +79,7 @@ impl Lower {
             resolver: Resolver::new(),
             functions: Vec::new(),
             class_self: None,
+            script_libraries: std::collections::HashSet::new(),
         }
     }
 
@@ -884,9 +909,9 @@ fn opaque(what: &str, line: usize) -> HirStmt {
 /// Lower every HIR function to basic blocks, top-level statements first.
 pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
     let mut functions = Vec::with_capacity(program.functions.len() + 1);
-    functions.push(lower_fn(&program.main, true)?);
+    functions.push(lower_fn(&program.main, true, &program.script_libraries)?);
     for function in &program.functions {
-        functions.push(lower_fn(function, false)?);
+        functions.push(lower_fn(function, false, &program.script_libraries)?);
     }
     // The libraries this program may call, in written order. The statements
     // themselves lower to nothing: a compiled library is pure computation
@@ -904,7 +929,7 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
     })
 }
 
-fn lower_fn(function: &HirFn, is_main: bool) -> Result<MirFn, String> {
+fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<MirFn, String> {
     let mut builder = Builder::new();
     let mut ctx = Ctx {
         loops: Vec::new(),
@@ -913,6 +938,7 @@ fn lower_fn(function: &HirFn, is_main: bool) -> Result<MirFn, String> {
         escape: None,
         is_main,
         finally_depth: 0,
+        script_libraries: libraries.to_vec(),
     };
     // A function body's last expression is its value: `fn(x) { x * x; }`
     // returns the product, which is what the interpreter's bodies do. The
@@ -977,6 +1003,9 @@ struct Ctx {
     is_main: bool,
     /// How many enclosing `finally` blocks have to run before control leaves.
     finally_depth: usize,
+    /// The script libraries compiled into this program: an import naming one
+    /// has no loader to run, so it is accepted instead of refused.
+    script_libraries: Vec<String>,
 }
 
 /// Where a raise (or a call that may raise) goes when no try in this function
@@ -1493,7 +1522,9 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
         // library's side effects.
         HirStmt::Import { libs, line } => {
             for (name, _) in libs {
-                if crate::stdlib::native_library(name).is_none() {
+                if crate::stdlib::native_library(name).is_none()
+                    && !ctx.script_libraries.iter().any(|lib| lib == name)
+                {
                     return Err(unsupported(
                         *line,
                         &format!("a library import of \"{name}\""),

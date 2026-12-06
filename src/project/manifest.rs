@@ -12,7 +12,6 @@
 //! entry = "main.akk"          # default: main.akk
 //!
 //! [build]
-//! mode = "bytecode"           # the only mode (default: bytecode)
 //! output = "hello"            # default: the package name
 //! out_dir = "build"           # default: build
 //! optimize = true             # default: true
@@ -314,17 +313,14 @@ fn parse_package(raw: Option<RawPackage>, root: &Path) -> Result<Package, String
 fn parse_build(raw: Option<RawBuild>, package: &Package) -> Result<Build, String> {
     let raw = raw.unwrap_or_default();
 
-    // `[build] mode` has one value left: `bytecode`. `bundle` (and its
-    // `interpreter` spelling) embedded the source for the tree-walking
-    // interpreter, and that engine is gone, so the mode is refused while
-    // the manifest loads rather than writing a file nothing can run.
+    // There is one build now: a native executable. `[build] mode` is gone,
+    // so any value left in an older manifest is refused while the manifest
+    // loads rather than silently ignored.
     if let Some(mode) = raw.mode.as_deref() {
-        if mode != "bytecode" {
-            return Err(format!(
-                "E147 akk.toml ၏ [build] mode \"{}\" ကို မသိပါ။ interpreter မပါဘဲ \"bytecode\" တစ်ခုတည်းကို သုံးပါ။",
-                mode
-            ));
-        }
+        return Err(format!(
+            "E147 akk.toml ၏ [build] mode \"{}\" ကို ဖြုတ်ပြီးပါပြီ။ build အမျိုးအစား တစ်မျိုးတည်း (native) ရှိသဖြင့် mode ကို ချန်ထားရန် မလိုပါ။",
+            mode
+        ));
     }
 
     let out_dir = match raw.out_dir {
@@ -604,9 +600,11 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_warnings_not_errors() {
+        // `mode` is no longer an unknown key: it is rejected with `E147`
+        // (`bad_mode_is_e147`). The other unknown keys still only warn.
         let path = write_manifest(
             "unknown",
-            "[package]\nname = \"p\"\ncolour = \"red\"\n\n[build]\nmode = \"bytecode\"\n[build.bundle]\ninclude = [\"assets\"]\n",
+            "[package]\nname = \"p\"\ncolour = \"red\"\n\n[build]\noptimize = true\n[build.bundle]\ninclude = [\"assets\"]\n",
         );
         let manifest = load(&path).expect("manifest with an unknown key");
         assert!(manifest.build.optimize);

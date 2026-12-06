@@ -13,7 +13,7 @@
 //! | `E001`-`E013` | the lexer (`frontend::lexer`) |
 //! | `E015`-`E096` | the parser (`frontend::parser`) |
 //! | `E100`-`E158` | the interpreter (`interp`) |
-//! | `E159`-`E172`, `E175` | the CLI, `akk build` and the bundle (`cli`, `project::bundle`, `vm`) |
+//! | `E159`-`E172`, `E175` | the CLI and an old built file (`cli`, `project::bundle`) |
 //! | `E176` | the middle end: a construct `ir::mir` does not model yet |
 //! | `E177` | the native backend (`backend`): a construct outside its slice |
 //! | `E179` | a built file that carries source for the removed interpreter |
@@ -37,7 +37,7 @@ pub(crate) const ALL: &[&str] = &[
     "E126", "E127", "E128", "E129", "E130", "E131", "E132", "E133", "E134", "E135", "E136", "E137",
     "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145", "E146", "E147", "E148", "E149",
     "E150", "E151", "E152", "E153", "E154", "E155", "E156", "E157", "E158", "E159", "E160", "E161",
-    "E163", "E164", "E165", "E166", "E167", "E168", "E170", "E171", "E172", "E175", "E176", "E177",
+    "E163", "E164", "E165", "E166", "E167", "E168", "E171", "E172", "E175", "E176", "E177",
     "E178", "E179", "E999", "W001", "W002", "W003", "W004", "W005", "W006", "W007", "W008",
 ];
 

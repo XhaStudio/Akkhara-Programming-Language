@@ -1832,8 +1832,8 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         });
     }
 
-    // --- Self field assignment: အတု <field> သည် <value> ဖြစ်၏။ (inside a
-    //     class method). ---
+    // --- Self field assignment inside a class method:
+    //     `အတု <field> သည် <value> ဖြစ်၏။` or `အတု <field> က <value>။`. ---
     if !body.is_empty() && is_self_kw(&body[0].tok) {
         // Quote back whichever spelling the program actually used.
         let self_kw = match &body[0].tok {
@@ -1847,13 +1847,18 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             Tok::Ident(s) => s.clone(),
             _ => return Err(generic_syntax_err(line)),
         };
-        if body.len() < 3 || !ident_eq(&body[2].tok, KW_ASSIGN) {
+        let short = body.get(2).is_some_and(|t| ident_eq(&t.tok, KW_DECL));
+        if body.len() < 3 || (!short && !ident_eq(&body[2].tok, KW_ASSIGN)) {
             return Err(format!(
-                "E001 လိုင်း {} တွင် {} {} ကို တန်ဖိုးသတ်မှတ်ရာမှာ 'သည်' လိုအပ်ပါသည်။",
+                "E001 လိုင်း {} တွင် {} {} ကို တန်ဖိုးသတ်မှတ်ရာမှာ 'သည်' သို့မဟုတ် 'က' လိုအပ်ပါသည်။",
                 line, self_kw, field_name
             ));
         }
-        let is_idx = find_kw(&body, KW_IS).ok_or_else(|| missing_period_err(line))?;
+        let is_idx = if short {
+            body.len()
+        } else {
+            find_kw(&body, KW_IS).ok_or_else(|| missing_period_err(line))?
+        };
         let value_tokens = &body[3..is_idx];
         if value_tokens.is_empty() {
             return Err(format!(
@@ -1864,7 +1869,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         if !end_present {
             return Err(missing_period_err(line));
         }
-        if is_idx + 1 != body.len() {
+        if !short && is_idx + 1 != body.len() {
             return Err(generic_syntax_err(line));
         }
         let value = parse_expr(value_tokens, line)?;

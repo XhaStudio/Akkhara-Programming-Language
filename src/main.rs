@@ -28,7 +28,6 @@ mod shared;
 mod stdlib;
 mod text;
 mod types;
-mod vm;
 
 fn main() {
     std::process::exit(cli::run());

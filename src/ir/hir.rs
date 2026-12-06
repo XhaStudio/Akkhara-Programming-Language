@@ -23,6 +23,9 @@ pub(crate) struct HirProgram {
     pub(crate) symbols: SymbolTable,
     /// Names that stay dynamic: builtins, library functions, classes.
     pub(crate) unresolved: Vec<Unresolved>,
+    /// The script libraries compiled into this program (empty unless the
+    /// native backend resolved some). An `Import` naming one is accepted.
+    pub(crate) script_libraries: Vec<String>,
 }
 
 #[derive(Debug)]

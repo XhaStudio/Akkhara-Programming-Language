@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Tracks which libraries a running program has imported, and resolves
 /// custom packages that were downloaded with `akk install <name>`.
@@ -240,6 +240,155 @@ impl LibraryLoader {
             .map(|dir| dir.join(&file))
             .find(|path| path.is_file())
     }
+}
+
+/// The loader the native backend compiles a program's libraries with: a path
+/// dependency first, then the program's own folder and the folders `akk run`
+/// searches, then the packages `akk install` put beside the binary. This is
+/// the same order a run resolves an import in, so a build and a run read the
+/// same file.
+pub fn loader_for(
+    libraries_dir: PathBuf,
+    anchor: &Path,
+    search_dirs: &[PathBuf],
+    dependencies: &[(String, PathBuf)],
+) -> LibraryLoader {
+    let mut loader = LibraryLoader::new(libraries_dir);
+    for (name, path) in dependencies {
+        loader.add_dependency(name, path.clone());
+    }
+    if let Some(parent) = anchor.parent() {
+        if !parent.as_os_str().is_empty() {
+            loader.add_script_dir(parent.to_path_buf());
+        }
+    }
+    for dir in search_dirs {
+        loader.add_script_dir(dir.clone());
+    }
+    loader
+}
+
+/// A script or package library resolved at build time, ready to compile into
+/// the program.
+pub struct ScriptUnit {
+    pub name: String,
+    /// The library's own text; the native backend's errors quote it.
+    pub source: String,
+    pub stmts: Vec<crate::frontend::ast::Stmt>,
+}
+
+/// Load every script/package library these statements import, transitively.
+///
+/// The order is the order a bytecode build registers them in: a library that
+/// another library imports comes first, then the importer. A built-in name is
+/// skipped, and so is a name with no source files: a run reports that
+/// library when the call happens, and a build leaves the call to the backend's
+/// own refusal.
+pub fn load_script_units(
+    stmts: &[crate::frontend::ast::Stmt],
+    loader: &mut LibraryLoader,
+) -> Result<Vec<ScriptUnit>, String> {
+    let mut units: Vec<ScriptUnit> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut loading: HashSet<String> = HashSet::new();
+    load_imports(stmts, loader, &mut units, &mut seen, &mut loading)?;
+    Ok(units)
+}
+
+fn load_imports(
+    stmts: &[crate::frontend::ast::Stmt],
+    loader: &mut LibraryLoader,
+    units: &mut Vec<ScriptUnit>,
+    seen: &mut HashSet<String>,
+    loading: &mut HashSet<String>,
+) -> Result<(), String> {
+    use crate::frontend::ast::Stmt;
+    for stmt in stmts {
+        match stmt {
+            Stmt::UseLibrary { libs, line } => {
+                for (name, _alias) in libs {
+                    if !is_builtin_library(name) {
+                        load_unit(name, *line, loader, units, seen, loading)?;
+                    }
+                }
+            }
+            // `<lib> အဖြစ် <alias>။` imports the library too.
+            Stmt::FuncAlias { original, line, .. } => {
+                if !is_builtin_library(original) {
+                    load_unit(original, *line, loader, units, seen, loading)?;
+                }
+            }
+            Stmt::If { branches } => {
+                for branch in branches {
+                    load_imports(&branch.body, loader, units, seen, loading)?;
+                }
+            }
+            Stmt::While { body, .. } | Stmt::ForLoop { body, .. } => {
+                load_imports(body, loader, units, seen, loading)?;
+            }
+            Stmt::Switch { arms, .. } => {
+                for arm in arms {
+                    load_imports(&arm.body, loader, units, seen, loading)?;
+                }
+            }
+            Stmt::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                load_imports(try_body, loader, units, seen, loading)?;
+                if let Some(body) = catch_body {
+                    load_imports(body, loader, units, seen, loading)?;
+                }
+                if let Some(body) = finally_body {
+                    load_imports(body, loader, units, seen, loading)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn load_unit(
+    name: &str,
+    line: usize,
+    loader: &mut LibraryLoader,
+    units: &mut Vec<ScriptUnit>,
+    seen: &mut HashSet<String>,
+    loading: &mut HashSet<String>,
+) -> Result<(), String> {
+    // Already read, or an import cycle: the second import runs nothing, which
+    // is what a bytecode build and a run do as well.
+    if seen.contains(name) || !loading.insert(name.to_string()) {
+        return Ok(());
+    }
+    let Some((_path, source)) = loader.find_source(name) else {
+        loading.remove(name);
+        return Ok(());
+    };
+    let tokens = crate::frontend::lexer::lex(&source).map_err(|e| {
+        format!(
+            "E066 လိုင်း {} တွင် \"{}\" နည်းပညာကို ဖတ်ရာတွင် အမှား ဖြစ်ပေါ်ခဲ့ပါသည် - {}",
+            line, name, e
+        )
+    })?;
+    let stmts = crate::frontend::parser::parse(&tokens).map_err(|e| {
+        format!(
+            "E067 လိုင်း {} တွင် \"{}\" နည်းပညာကို ခွဲခြမ်းစိတ်ဖြာ လုပ်ရာတွင် အမှား ဖြစ်ပေါ်ခဲ့ပါသည် - {}",
+            line, name, e
+        )
+    })?;
+    load_imports(&stmts, loader, units, seen, loading)?;
+    loading.remove(name);
+    seen.insert(name.to_string());
+    units.push(ScriptUnit {
+        name: name.to_string(),
+        source,
+        stmts,
+    });
+    Ok(())
 }
 
 #[cfg(test)]

@@ -73,6 +73,7 @@ fn is_word_delim(c: char) -> bool {
         || c == '!'
         || c == ':'
         || c == ';'
+        || c == '။'
         || c == '&'
         || c == '|'
         || c == '.'
@@ -314,10 +315,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
-        if c == ';' {
-            // eng library statement terminator ( Myanmar uses '။' instead).
+        if c == ';' || c == '။' {
+            // Sentence terminators also separate adjacent statements without spaces.
             tokens.push(Token {
-                tok: Tok::Semicolon,
+                tok: if c == '။' { Tok::End } else { Tok::Semicolon },
                 line,
             });
             i += 1;

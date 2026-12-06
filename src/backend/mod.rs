@@ -25,7 +25,7 @@ pub(crate) mod x86_64;
 
 use std::path::Path;
 
-use crate::ir::mir::MirProgram;
+use crate::ir::mir::{MirInst, MirProgram};
 use crate::runtime::Target;
 
 pub(crate) use x86_64::Image;
@@ -68,22 +68,54 @@ pub(crate) fn host() -> Result<Box<dyn Backend>, String> {
     }
 }
 
-/// `akk build <file>`: parse a program, lower it to MIR, optionally optimise
-/// it, generate machine code, and write the executable to `out`.
-pub(crate) fn build_source(source: &str, out: &Path, optimize: bool) -> Result<(), String> {
+/// `akk build <file>` for a program that imports script or package libraries:
+/// they are compiled into the executable, so a call written
+/// `Tools ၏ greet("Aung")` is a call to `greet` after the build.
+///
+/// The library's own top-level statements run at the start of the program, in
+/// the order its import reaches it. That is where the interpreter runs them
+/// only when the `use` line is reached and the bytecode VM runs them at the
+/// first call, so a program that prints before its `use` line can see a
+/// different order here; the difference is written down in `Step.md`.
+pub(crate) fn build_source_with_libraries(
+    source: &str,
+    loader: &mut crate::project::library::LibraryLoader,
+    out: &Path,
+    optimize: bool,
+) -> Result<(), String> {
     let tokens = crate::frontend::lexer::lex_source(source)?;
     let stmts = crate::frontend::parser::parse_source(&tokens, source)?;
-    let hir = crate::ir::lower::hir(&stmts);
-    let mut program = match crate::ir::lower::mir(&hir) {
-        Ok(program) => program,
+    let units = crate::project::library::load_script_units(&stmts, loader)?;
+    let pairs: Vec<(&str, &[crate::frontend::ast::Stmt])> = units
+        .iter()
+        .map(|unit| (unit.name.as_str(), unit.stmts.as_slice()))
+        .collect();
+    let hir = crate::ir::lower::hir_with_units(&stmts, &pairs);
+    let mut program = lower_mir(hir)?;
+    let names: std::collections::HashSet<String> =
+        units.iter().map(|unit| unit.name.clone()).collect();
+    resolve_script_calls(&mut program, &names);
+    finish(program, out, optimize)
+}
+
+/// HIR -> MIR, with the middle end's refusal reported as the native backend's
+/// own `E177` so the construct is still named.
+fn lower_mir(hir: crate::ir::hir::HirProgram) -> Result<MirProgram, String> {
+    match crate::ir::lower::mir(&hir) {
+        Ok(program) => Ok(program),
         // The middle end will not model it (`E176`), so the native backend
         // cannot emit it either. `akk build` says that with the backend's own
         // code and quotes the reason, so the construct is still named.
         Err(reason) if reason.starts_with("E176") => {
-            return Err(crate::shared::errors::native_refusal(&reason))
+            Err(crate::shared::errors::native_refusal(&reason))
         }
-        Err(reason) => return Err(reason),
-    };
+        Err(reason) => Err(reason),
+    }
+}
+
+/// The tail every build shares: constant string work, the slice check, the
+/// optimiser, then machine code written to `out`.
+fn finish(mut program: MirProgram, out: &Path, optimize: bool) -> Result<(), String> {
     // Lower the string operations whose text is known at compile time. This
     // runs before the analyzer and in both optimiser modes: the native
     // runtime has no clustering tables, so `len(s)`, `s[i]` and `for ch in s`
@@ -101,4 +133,45 @@ pub(crate) fn build_source(source: &str, out: &Path, optimize: bool) -> Result<(
     let mut image = backend.image(&program)?;
     let bytes = backend.executable(&mut image)?;
     link::write(out, &bytes)
+}
+
+/// Write a call into a compiled-in script library as a call to the function
+/// the library contributed to this program.
+///
+/// The library name a call is written with may be its alias, so the program's
+/// own import list is what decides which library a name means -- the same
+/// order `stdlib::resolve_library` uses for the built-in libraries.
+fn resolve_script_calls(program: &mut MirProgram, script: &std::collections::HashSet<String>) {
+    let libraries = program.libraries.clone();
+    for function in &mut program.functions {
+        for block in &mut function.blocks {
+            for inst in &mut block.insts {
+                let MirInst::LibCall {
+                    dest,
+                    lib,
+                    func,
+                    args,
+                    ..
+                } = inst
+                else {
+                    continue;
+                };
+                let canonical = libraries
+                    .iter()
+                    .find(|(library, alias)| {
+                        let written = alias.as_deref().unwrap_or(library.as_str());
+                        written == lib.as_str() || library == lib.as_str()
+                    })
+                    .map(|(library, _)| library.clone());
+                if canonical.filter(|name| script.contains(name)).is_none() {
+                    continue;
+                }
+                *inst = MirInst::Call {
+                    dest: *dest,
+                    name: func.clone(),
+                    args: std::mem::take(args),
+                };
+            }
+        }
+    }
 }

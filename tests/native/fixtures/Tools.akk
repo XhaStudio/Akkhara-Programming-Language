@@ -1,0 +1,7 @@
+# Tools.akk -- a script library, sitting next to the program that imports it.
+fn greet(name) {
+    return "မင်္ဂလာပါ " + name;
+}
+fn add(a, b) {
+    return a + b;
+}

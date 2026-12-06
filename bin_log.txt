@@ -1,0 +1,2313 @@
+   Compiling akkhara v3.1.9-alpha.14 (C:\Users\Administrator\Downloads\Akkhara-compiler-research)
+warning: unused import: `raised_error`
+  --> src\value\mod.rs:10:25
+   |
+10 |     extract_error_code, raised_error, raised_identity, raised_payload,
+   |                         ^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `collect_embedded` is never used
+   --> src\cli\build.rs:485:15
+    |
+485 | pub(crate) fn collect_embedded(
+    |               ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `push_uses` is never used
+   --> src\cli\build.rs:543:15
+    |
+543 | pub(crate) fn push_uses(stmts: &[parser::Stmt], queue: &mut Vec<String>) {
+    |               ^^^^^^^^^
+
+warning: associated function `from_flags` is never used
+  --> src\cli\run.rs:81:19
+   |
+61 | impl RunOptions {
+   | --------------- associated function in this implementation
+...
+81 |     pub(crate) fn from_flags(flags: u32) -> Self {
+   |                   ^^^^^^^^^^
+
+warning: field `3` is never read
+  --> src\frontend\ast\expr.rs:27:43
+   |
+27 |     Compare(Box<Expr>, String, Box<Expr>, usize), // line of the operator
+   |     ------- field in this variant         ^^^^^
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+27 -     Compare(Box<Expr>, String, Box<Expr>, usize), // line of the operator
+27 +     Compare(Box<Expr>, String, Box<Expr>, ()), // line of the operator
+   |
+
+warning: field `2` is never read
+  --> src\frontend\ast\expr.rs:31:36
+   |
+31 |     Contains(Box<Expr>, Box<Expr>, usize), // line of the operator
+   |     -------- field in this variant ^^^^^
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+31 -     Contains(Box<Expr>, Box<Expr>, usize), // line of the operator
+31 +     Contains(Box<Expr>, Box<Expr>, ()), // line of the operator
+   |
+
+warning: field `3` is never read
+  --> src\frontend\ast\expr.rs:36:46
+   |
+36 |     Logical(Box<Expr>, LogicalOp, Box<Expr>, usize), // line of the operator
+   |     ------- field in this variant            ^^^^^
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+36 -     Logical(Box<Expr>, LogicalOp, Box<Expr>, usize), // line of the operator
+36 +     Logical(Box<Expr>, LogicalOp, Box<Expr>, ()), // line of the operator
+   |
+
+warning: field `3` is never read
+  --> src\frontend\ast\expr.rs:40:46
+   |
+40 |     Ternary(Box<Expr>, Box<Expr>, Box<Expr>, usize), // line of the '?'
+   |     ------- field in this variant            ^^^^^
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+40 -     Ternary(Box<Expr>, Box<Expr>, Box<Expr>, usize), // line of the '?'
+40 +     Ternary(Box<Expr>, Box<Expr>, Box<Expr>, ()), // line of the '?'
+   |
+
+warning: field `1` is never read
+  --> src\frontend\ast\expr.rs:43:20
+   |
+43 |     Not(Box<Expr>, usize), // line of the operator
+   |     ---            ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+43 -     Not(Box<Expr>, usize), // line of the operator
+43 +     Not(Box<Expr>, ()), // line of the operator
+   |
+
+warning: field `1` is never read
+  --> src\frontend\ast\expr.rs:44:20
+   |
+44 |     Neg(Box<Expr>, usize),                     // unary minus, line
+   |     ---            ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+44 -     Neg(Box<Expr>, usize),                     // unary minus, line
+44 +     Neg(Box<Expr>, ()),                     // unary minus, line
+   |
+
+warning: field `2` is never read
+  --> src\frontend\ast\expr.rs:73:30
+   |
+73 |     LibFnRef(String, String, usize),
+   |     --------                 ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+73 -     LibFnRef(String, String, usize),
+73 +     LibFnRef(String, String, ()),
+   |
+
+warning: field `2` is never read
+  --> src\frontend\ast\expr.rs:82:32
+   |
+82 |     HttpGet(String, Box<Expr>, usize),
+   |     -------                    ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Expr` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+82 -     HttpGet(String, Box<Expr>, usize),
+82 +     HttpGet(String, Box<Expr>, ()),
+   |
+
+warning: field `unit` is never read
+   --> src\frontend\ast\stmt.rs:172:9
+    |
+170 |     Wait {
+    |     ---- field in this variant
+171 |         amount: Expr,
+172 |         unit: WaitUnit,
+    |         ^^^^
+    |
+    = note: `Stmt` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: field `is_const` is never read
+   --> src\frontend\ast\stmt.rs:199:9
+    |
+195 |     EngDecl {
+    |     ------- field in this variant
+...
+199 |         is_const: bool,
+    |         ^^^^^^^^
+    |
+    = note: `Stmt` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: fields `type_name` and `is_const` are never read
+   --> src\frontend\ast\stmt.rs:304:9
+    |
+301 |     EngLoopAssign {
+    |     ------------- fields in this variant
+...
+304 |         type_name: Option<String>,
+    |         ^^^^^^^^^
+305 |         is_const: bool,
+    |         ^^^^^^^^
+    |
+    = note: `Stmt` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: multiple variants are never constructed
+  --> src\value\mod.rs:16:5
+   |
+14 | pub enum Value {
+   |          ----- variants in this enum
+15 |     Str(String),
+16 |     Int(i64),
+   |     ^^^
+17 |     Float(f64),
+   |     ^^^^^
+18 |     Bool(bool),
+   |     ^^^^
+...
+22 |     Null,
+   |     ^^^^
+23 |     List(Vec<Value>),
+   |     ^^^^
+24 |     Tuple(Vec<Value>),
+   |     ^^^^^
+...
+30 |     Set(Rc<IndexSet<Key>>),
+   |     ^^^
+...
+42 |     Callable(Rc<Callable>),
+   |     ^^^^^^^^
+   |
+   = note: `Value` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: variant `Compiled` is never constructed
+   --> src\value\mod.rs:114:5
+    |
+113 | pub enum Callable {
+    |          -------- variant in this enum
+114 |     Compiled { index: usize, label: String },
+    |     ^^^^^^^^
+    |
+    = note: `Callable` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: constant `TYPE_INT` is never used
+   --> src\value\mod.rs:128:7
+    |
+128 | const TYPE_INT: &str = "ကိန်းပြည့်";
+    |       ^^^^^^^^
+
+warning: constant `TYPE_FLOAT` is never used
+   --> src\value\mod.rs:129:7
+    |
+129 | const TYPE_FLOAT: &str = "ဒဿမကိန်း";
+    |       ^^^^^^^^^^
+
+warning: constant `TYPE_STR` is never used
+   --> src\value\mod.rs:130:7
+    |
+130 | const TYPE_STR: &str = "စာသား";
+    |       ^^^^^^^^
+
+warning: constant `TYPE_NUM` is never used
+   --> src\value\mod.rs:133:7
+    |
+133 | const TYPE_NUM: &str = "ကိန်း";
+    |       ^^^^^^^^
+
+warning: constant `TYPE_BOOL` is never used
+   --> src\value\mod.rs:134:7
+    |
+134 | const TYPE_BOOL: &str = "မှန်/မှား";
+    |       ^^^^^^^^^
+
+warning: function `type_name_mm` is never used
+   --> src\value\mod.rs:136:15
+    |
+136 | pub(crate) fn type_name_mm(v: &Value) -> &'static str {
+    |               ^^^^^^^^^^^^
+
+warning: function `op_name_mm` is never used
+   --> src\value\mod.rs:174:4
+    |
+174 | fn op_name_mm(op: char) -> &'static str {
+    |    ^^^^^^^^^^
+
+warning: function `quoted_display` is never used
+   --> src\value\mod.rs:293:4
+    |
+293 | fn quoted_display(v: &Value) -> String {
+    |    ^^^^^^^^^^^^^^
+
+warning: constant `LIB_REQUEST_NAME` is never used
+   --> src\value\mod.rs:305:7
+    |
+305 | const LIB_REQUEST_NAME: &str = "request";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `RESP_CLASS` is never used
+   --> src\value\mod.rs:306:7
+    |
+306 | const RESP_CLASS: &str = "request-response";
+    |       ^^^^^^^^^^
+
+warning: constant `RESP_STATUS` is never used
+   --> src\value\mod.rs:307:7
+    |
+307 | const RESP_STATUS: &str = "အခြေအနေကုဒ်";
+    |       ^^^^^^^^^^^
+
+warning: constant `RESP_BODY` is never used
+   --> src\value\mod.rs:308:7
+    |
+308 | const RESP_BODY: &str = "အကြောင်းအရာ";
+    |       ^^^^^^^^^
+
+warning: constant `RESP_OK` is never used
+   --> src\value\mod.rs:309:7
+    |
+309 | const RESP_OK: &str = "အောင်မြင်မှု";
+    |       ^^^^^^^
+
+warning: function `http_response_to_value` is never used
+   --> src\value\mod.rs:311:4
+    |
+311 | fn http_response_to_value(r: crate::stdlib::request::HttpResponse) -> Value {
+    |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `LIB_SERVER_NAME` is never used
+   --> src\value\mod.rs:342:7
+    |
+342 | const LIB_SERVER_NAME: &str = "server";
+    |       ^^^^^^^^^^^^^^^
+
+warning: constant `LIB_SERVER_NAME_MM` is never used
+   --> src\value\mod.rs:343:7
+    |
+343 | const LIB_SERVER_NAME_MM: &str = "ဆာဗာ";
+    |       ^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_RESPONSE_CLASS` is never used
+   --> src\value\mod.rs:345:7
+    |
+345 | const SERVER_RESPONSE_CLASS: &str = "server-response";
+    |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_STATUS` is never used
+   --> src\value\mod.rs:346:7
+    |
+346 | const SERVER_STATUS: &str = "status";
+    |       ^^^^^^^^^^^^^
+
+warning: constant `SERVER_STATUS_MM` is never used
+   --> src\value\mod.rs:347:7
+    |
+347 | const SERVER_STATUS_MM: &str = "အခြေအနေကုဒ်";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_BODY` is never used
+   --> src\value\mod.rs:348:7
+    |
+348 | const SERVER_BODY: &str = "body";
+    |       ^^^^^^^^^^^
+
+warning: constant `SERVER_BODY_MM` is never used
+   --> src\value\mod.rs:349:7
+    |
+349 | const SERVER_BODY_MM: &str = "အကြောင်းအရာ";
+    |       ^^^^^^^^^^^^^^
+
+warning: constant `SERVER_DEFAULT_CONTENT_TYPE` is never used
+   --> src\value\mod.rs:351:7
+    |
+351 | const SERVER_DEFAULT_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_CONTENT_TYPE` is never used
+   --> src\value\mod.rs:352:7
+    |
+352 | const SERVER_CONTENT_TYPE: &str = "content_type";
+    |       ^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_CONTENT_TYPE_MM` is never used
+   --> src\value\mod.rs:353:7
+    |
+353 | const SERVER_CONTENT_TYPE_MM: &str = "အမျိုးအစား";
+    |       ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_HEADERS` is never used
+   --> src\value\mod.rs:355:7
+    |
+355 | const SERVER_HEADERS: &str = "headers";
+    |       ^^^^^^^^^^^^^^
+
+warning: constant `SERVER_HEADERS_MM` is never used
+   --> src\value\mod.rs:356:7
+    |
+356 | const SERVER_HEADERS_MM: &str = "ခေါင်းစီး";
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `SERVER_HEAD_METHOD` is never used
+   --> src\value\mod.rs:366:7
+    |
+366 | const SERVER_HEAD_METHOD: &str = "HEAD";
+    |       ^^^^^^^^^^^^^^^^^^
+
+warning: enum `PathPart` is never used
+   --> src\value\mod.rs:371:6
+    |
+371 | enum PathPart {
+    |      ^^^^^^^^
+
+warning: struct `ServerRoute` is never constructed
+   --> src\value\mod.rs:379:8
+    |
+379 | struct ServerRoute {
+    |        ^^^^^^^^^^^
+
+warning: function `split_route_path` is never used
+   --> src\value\mod.rs:394:4
+    |
+394 | fn split_route_path(path: &str) -> Vec<PathPart> {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `route_shape` is never used
+   --> src\value\mod.rs:404:4
+    |
+404 | fn route_shape(parts: &[PathPart]) -> String {
+    |    ^^^^^^^^^^^
+
+warning: function `route_is_literal` is never used
+   --> src\value\mod.rs:415:4
+    |
+415 | fn route_is_literal(route: &ServerRoute) -> bool {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `match_route` is never used
+   --> src\value\mod.rs:423:4
+    |
+423 | fn match_route(route: &ServerRoute, path: &str) -> Option<Vec<(String, String)>> {
+    |    ^^^^^^^^^^^
+
+warning: function `server_reply_value` is never used
+   --> src\value\mod.rs:530:4
+    |
+530 | fn server_reply_value(
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `server_set_field` is never used
+   --> src\value\mod.rs:560:4
+    |
+560 | fn server_set_field(fields: &mut Vec<(String, Value)>, name: &str, mm: &str, value: Value) {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `server_field` is never used
+   --> src\value\mod.rs:570:4
+    |
+570 | fn server_field<'a>(fields: &'a [(String, Value)], name: &str, mm: &str) -> Option<&'a Value> {
+    |    ^^^^^^^^^^^^
+
+warning: function `server_headers_of` is never used
+   --> src\value\mod.rs:578:4
+    |
+578 | fn server_headers_of(fields: &[(String, Value)]) -> Vec<(String, String)> {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `server_response_of` is never used
+   --> src\value\mod.rs:591:4
+    |
+591 | fn server_response_of(value: Option<Value>) -> (u16, String, String, Vec<(String, String)>) {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `server_arg_err` is never used
+   --> src\value\mod.rs:634:4
+    |
+634 | fn server_arg_err(fn_name: &str, wants: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `server_route_err` is never used
+   --> src\value\mod.rs:641:4
+    |
+641 | fn server_route_err(msg: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `server_listen_err` is never used
+   --> src\value\mod.rs:645:4
+    |
+645 | fn server_listen_err(msg: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `server_text_arg` is never used
+   --> src\value\mod.rs:651:4
+    |
+651 | fn server_text_arg(v: &Value, fn_name: &str, what: &str, line: usize) -> Result<String, String> {
+    |    ^^^^^^^^^^^^^^^
+
+warning: constant `LIB_JSON_NAME` is never used
+   --> src\value\mod.rs:669:7
+    |
+669 | const LIB_JSON_NAME: &str = "json";
+    |       ^^^^^^^^^^^^^
+
+warning: constant `LIB_JSON_NAME_MM` is never used
+   --> src\value\mod.rs:670:7
+    |
+670 | const LIB_JSON_NAME_MM: &str = "ဂျေဆန်";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `LIB_FILE_NAME` is never used
+   --> src\value\mod.rs:678:7
+    |
+678 | const LIB_FILE_NAME: &str = "file";
+    |       ^^^^^^^^^^^^^
+
+warning: constant `LIB_FILE_NAME_MM` is never used
+   --> src\value\mod.rs:679:7
+    |
+679 | const LIB_FILE_NAME_MM: &str = "ဖိုင်";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: function `file_read_err` is never used
+   --> src\value\mod.rs:681:4
+    |
+681 | fn file_read_err(path: &str, detail: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `file_write_err` is never used
+   --> src\value\mod.rs:688:4
+    |
+688 | fn file_write_err(path: &str, detail: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `file_delete_err` is never used
+   --> src\value\mod.rs:695:4
+    |
+695 | fn file_delete_err(path: &str, detail: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `file_list_err` is never used
+   --> src\value\mod.rs:702:4
+    |
+702 | fn file_list_err(path: &str, detail: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `file_size_err` is never used
+   --> src\value\mod.rs:709:4
+    |
+709 | fn file_size_err(path: &str, detail: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `file_path_arg_err` is never used
+   --> src\value\mod.rs:716:4
+    |
+716 | fn file_path_arg_err(fn_name: &str, got: &str, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `json_tree_to_value` is never used
+   --> src\value\mod.rs:726:4
+    |
+726 | fn json_tree_to_value(tree: crate::stdlib::json::Json) -> Value {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `value_to_json_tree` is never used
+   --> src\value\mod.rs:749:4
+    |
+749 | fn value_to_json_tree(v: &Value) -> Result<crate::stdlib::json::Json, String> {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `json_parse_err` is never used
+   --> src\value\mod.rs:787:4
+    |
+787 | fn json_parse_err(e: crate::stdlib::json::ParseError, line: usize) -> String {
+    |    ^^^^^^^^^^^^^^
+
+warning: function `json_form_err` is never used
+   --> src\value\mod.rs:794:4
+    |
+794 | fn json_form_err(v: &Value, line: usize) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: constant `LIB_APP_NAME` is never used
+   --> src\value\mod.rs:810:7
+    |
+810 | const LIB_APP_NAME: &str = "App";
+    |       ^^^^^^^^^^^^
+
+warning: constant `APP_WINDOW_CLASS` is never used
+   --> src\value\mod.rs:811:7
+    |
+811 | const APP_WINDOW_CLASS: &str = "App-window";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `APP_WIDGET_CLASS` is never used
+   --> src\value\mod.rs:812:7
+    |
+812 | const APP_WIDGET_CLASS: &str = "App-widget";
+    |       ^^^^^^^^^^^^^^^^
+
+warning: function `app_window_handle` is never used
+   --> src\value\mod.rs:814:4
+    |
+814 | fn app_window_handle(id: u64) -> Value {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `app_widget_handle` is never used
+   --> src\value\mod.rs:824:4
+    |
+824 | fn app_widget_handle(id: u64, kind: &str) -> Value {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `app_handle_id` is never used
+   --> src\value\mod.rs:837:4
+    |
+837 | fn app_handle_id(v: &Value, fn_name: &str, line: usize) -> Result<u64, String> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `app_argc` is never used
+   --> src\value\mod.rs:858:4
+    |
+858 | fn app_argc(fn_name: &str, got: usize, min: usize, max: usize, line: usize) -> Result<(), String> {
+    |    ^^^^^^^^
+
+warning: function `app_want_text_err` is never used
+   --> src\value\mod.rs:875:4
+    |
+875 | fn app_want_text_err(fn_name: &str, line: usize, want: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `app_num` is never used
+   --> src\value\mod.rs:883:4
+    |
+883 | fn app_num(v: &Value, fn_name: &str, line: usize) -> Result<f32, String> {
+    |    ^^^^^^^
+
+warning: function `app_func_name` is never used
+   --> src\value\mod.rs:893:4
+    |
+893 | fn app_func_name(v: &Value, fn_name: &str, line: usize) -> Result<String, String> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `app_items` is never used
+   --> src\value\mod.rs:906:4
+    |
+906 | fn app_items(v: &Value, fn_name: &str, line: usize) -> Result<Vec<String>, String> {
+    |    ^^^^^^^^^
+
+warning: function `app_row_cells` is never used
+   --> src\value\mod.rs:920:4
+    |
+920 | fn app_row_cells(row: &Value) -> Vec<String> {
+    |    ^^^^^^^^^^^^^
+
+warning: function `app_rows` is never used
+   --> src\value\mod.rs:930:4
+    |
+930 | fn app_rows(v: &Value, fn_name: &str, line: usize) -> Result<Vec<Vec<String>>, String> {
+    |    ^^^^^^^^
+
+warning: function `app_items_value` is never used
+   --> src\value\mod.rs:945:4
+    |
+945 | fn app_items_value(
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `app_index` is never used
+   --> src\value\mod.rs:990:4
+    |
+990 | fn app_index(v: &Value, fn_name: &str, line: usize) -> Result<usize, String> {
+    |    ^^^^^^^^^
+
+warning: function `app_value_from` is never used
+    --> src\value\mod.rs:1009:4
+     |
+1009 | fn app_value_from(v: &Value) -> crate::stdlib::app::AppValue {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `app_value_to` is never used
+    --> src\value\mod.rs:1018:4
+     |
+1018 | fn app_value_to(v: crate::stdlib::app::AppValue) -> Value {
+     |    ^^^^^^^^^^^^
+
+warning: function `app_err` is never used
+    --> src\value\mod.rs:1037:4
+     |
+1037 | fn app_err(e: String, line: usize) -> String {
+     |    ^^^^^^^
+
+warning: function `app_parse_number` is never used
+    --> src\value\mod.rs:1046:4
+     |
+1046 | fn app_parse_number(text: &str) -> Option<Value> {
+     |    ^^^^^^^^^^^^^^^^
+
+warning: function `lib_is_value_library` is never used
+    --> src\value\mod.rs:1081:15
+     |
+1081 | pub(crate) fn lib_is_value_library(lib: &str) -> bool {
+     |               ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lib_value_arity` is never used
+    --> src\value\mod.rs:1088:15
+     |
+1088 | pub(crate) fn lib_value_arity(lib: &str, fn_name: &str, line: usize) -> Result<usize, String> {
+     |               ^^^^^^^^^^^^^^^
+
+warning: function `lib_value_call` is never used
+    --> src\value\mod.rs:1116:15
+     |
+1116 | pub(crate) fn lib_value_call(
+     |               ^^^^^^^^^^^^^^
+
+warning: function `path_value` is never used
+    --> src\value\mod.rs:1287:4
+     |
+1287 | fn path_value(v: &Value, fn_name: &str, line: usize) -> Result<String, String> {
+     |    ^^^^^^^^^^
+
+warning: function `lib_fn_argc_count` is never used
+    --> src\value\mod.rs:1295:15
+     |
+1295 | pub(crate) fn lib_fn_argc_count(
+     |               ^^^^^^^^^^^^^^^^^
+
+warning: function `lib_not_imported_err` is never used
+    --> src\value\mod.rs:1313:15
+     |
+1313 | pub(crate) fn lib_not_imported_err(lib: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `lib_cycle_err` is never used
+    --> src\value\mod.rs:1321:15
+     |
+1321 | pub(crate) fn lib_cycle_err(name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^
+
+warning: function `lib_not_found_err` is never used
+    --> src\value\mod.rs:1329:15
+     |
+1329 | pub(crate) fn lib_not_found_err(name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^
+
+warning: function `lib_unknown_err` is never used
+    --> src\value\mod.rs:1336:15
+     |
+1336 | pub(crate) fn lib_unknown_err(lib: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^
+
+warning: function `lib_fn_unknown_err` is never used
+    --> src\value\mod.rs:1340:15
+     |
+1340 | pub(crate) fn lib_fn_unknown_err(lib: &str, fn_name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^
+
+warning: function `lib_fn_argc` is never used
+    --> src\value\mod.rs:1347:4
+     |
+1347 | fn lib_fn_argc(
+     |    ^^^^^^^^^^^
+
+warning: function `lib_fn_argc_range` is never used
+    --> src\value\mod.rs:1371:4
+     |
+1371 | fn lib_fn_argc_range(
+     |    ^^^^^^^^^^^^^^^^^
+
+warning: function `lib_fn_argtype_err` is never used
+    --> src\value\mod.rs:1397:4
+     |
+1397 | fn lib_fn_argtype_err(lib: &str, fn_name: &str, line: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `lib_fn_collection_err` is never used
+    --> src\value\mod.rs:1407:4
+     |
+1407 | fn lib_fn_collection_err(lib: &str, fn_name: &str, line: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `FX_SEED` is never used
+    --> src\value\mod.rs:1425:7
+     |
+1425 | const FX_SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
+     |       ^^^^^^^
+
+warning: function `builtin_value_result` is never used
+    --> src\value\mod.rs:1467:15
+     |
+1467 | pub(crate) fn builtin_value_result(
+     |               ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `error_matches` is never used
+    --> src\value\mod.rs:1871:15
+     |
+1871 | pub(crate) fn error_matches(msg: &str, name: &str) -> bool {
+     |               ^^^^^^^^^^^^^
+
+warning: function `error_binding` is never used
+    --> src\value\mod.rs:1876:15
+     |
+1876 | pub(crate) fn error_binding(msg: &str) -> String {
+     |               ^^^^^^^^^^^^^
+
+warning: function `index_as_int` is never used
+    --> src\value\mod.rs:1883:15
+     |
+1883 | pub(crate) fn index_as_int(v: &Value, line: usize) -> Result<i64, String> {
+     |               ^^^^^^^^^^^^
+
+warning: function `get_seq_item` is never used
+    --> src\value\mod.rs:1891:4
+     |
+1891 | fn get_seq_item(items: &[Value], idx: i64, line: usize) -> Result<Value, String> {
+     |    ^^^^^^^^^^^^
+
+warning: function `index_seq` is never used
+    --> src\value\mod.rs:1906:4
+     |
+1906 | fn index_seq(items: &[Value], keys: &[Value], line: usize) -> Result<Value, String> {
+     |    ^^^^^^^^^
+
+warning: function `seq_slot` is never used
+    --> src\value\mod.rs:1931:15
+     |
+1931 | pub(crate) fn seq_slot(len: usize, idx: i64, line: usize) -> Result<usize, String> {
+     |               ^^^^^^^^
+
+warning: function `write_seq_item` is never used
+    --> src\value\mod.rs:1945:4
+     |
+1945 | fn write_seq_item(
+     |    ^^^^^^^^^^^^^^
+
+warning: function `write_set_item` is never used
+    --> src\value\mod.rs:1971:4
+     |
+1971 | fn write_set_item(
+     |    ^^^^^^^^^^^^^^
+
+warning: function `set_index` is never used
+    --> src\value\mod.rs:2012:15
+     |
+2012 | pub(crate) fn set_index(
+     |               ^^^^^^^^^
+
+warning: function `sort_items` is never used
+    --> src\value\mod.rs:2061:15
+     |
+2061 | pub(crate) fn sort_items(items: &mut [Value], line: usize, name: &str) -> Result<(), String> {
+     |               ^^^^^^^^^^
+
+warning: function `index_target_err` is never used
+    --> src\value\mod.rs:2081:4
+     |
+2081 | fn index_target_err(line: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^
+
+warning: function `index_value` is never used
+    --> src\value\mod.rs:2088:15
+     |
+2088 | pub(crate) fn index_value(base: &Value, keys: &[Value], line: usize) -> Result<Value, String> {
+     |               ^^^^^^^^^^^
+
+warning: function `as_f64` is never used
+    --> src\value\mod.rs:2140:4
+     |
+2140 | fn as_f64(v: &Value) -> Option<f64> {
+     |    ^^^^^^
+
+warning: function `as_i64` is never used
+    --> src\value\mod.rs:2148:4
+     |
+2148 | fn as_i64(v: &Value) -> Option<i64> {
+     |    ^^^^^^
+
+warning: function `loop_not_numeric_err` is never used
+    --> src\value\mod.rs:2156:4
+     |
+2156 | fn loop_not_numeric_err(line: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `loop_not_iterable_err` is never used
+    --> src\value\mod.rs:2163:4
+     |
+2163 | fn loop_not_iterable_err(line: usize, type_name: &str) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `cmp_type_err` is never used
+    --> src\value\mod.rs:2170:4
+     |
+2170 | fn cmp_type_err(line: usize, t1: &str, t2: &str, op: &str) -> String {
+     |    ^^^^^^^^^^^^
+
+warning: function `field_of` is never used
+    --> src\value\mod.rs:2180:15
+     |
+2180 | pub(crate) fn field_of(v: &Value, field: &str, line: usize) -> Result<Value, String> {
+     |               ^^^^^^^^
+
+warning: function `bool_operand` is never used
+    --> src\value\mod.rs:2200:4
+     |
+2200 | fn bool_operand(v: &Value, line: usize) -> Result<bool, String> {
+     |    ^^^^^^^^^^^^
+
+warning: function `compare_values` is never used
+    --> src\value\mod.rs:2216:4
+     |
+2216 | fn compare_values(lhs: &Value, rhs: &Value, op: &str, line: usize) -> Result<bool, String> {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `ord` is never used
+    --> src\value\mod.rs:2248:4
+     |
+2248 | fn ord(a: f64, b: f64, op: &str) -> bool {
+     |    ^^^
+
+warning: function `numeric_fold` is never used
+    --> src\value\mod.rs:2265:4
+     |
+2265 | fn numeric_fold(lv: &Value, rv: &Value, op: char) -> Option<Value> {
+     |    ^^^^^^^^^^^^
+
+warning: function `arith` is never used
+    --> src\value\mod.rs:2286:4
+     |
+2286 | fn arith(
+     |    ^^^^^
+
+warning: function `binary_op` is never used
+    --> src\value\mod.rs:2299:4
+     |
+2299 | fn binary_op(
+     |    ^^^^^^^^^
+
+warning: function `numeric_op` is never used
+    --> src\value\mod.rs:2370:4
+     |
+2370 | fn numeric_op(a: f64, b: f64, op: char, line: usize) -> Result<Value, String> {
+     |    ^^^^^^^^^^
+
+warning: function `eng_type_expectation` is never used
+    --> src\value\mod.rs:2405:4
+     |
+2405 | fn eng_type_expectation(type_name: &str) -> &'static str {
+     |    ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_const_reassign_err` is never used
+    --> src\value\mod.rs:2417:15
+     |
+2417 | pub(crate) fn eng_const_reassign_err(name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_input_convert_err` is never used
+    --> src\value\mod.rs:2425:4
+     |
+2425 | fn eng_input_convert_err(line: usize, text: &str, type_name: &str) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `coerce_eng_input` is never used
+    --> src\value\mod.rs:2437:15
+     |
+2437 | pub(crate) fn coerce_eng_input(text: &str, type_name: &str, line: usize) -> Result<Value, String> {
+     |               ^^^^^^^^^^^^^^^^
+
+warning: function `value_contains` is never used
+    --> src\value\mod.rs:2460:15
+     |
+2460 | pub(crate) fn value_contains(
+     |               ^^^^^^^^^^^^^^
+
+warning: function `is_eng_builtin` is never used
+    --> src\value\mod.rs:2487:15
+     |
+2487 | pub(crate) fn is_eng_builtin(name: &str) -> bool {
+     |               ^^^^^^^^^^^^^^
+
+warning: function `is_mutating_builtin` is never used
+    --> src\value\mod.rs:2530:15
+     |
+2530 | pub(crate) fn is_mutating_builtin(name: &str) -> bool {
+     |               ^^^^^^^^^^^^^^^^^^^
+
+warning: function `convert_target` is never used
+    --> src\value\mod.rs:2542:4
+     |
+2542 | fn convert_target(name: &str) -> Option<&'static str> {
+     |    ^^^^^^^^^^^^^^
+
+warning: function `check_eng_value` is never used
+    --> src\value\mod.rs:2556:15
+     |
+2556 | pub(crate) fn check_eng_value(
+     |               ^^^^^^^^^^^^^^^
+
+warning: function `eng_type_default` is never used
+    --> src\value\mod.rs:2598:15
+     |
+2598 | pub(crate) fn eng_type_default(type_name: &str) -> Value {
+     |               ^^^^^^^^^^^^^^^^
+
+warning: function `eng_pin_redeclare_err` is never used
+    --> src\value\mod.rs:2608:15
+     |
+2608 | pub(crate) fn eng_pin_redeclare_err(name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_break_outside_loop_err` is never used
+    --> src\value\mod.rs:2616:15
+     |
+2616 | pub(crate) fn eng_break_outside_loop_err(line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_continue_outside_loop_err` is never used
+    --> src\value\mod.rs:2621:15
+     |
+2621 | pub(crate) fn eng_continue_outside_loop_err(line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `recursion_depth_err` is never used
+    --> src\value\mod.rs:2627:4
+     |
+2627 | fn recursion_depth_err(line: usize, limit: usize) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^
+
+warning: function `zero_step_err` is never used
+    --> src\value\mod.rs:2635:4
+     |
+2635 | fn zero_step_err(line: usize) -> String {
+     |    ^^^^^^^^^^^^^
+
+warning: function `eng_loop_no_value_err` is never used
+    --> src\value\mod.rs:2644:15
+     |
+2644 | pub(crate) fn eng_loop_no_value_err(line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_builtin_err` is never used
+    --> src\value\mod.rs:2652:15
+     |
+2652 | pub(crate) fn eng_builtin_err(line: usize, name: &str, detail: &str) -> String {
+     |               ^^^^^^^^^^^^^^^
+
+warning: function `eng_sqrt_negative_err` is never used
+    --> src\value\mod.rs:2656:4
+     |
+2656 | fn eng_sqrt_negative_err(line: usize, v: &Value) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `value_ordering` is never used
+    --> src\value\mod.rs:2666:4
+     |
+2666 | fn value_ordering(
+     |    ^^^^^^^^^^^^^^
+
+warning: function `eng_return_outside_fn_err` is never used
+    --> src\value\mod.rs:2690:15
+     |
+2690 | pub(crate) fn eng_return_outside_fn_err(line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_lib_no_value_err` is never used
+    --> src\value\mod.rs:2696:15
+     |
+2696 | pub(crate) fn eng_lib_no_value_err(lib: &str, fn_name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_missing_function_err` is never used
+    --> src\value\mod.rs:2705:15
+     |
+2705 | pub(crate) fn eng_missing_function_err(line: usize, name: &str) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_arity_err` is never used
+    --> src\value\mod.rs:2711:15
+     |
+2711 | pub(crate) fn eng_arity_err(
+     |               ^^^^^^^^^^^^^
+
+warning: function `eng_unknown_fn_err` is never used
+    --> src\value\mod.rs:2730:4
+     |
+2730 | fn eng_unknown_fn_err(line: usize, name: &str) -> String {
+     |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `eng_no_return_err` is never used
+    --> src\value\mod.rs:2738:15
+     |
+2738 | pub(crate) fn eng_no_return_err(name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^
+
+warning: function `infer_value` is never used
+    --> src\value\mod.rs:2742:15
+     |
+2742 | pub(crate) fn infer_value(s: &str) -> Value {
+     |               ^^^^^^^^^^^
+
+warning: function `convert_value` is never used
+    --> src\value\mod.rs:2762:4
+     |
+2762 | fn convert_value(v: &Value, target_type: &str, line: usize) -> Result<Value, String> {
+     |    ^^^^^^^^^^^^^
+
+warning: function `mentions` is never used
+    --> src\value\mod.rs:2832:4
+     |
+2832 | fn mentions(expr: &Expr, name: &str) -> bool {
+     |    ^^^^^^^^
+
+warning: function `interpolate_missing_var_err` is never used
+    --> src\value\mod.rs:2849:15
+     |
+2849 | pub(crate) fn interpolate_missing_var_err(name: &str, line: usize) -> String {
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `self_field_lookup` is never used
+    --> src\value\mod.rs:2859:15
+     |
+2859 | pub(crate) fn self_field_lookup(
+     |               ^^^^^^^^^^^^^^^^^
+
+warning: function `interpolate_text` is never used
+    --> src\value\mod.rs:2883:15
+     |
+2883 | pub(crate) fn interpolate_text(
+     |               ^^^^^^^^^^^^^^^^
+
+warning: fields `source` and `flags` are never read
+  --> src\project\bundle.rs:78:9
+   |
+75 | pub struct Bundle {
+   |            ------ fields in this struct
+...
+78 |     pub source: String,
+   |         ^^^^^^
+...
+83 |     pub flags: u32,
+   |         ^^^^^
+
+warning: function `has_embedded` is never used
+   --> src\project\bundle.rs:137:8
+    |
+137 | pub fn has_embedded(name: &str) -> bool {
+    |        ^^^^^^^^^^^^
+
+warning: function `write_bundle` is never used
+   --> src\project\bundle.rs:340:8
+    |
+340 | pub fn write_bundle(out: &Path, input: &BuildInput<'_>) -> Result<u64, String> {
+    |        ^^^^^^^^^^^^
+
+warning: function `write_into` is never used
+   --> src\project\bundle.rs:377:4
+    |
+377 | fn write_into(
+    |    ^^^^^^^^^^
+
+warning: function `same_file` is never used
+   --> src\project\bundle.rs:487:4
+    |
+487 | fn same_file(a: &Path, b: &Path) -> bool {
+    |    ^^^^^^^^^
+
+warning: fields `loaded` and `loading` are never read
+  --> src\project\library.rs:24:5
+   |
+23 | pub struct LibraryLoader {
+   |            ------------- fields in this struct
+24 |     loaded: HashMap<String, ()>,
+   |     ^^^^^^
+...
+28 |     loading: HashSet<String>,
+   |     ^^^^^^^
+
+warning: multiple methods are never used
+   --> src\project\library.rs:88:12
+    |
+ 77 | impl LibraryLoader {
+    | ------------------ methods in this implementation
+...
+ 88 |     pub fn mark_loaded(&mut self, name: &str) {
+    |            ^^^^^^^^^^^
+...
+ 92 |     pub fn is_loaded(&self, name: &str) -> bool {
+    |            ^^^^^^^^^
+...
+149 |     pub fn begin_loading(&mut self, name: &str) -> bool {
+    |            ^^^^^^^^^^^^^
+...
+153 |     pub fn end_loading(&mut self, name: &str) {
+    |            ^^^^^^^^^^^
+...
+163 |     pub fn find_dynamic_source(&self, name: &str) -> Option<String> {
+    |            ^^^^^^^^^^^^^^^^^^^
+...
+180 |     pub fn find_script_source(&self, name: &str) -> Option<String> {
+    |            ^^^^^^^^^^^^^^^^^^
+...
+193 |     pub fn embeddable_path(&self, name: &str) -> Option<PathBuf> {
+    |            ^^^^^^^^^^^^^^^
+
+warning: field `source` is never read
+   --> src\project\library.rs:276:9
+    |
+273 | pub struct ScriptUnit {
+    |            ---------- field in this struct
+...
+276 |     pub source: String,
+    |         ^^^^^^
+
+warning: constant `BUTTON_WIDTH` is never used
+  --> src\runtime\app.rs:85:7
+   |
+85 | const BUTTON_WIDTH: i32 = 100;
+   |       ^^^^^^^^^^^^
+
+warning: constant `L` is never used
+   --> src\runtime\text.rs:798:11
+    |
+798 |     const L: &str = "\u{1100}";
+    |           ^
+
+warning: function `raised_error` is never used
+  --> src\shared\errors.rs:26:15
+   |
+26 | pub(crate) fn raised_error(line: usize, identity: &str, payload: &str) -> String {
+   |               ^^^^^^^^^^^^
+
+warning: function `raised_identity` is never used
+  --> src\shared\errors.rs:31:15
+   |
+31 | pub(crate) fn raised_identity(msg: &str) -> Option<&str> {
+   |               ^^^^^^^^^^^^^^^
+
+warning: function `raised_payload` is never used
+  --> src\shared\errors.rs:39:15
+   |
+39 | pub(crate) fn raised_payload(msg: &str) -> Option<&str> {
+   |               ^^^^^^^^^^^^^^
+
+warning: function `extract_error_code` is never used
+  --> src\shared\errors.rs:50:15
+   |
+50 | pub(crate) fn extract_error_code(msg: &str) -> String {
+   |               ^^^^^^^^^^^^^^^^^^
+
+warning: field `slot` is never read
+  --> src\shared\sym.rs:23:16
+   |
+21 | pub(crate) struct Sym {
+   |                   --- field in this struct
+22 |     name: std::sync::Arc<str>,
+23 |     pub(crate) slot: Cell<u32>,
+   |                ^^^^
+   |
+   = note: `Sym` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: method `as_str` is never used
+  --> src\shared\sym.rs:35:19
+   |
+26 | impl Sym {
+   | -------- method in this implementation
+...
+35 |     pub(crate) fn as_str(&self) -> &str {
+   |                   ^^^^^^
+
+warning: enum `AppValue` is never used
+  --> src\stdlib\app\mod.rs:59:10
+   |
+59 | pub enum AppValue {
+   |          ^^^^^^^^
+
+warning: method `as_text` is never used
+  --> src\stdlib\app\mod.rs:73:12
+   |
+70 | impl AppValue {
+   | ------------- method in this implementation
+...
+73 |     pub fn as_text(&self) -> String {
+   |            ^^^^^^^
+
+warning: function `err_not_a_handle` is never used
+   --> src\stdlib\app\mod.rs:105:4
+    |
+105 | fn err_not_a_handle(id: u64, want: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^
+
+warning: function `err_unknown_handle` is never used
+   --> src\stdlib\app\mod.rs:112:4
+    |
+112 | fn err_unknown_handle(id: u64) -> String {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `err_unsupported` is never used
+   --> src\stdlib\app\mod.rs:119:4
+    |
+119 | fn err_unsupported(kind: &str, op: &str, detail: &str) -> String {
+    |    ^^^^^^^^^^^^^^^
+
+warning: function `err_run` is never used
+   --> src\stdlib\app\mod.rs:126:4
+    |
+126 | fn err_run(detail: &str) -> String {
+    |    ^^^^^^^
+
+warning: function `err_bad_event` is never used
+   --> src\stdlib\app\mod.rs:130:4
+    |
+130 | fn err_bad_event(fn_name: &str, detail: &str) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `err_bad_color` is never used
+   --> src\stdlib\app\mod.rs:134:4
+    |
+134 | fn err_bad_color(name: &str) -> String {
+    |    ^^^^^^^^^^^^^
+
+warning: function `err_missing_callback` is never used
+   --> src\stdlib\app\mod.rs:151:8
+    |
+151 | pub fn err_missing_callback(name: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `err_not_a_number` is never used
+   --> src\stdlib\app\mod.rs:161:8
+    |
+161 | pub fn err_not_a_number(text: &str) -> String {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: struct `Color` is never constructed
+   --> src\stdlib\app\mod.rs:173:12
+    |
+173 | pub struct Color {
+    |            ^^^^^
+
+warning: methods `to_color32`, `lighten`, and `darken` are never used
+   --> src\stdlib\app\mod.rs:180:8
+    |
+179 | impl Color {
+    | ---------- methods in this implementation
+180 |     fn to_color32(self) -> Color32 {
+    |        ^^^^^^^^^^
+...
+184 |     fn lighten(self, amount: f32) -> Color32 {
+    |        ^^^^^^^
+...
+192 |     fn darken(self, amount: f32) -> Color32 {
+    |        ^^^^^^
+
+warning: function `parse_color` is never used
+   --> src\stdlib\app\mod.rs:203:8
+    |
+203 | pub fn parse_color(name: &str) -> Result<Color, String> {
+    |        ^^^^^^^^^^^
+
+warning: constant `DEFAULT_WINDOW_BG` is never used
+   --> src\stdlib\app\mod.rs:261:7
+    |
+261 | const DEFAULT_WINDOW_BG: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF4);
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `DEFAULT_TEXT` is never used
+   --> src\stdlib\app\mod.rs:262:7
+    |
+262 | const DEFAULT_TEXT: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
+    |       ^^^^^^^^^^^^
+
+warning: constant `DEFAULT_FIELD_BG` is never used
+   --> src\stdlib\app\mod.rs:263:7
+    |
+263 | const DEFAULT_FIELD_BG: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+    |       ^^^^^^^^^^^^^^^^
+
+warning: constant `DEFAULT_BUTTON_BG` is never used
+   --> src\stdlib\app\mod.rs:264:7
+    |
+264 | const DEFAULT_BUTTON_BG: Color32 = Color32::from_rgb(0xE0, 0xE0, 0xE0);
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: constant `DISABLED_BG` is never used
+   --> src\stdlib\app\mod.rs:265:7
+    |
+265 | const DISABLED_BG: Color32 = Color32::from_rgb(0xEC, 0xEC, 0xEC);
+    |       ^^^^^^^^^^^
+
+warning: constant `DISABLED_TEXT` is never used
+   --> src\stdlib\app\mod.rs:266:7
+    |
+266 | const DISABLED_TEXT: Color32 = Color32::from_rgb(0x9E, 0x9E, 0x9E);
+    |       ^^^^^^^^^^^^^
+
+warning: constant `BORDER` is never used
+   --> src\stdlib\app\mod.rs:267:7
+    |
+267 | const BORDER: Color32 = Color32::from_rgb(0x8C, 0x8C, 0x8C);
+    |       ^^^^^^
+
+warning: constant `SELECTED_BG` is never used
+   --> src\stdlib\app\mod.rs:269:7
+    |
+269 | const SELECTED_BG: Color32 = Color32::from_rgb(0xCC, 0xE0, 0xFF);
+    |       ^^^^^^^^^^^
+
+warning: constant `HOVER_BG` is never used
+   --> src\stdlib\app\mod.rs:270:7
+    |
+270 | const HOVER_BG: Color32 = Color32::from_rgb(0xEE, 0xF3, 0xFA);
+    |       ^^^^^^^^
+
+warning: constant `HEADER_BG` is never used
+   --> src\stdlib\app\mod.rs:271:7
+    |
+271 | const HEADER_BG: Color32 = Color32::from_rgb(0xE4, 0xE8, 0xEF);
+    |       ^^^^^^^^^
+
+warning: constant `GRID_LINE` is never used
+   --> src\stdlib\app\mod.rs:272:7
+    |
+272 | const GRID_LINE: Color32 = Color32::from_rgb(0xD0, 0xD4, 0xDA);
+    |       ^^^^^^^^^
+
+warning: constant `DEFAULT_FONT_SIZE` is never used
+   --> src\stdlib\app\mod.rs:274:7
+    |
+274 | const DEFAULT_FONT_SIZE: f32 = 14.0;
+    |       ^^^^^^^^^^^^^^^^^
+
+warning: enum `Kind` is never used
+   --> src\stdlib\app\mod.rs:282:10
+    |
+282 | pub enum Kind {
+    |          ^^^^
+
+warning: method `name` is never used
+   --> src\stdlib\app\mod.rs:297:12
+    |
+295 | impl Kind {
+    | --------- method in this implementation
+296 |     /// The english name used in messages (`App.get` on a canvas, ...).
+297 |     pub fn name(self) -> &'static str {
+    |            ^^^^
+
+warning: enum `WidgetValue` is never used
+   --> src\stdlib\app\mod.rs:315:6
+    |
+315 | enum WidgetValue {
+    |      ^^^^^^^^^^^
+
+warning: enum `DrawOp` is never used
+   --> src\stdlib\app\mod.rs:325:6
+    |
+325 | enum DrawOp {
+    |      ^^^^^^
+
+warning: struct `Widget` is never constructed
+   --> src\stdlib\app\mod.rs:354:8
+    |
+354 | struct Widget {
+    |        ^^^^^^
+
+warning: associated items `new`, `font_size`, and `rect` are never used
+   --> src\stdlib\app\mod.rs:389:8
+    |
+388 | impl Widget {
+    | ----------- associated items in this implementation
+389 |     fn new(id: u64, kind: Kind) -> Self {
+    |        ^^^
+...
+416 |     fn font_size(&self) -> f32 {
+    |        ^^^^^^^^^
+...
+422 |     fn rect(&self, origin: Pos2) -> Rect {
+    |        ^^^^
+
+warning: struct `KeyBinding` is never constructed
+   --> src\stdlib\app\mod.rs:431:8
+    |
+431 | struct KeyBinding {
+    |        ^^^^^^^^^^
+
+warning: struct `Timer` is never constructed
+   --> src\stdlib\app\mod.rs:437:8
+    |
+437 | struct Timer {
+    |        ^^^^^
+
+warning: struct `Window` is never constructed
+   --> src\stdlib\app\mod.rs:443:8
+    |
+443 | struct Window {
+    |        ^^^^^^
+
+warning: enum `GuiEvent` is never used
+   --> src\stdlib\app\mod.rs:464:10
+    |
+464 | pub enum GuiEvent {
+    |          ^^^^^^^^
+
+warning: struct `Session` is never constructed
+   --> src\stdlib\app\mod.rs:483:8
+    |
+483 | struct Session {
+    |        ^^^^^^^
+
+warning: struct `Model` is never constructed
+   --> src\stdlib\app\mod.rs:491:8
+    |
+491 | struct Model {
+    |        ^^^^^
+
+warning: static `MODEL` is never used
+   --> src\stdlib\app\mod.rs:499:8
+    |
+499 | static MODEL: Mutex<Model> = Mutex::new(Model {
+    |        ^^^^^
+
+warning: function `model` is never used
+   --> src\stdlib\app\mod.rs:507:4
+    |
+507 | fn model() -> MutexGuard<'static, Model> {
+    |    ^^^^^
+
+warning: static `EVENTS` is never used
+   --> src\stdlib\app\mod.rs:514:8
+    |
+514 | static EVENTS: Mutex<Option<Receiver<GuiEvent>>> = Mutex::new(None);
+    |        ^^^^^^
+
+warning: function `events` is never used
+   --> src\stdlib\app\mod.rs:516:4
+    |
+516 | fn events() -> MutexGuard<'static, Option<Receiver<GuiEvent>>> {
+    |    ^^^^^^
+
+warning: function `next_id` is never used
+   --> src\stdlib\app\mod.rs:520:4
+    |
+520 | fn next_id() -> u64 {
+    |    ^^^^^^^
+
+warning: methods `window_index`, `window_mut`, `widget_index`, `widget_mut`, and `canvas_mut` are never used
+   --> src\stdlib\app\mod.rs:525:8
+    |
+524 | impl Model {
+    | ---------- methods in this implementation
+525 |     fn window_index(&self, id: u64) -> Result<usize, String> {
+    |        ^^^^^^^^^^^^
+...
+539 |     fn window_mut(&mut self, id: u64) -> Result<&mut Window, String> {
+    |        ^^^^^^^^^^
+...
+545 |     fn widget_index(&self, id: u64) -> Result<(usize, usize), String> {
+    |        ^^^^^^^^^^^^
+...
+557 |     fn widget_mut(&mut self, id: u64) -> Result<&mut Widget, String> {
+    |        ^^^^^^^^^^
+...
+564 |     fn canvas_mut(&mut self, id: u64) -> Result<&mut Widget, String> {
+    |        ^^^^^^^^^^
+
+warning: function `screen` is never used
+   --> src\stdlib\app\mod.rs:583:8
+    |
+583 | pub fn screen(width: f32, height: f32) -> u64 {
+    |        ^^^^^^
+
+warning: function `title` is never used
+   --> src\stdlib\app\mod.rs:606:8
+    |
+606 | pub fn title(id: u64, text: &str) -> Result<(), String> {
+    |        ^^^^^
+
+warning: function `close` is never used
+   --> src\stdlib\app\mod.rs:614:8
+    |
+614 | pub fn close(id: u64) -> Result<(), String> {
+    |        ^^^^^
+
+warning: function `add_widget` is never used
+   --> src\stdlib\app\mod.rs:626:4
+    |
+626 | fn add_widget(window: u64, widget: Widget) -> Result<u64, String> {
+    |    ^^^^^^^^^^
+
+warning: function `label` is never used
+   --> src\stdlib\app\mod.rs:635:8
+    |
+635 | pub fn label(window: u64, text: &str, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^
+
+warning: function `button` is never used
+   --> src\stdlib\app\mod.rs:646:8
+    |
+646 | pub fn button(
+    |        ^^^^^^
+
+warning: function `input` is never used
+   --> src\stdlib\app\mod.rs:664:8
+    |
+664 | pub fn input(window: u64, x: f32, y: f32, width: f32) -> Result<u64, String> {
+    |        ^^^^^
+
+warning: function `textarea` is never used
+   --> src\stdlib\app\mod.rs:675:8
+    |
+675 | pub fn textarea(window: u64, x: f32, y: f32, width: f32, height: f32) -> Result<u64, String> {
+    |        ^^^^^^^^
+
+warning: function `checkbox` is never used
+   --> src\stdlib\app\mod.rs:686:8
+    |
+686 | pub fn checkbox(window: u64, text: &str, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^^^^
+
+warning: function `choice` is never used
+   --> src\stdlib\app\mod.rs:697:8
+    |
+697 | pub fn choice(window: u64, items: Vec<String>, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^^
+
+warning: function `listbox` is never used
+   --> src\stdlib\app\mod.rs:713:8
+    |
+713 | pub fn listbox(
+    |        ^^^^^^^
+
+warning: function `table` is never used
+   --> src\stdlib\app\mod.rs:733:8
+    |
+733 | pub fn table(
+    |        ^^^^^
+
+warning: function `image` is never used
+   --> src\stdlib\app\mod.rs:754:8
+    |
+754 | pub fn image(window: u64, path: &str, x: f32, y: f32) -> Result<u64, String> {
+    |        ^^^^^
+
+warning: function `canvas` is never used
+   --> src\stdlib\app\mod.rs:771:8
+    |
+771 | pub fn canvas(window: u64, x: f32, y: f32, width: f32, height: f32) -> Result<u64, String> {
+    |        ^^^^^^
+
+warning: function `get` is never used
+   --> src\stdlib\app\mod.rs:788:8
+    |
+788 | pub fn get(id: u64) -> Result<AppValue, String> {
+    |        ^^^
+
+warning: function `set` is never used
+   --> src\stdlib\app\mod.rs:825:8
+    |
+825 | pub fn set(id: u64, value: AppValue) -> Result<(), String> {
+    |        ^^^
+
+warning: function `items` is never used
+   --> src\stdlib\app\mod.rs:924:8
+    |
+924 | pub fn items(id: u64) -> Result<AppValue, String> {
+    |        ^^^^^
+
+warning: function `set_items` is never used
+   --> src\stdlib\app\mod.rs:942:8
+    |
+942 | pub fn set_items(id: u64, value: AppValue) -> Result<(), String> {
+    |        ^^^^^^^^^
+
+warning: function `cell` is never used
+   --> src\stdlib\app\mod.rs:996:8
+    |
+996 | pub fn cell(id: u64, row: usize, column: usize) -> Result<AppValue, String> {
+    |        ^^^^
+
+warning: function `set_cell` is never used
+    --> src\stdlib\app\mod.rs:1018:8
+     |
+1018 | pub fn set_cell(id: u64, row: usize, column: usize, value: &AppValue) -> Result<(), String> {
+     |        ^^^^^^^^
+
+warning: function `move_to` is never used
+    --> src\stdlib\app\mod.rs:1038:8
+     |
+1038 | pub fn move_to(id: u64, x: f32, y: f32) -> Result<(), String> {
+     |        ^^^^^^^
+
+warning: function `resize` is never used
+    --> src\stdlib\app\mod.rs:1047:8
+     |
+1047 | pub fn resize(id: u64, width: f32, height: f32) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `color` is never used
+    --> src\stdlib\app\mod.rs:1056:8
+     |
+1056 | pub fn color(id: u64, fg: Option<&str>, bg: Option<&str>) -> Result<(), String> {
+     |        ^^^^^
+
+warning: function `font` is never used
+    --> src\stdlib\app\mod.rs:1073:8
+     |
+1073 | pub fn font(id: u64, name: &str, size: f32) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `show` is never used
+    --> src\stdlib\app\mod.rs:1082:8
+     |
+1082 | pub fn show(id: u64) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `hide` is never used
+    --> src\stdlib\app\mod.rs:1088:8
+     |
+1088 | pub fn hide(id: u64) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `enable` is never used
+    --> src\stdlib\app\mod.rs:1095:8
+     |
+1095 | pub fn enable(id: u64) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `disable` is never used
+    --> src\stdlib\app\mod.rs:1101:8
+     |
+1101 | pub fn disable(id: u64) -> Result<(), String> {
+     |        ^^^^^^^
+
+warning: function `rect` is never used
+    --> src\stdlib\app\mod.rs:1111:8
+     |
+1111 | pub fn rect(id: u64, x: f32, y: f32, w: f32, h: f32, color: &str) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `circle` is never used
+    --> src\stdlib\app\mod.rs:1124:8
+     |
+1124 | pub fn circle(id: u64, x: f32, y: f32, r: f32, color: &str) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `line` is never used
+    --> src\stdlib\app\mod.rs:1133:8
+     |
+1133 | pub fn line(id: u64, x1: f32, y1: f32, x2: f32, y2: f32, color: &str) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `text` is never used
+    --> src\stdlib\app\mod.rs:1146:8
+     |
+1146 | pub fn text(id: u64, x: f32, y: f32, content: &str, color: &str) -> Result<(), String> {
+     |        ^^^^
+
+warning: function `clear` is never used
+    --> src\stdlib\app\mod.rs:1159:8
+     |
+1159 | pub fn clear(id: u64) -> Result<(), String> {
+     |        ^^^^^
+
+warning: function `on_key` is never used
+    --> src\stdlib\app\mod.rs:1171:8
+     |
+1171 | pub fn on_key(window: u64, key: &str, func: &str) -> Result<(), String> {
+     |        ^^^^^^
+
+warning: function `every` is never used
+    --> src\stdlib\app\mod.rs:1192:8
+     |
+1192 | pub fn every(window: u64, ms: u64, func: &str) -> Result<(), String> {
+     |        ^^^^^
+
+warning: function `parse_key` is never used
+    --> src\stdlib\app\mod.rs:1210:4
+     |
+1210 | fn parse_key(name: &str) -> Option<egui::Key> {
+     |    ^^^^^^^^^
+
+warning: function `key_works_while_typing` is never used
+    --> src\stdlib\app\mod.rs:1290:4
+     |
+1290 | fn key_works_while_typing(key: egui::Key) -> bool {
+     |    ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `message` is never used
+    --> src\stdlib\app\mod.rs:1303:8
+     |
+1303 | pub fn message(text: &str) {
+     |        ^^^^^^^
+
+warning: function `ask` is never used
+    --> src\stdlib\app\mod.rs:1312:8
+     |
+1312 | pub fn ask(text: &str) -> bool {
+     |        ^^^
+
+warning: function `pick_file` is never used
+    --> src\stdlib\app\mod.rs:1325:8
+     |
+1325 | pub fn pick_file() -> String {
+     |        ^^^^^^^^^
+
+warning: function `myanmar_font_candidates` is never used
+    --> src\stdlib\app\mod.rs:1340:4
+     |
+1340 | fn myanmar_font_candidates() -> Vec<(String, PathBuf)> {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: static `LOADED_FAMILIES` is never used
+    --> src\stdlib\app\mod.rs:1405:8
+     |
+1405 | static LOADED_FAMILIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+     |        ^^^^^^^^^^^^^^^
+
+warning: function `install_fonts` is never used
+    --> src\stdlib\app\mod.rs:1407:4
+     |
+1407 | fn install_fonts(ctx: &egui::Context) {
+     |    ^^^^^^^^^^^^^
+
+warning: function `family_for` is never used
+    --> src\stdlib\app\mod.rs:1454:4
+     |
+1454 | fn family_for(widget: &Widget) -> FontFamily {
+     |    ^^^^^^^^^^
+
+warning: function `font_id` is never used
+    --> src\stdlib\app\mod.rs:1469:4
+     |
+1469 | fn font_id(widget: &Widget) -> FontId {
+     |    ^^^^^^^
+
+warning: enum `Action` is never used
+    --> src\stdlib\app\mod.rs:1479:6
+     |
+1479 | enum Action {
+     |      ^^^^^^
+
+warning: struct `GuiApp` is never constructed
+    --> src\stdlib\app\mod.rs:1490:8
+     |
+1490 | struct GuiApp {
+     |        ^^^^^^
+
+warning: function `paint_window` is never used
+    --> src\stdlib\app\mod.rs:1544:4
+     |
+1544 | fn paint_window(ui: &mut egui::Ui, window_id: u64, actions: &mut Vec<Action>) {
+     |    ^^^^^^^^^^^^
+
+warning: function `paint_widget` is never used
+    --> src\stdlib\app\mod.rs:1657:4
+     |
+1657 | fn paint_widget(
+     |    ^^^^^^^^^^^^
+
+warning: function `run_actions` is never used
+    --> src\stdlib\app\mod.rs:2064:4
+     |
+2064 | fn run_actions(actions: &mut Vec<Action>) {
+     |    ^^^^^^^^^^^
+
+warning: function `gui_thread` is never used
+    --> src\stdlib\app\mod.rs:2118:4
+     |
+2118 | fn gui_thread(root: u64, tx: Sender<GuiEvent>) {
+     |    ^^^^^^^^^^
+
+warning: function `gui_session` is never used
+    --> src\stdlib\app\mod.rs:2152:4
+     |
+2152 | fn gui_session(root: u64) -> Option<String> {
+     |    ^^^^^^^^^^^
+
+warning: function `event_loop_hook` is never used
+    --> src\stdlib\app\mod.rs:2193:4
+     |
+2193 | fn event_loop_hook(builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>) {
+     |    ^^^^^^^^^^^^^^^
+
+warning: function `run` is never used
+    --> src\stdlib\app\mod.rs:2234:8
+     |
+2234 | pub fn run(
+     |        ^^^
+
+warning: function `write` is never used
+   --> src\stdlib\json\mod.rs:463:8
+    |
+463 | pub fn write(value: &Json) -> String {
+    |        ^^^^^
+
+warning: function `write_into` is never used
+   --> src\stdlib\json\mod.rs:469:4
+    |
+469 | fn write_into(value: &Json, out: &mut String) {
+    |    ^^^^^^^^^^
+
+warning: function `write_float` is never used
+   --> src\stdlib\json\mod.rs:504:4
+    |
+504 | fn write_float(f: f64) -> String {
+    |    ^^^^^^^^^^^
+
+warning: function `write_string` is never used
+   --> src\stdlib\json\mod.rs:518:4
+    |
+518 | fn write_string(s: &str, out: &mut String) {
+    |    ^^^^^^^^^^^^
+
+warning: function `write_pretty` is never used
+   --> src\stdlib\json\mod.rs:542:8
+    |
+542 | pub fn write_pretty(value: &Json, spaces: usize) -> String {
+    |        ^^^^^^^^^^^^
+
+warning: function `write_pretty_into` is never used
+   --> src\stdlib\json\mod.rs:548:4
+    |
+548 | fn write_pretty_into(value: &Json, spaces: usize, depth: usize, out: &mut String) {
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: function `random_int` is never used
+  --> src\stdlib\random\mod.rs:16:8
+   |
+16 | pub fn random_int(min: i64, max: i64) -> Result<i64, String> {
+   |        ^^^^^^^^^^
+
+warning: function `random_value` is never used
+  --> src\stdlib\random\mod.rs:33:8
+   |
+33 | pub fn random_value<T: Clone>(items: &[T]) -> Result<T, String> {
+   |        ^^^^^^^^^^^^
+
+warning: function `random_float` is never used
+  --> src\stdlib\random\mod.rs:45:8
+   |
+45 | pub fn random_float(min: f64, max: f64) -> Result<f64, String> {
+   |        ^^^^^^^^^^^^
+
+warning: struct `HttpResponse` is never constructed
+  --> src\stdlib\request\mod.rs:33:12
+   |
+33 | pub struct HttpResponse {
+   |            ^^^^^^^^^^^^
+
+warning: constant `REQUEST_TIMEOUT_SECS` is never used
+  --> src\stdlib\request\mod.rs:41:7
+   |
+41 | const REQUEST_TIMEOUT_SECS: u64 = 20;
+   |       ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `agent` is never used
+  --> src\stdlib\request\mod.rs:48:4
+   |
+48 | fn agent() -> ureq::Agent {
+   |    ^^^^^
+
+warning: function `to_http_response` is never used
+  --> src\stdlib\request\mod.rs:63:4
+   |
+63 | fn to_http_response(status: u16, resp: ureq::Response) -> HttpResponse {
+   |    ^^^^^^^^^^^^^^^^
+
+warning: function `get` is never used
+  --> src\stdlib\request\mod.rs:93:8
+   |
+93 | pub fn get(url: &str) -> Result<HttpResponse, String> {
+   |        ^^^
+
+warning: function `post` is never used
+   --> src\stdlib\request\mod.rs:108:8
+    |
+108 | pub fn post(url: &str, data: &str) -> Result<HttpResponse, String> {
+    |        ^^^^
+
+warning: constant `MAX_BODY` is never used
+  --> src\stdlib\server\mod.rs:31:11
+   |
+31 | pub const MAX_BODY: usize = 1 << 20; // 1 MiB
+   |           ^^^^^^^^
+
+warning: constant `MAX_HEAD` is never used
+  --> src\stdlib\server\mod.rs:34:7
+   |
+34 | const MAX_HEAD: usize = 64 << 10; // 64 KiB
+   |       ^^^^^^^^
+
+warning: constant `READ_TIMEOUT` is never used
+  --> src\stdlib\server\mod.rs:39:7
+   |
+39 | const READ_TIMEOUT: Duration = Duration::from_secs(10);
+   |       ^^^^^^^^^^^^
+
+warning: struct `Listener` is never constructed
+  --> src\stdlib\server\mod.rs:53:12
+   |
+53 | pub struct Listener {
+   |            ^^^^^^^^
+
+warning: struct `Pending` is never constructed
+  --> src\stdlib\server\mod.rs:60:12
+   |
+60 | pub struct Pending {
+   |            ^^^^^^^
+
+warning: associated items `bind` and `accept` are never used
+  --> src\stdlib\server\mod.rs:69:12
+   |
+66 | impl Listener {
+   | ------------- associated items in this implementation
+...
+69 |     pub fn bind(port: u16) -> Result<Listener, String> {
+   |            ^^^^
+...
+80 |     pub fn accept(&self) -> Result<Pending, String> {
+   |            ^^^^^^
+
+warning: method `respond` is never used
+   --> src\stdlib\server\mod.rs:114:12
+    |
+103 | impl Pending {
+    | ------------ method in this implementation
+...
+114 |     pub fn respond(
+    |            ^^^^^^^
+
+warning: function `clean_header_value` is never used
+   --> src\stdlib\server\mod.rs:144:4
+    |
+144 | fn clean_header_value(text: &str) -> String {
+    |    ^^^^^^^^^^^^^^^^^^
+
+warning: function `response_head` is never used
+   --> src\stdlib\server\mod.rs:152:4
+    |
+152 | fn response_head(
+    |    ^^^^^^^^^^^^^
+
+warning: function `decode_component` is never used
+   --> src\stdlib\server\mod.rs:182:8
+    |
+182 | pub fn decode_component(text: &str, plus_is_space: bool) -> String {
+    |        ^^^^^^^^^^^^^^^^
+
+warning: function `split_query` is never used
+   --> src\stdlib\server\mod.rs:222:8
+    |
+222 | pub fn split_query(query: &str) -> Vec<(String, String)> {
+    |        ^^^^^^^^^^^
+
+warning: function `reason` is never used
+   --> src\stdlib\server\mod.rs:238:4
+    |
+238 | fn reason(status: u16) -> &'static str {
+    |    ^^^^^^
+
+warning: function `read_request` is never used
+   --> src\stdlib\server\mod.rs:265:4
+    |
+265 | fn read_request(stream: &TcpStream) -> Result<Request, (u16, String)> {
+    |    ^^^^^^^^^^^^
+
+warning: enum `WaitUnit` is never used
+  --> src\stdlib\time\mod.rs:22:10
+   |
+22 | pub enum WaitUnit {
+   |          ^^^^^^^^
+
+warning: method `to_seconds` is never used
+  --> src\stdlib\time\mod.rs:30:12
+   |
+28 | impl WaitUnit {
+   | ------------- method in this implementation
+29 |     /// How many seconds one of this unit equals.
+30 |     pub fn to_seconds(self) -> f64 {
+   |            ^^^^^^^^^^
+
+warning: function `wait` is never used
+  --> src\stdlib\time\mod.rs:40:8
+   |
+40 | pub fn wait(amount: f64, unit: WaitUnit) -> Result<(), String> {
+   |        ^^^^
+
+warning: function `now` is never used
+  --> src\stdlib\time\mod.rs:46:8
+   |
+46 | pub fn now() -> i64 {
+   |        ^^^
+
+warning: function `wait_seconds` is never used
+  --> src\stdlib\time\mod.rs:54:8
+   |
+54 | pub fn wait_seconds(secs: f64) -> Result<(), String> {
+   |        ^^^^^^^^^^^^
+
+warning: `akkhara` (bin "akk" test) generated 310 warnings (run `cargo fix --bin "akk" -p akkhara --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.10s
+     Running unittests src\main.rs (target\debug\build\akkhara/fdfccb471948b86d\out\akk-fdfccb471948b86d.exe)
+
+running 239 tests
+test backend::request_url::tests::a_dns_name_is_refused_with_e177 ... ok
+test backend::request_url::tests::a_dotted_address_and_its_target_are_read_out_of_the_url ... ok
+test backend::request_url::tests::a_failure_quotes_the_url_the_way_the_library_does ... ok
+test backend::request_url::tests::a_post_failure_is_the_librarys_e081 ... ok
+test backend::request_url::tests::a_post_head_names_the_content_type_and_leaves_the_length_open ... ok
+test backend::request_url::tests::a_fragment_is_not_part_of_the_request ... ok
+test backend::request_url::tests::the_post_spelling_checks_the_same_url_and_names_post ... ok
+test backend::request_url::tests::a_url_without_a_port_names_80_and_a_bare_query_keeps_the_root ... ok
+test backend::request_url::tests::https_is_refused_with_e177 ... ok
+test backend::request_url::tests::the_request_text_names_the_host_and_closes_the_connection ... ok
+test backend::request_url::tests::the_sockaddr_is_the_family_the_port_and_the_address_in_network_order ... ok
+test backend::request_url::tests::the_url_the_interpreter_refuses_is_refused_with_its_sentence ... ok
+test backend::routes::table_check::a_literal_path_is_its_shape_and_a_placeholder_is_a_parameter ... ok
+test backend::routes::table_check::a_program_that_imports_no_server_has_no_routes ... ok
+test backend::routes::table_check::a_route_computed_at_run_time_is_refused_rather_than_guessed ... ok
+test backend::routes::table_check::the_table_lands_in_the_image_with_its_strings_as_addresses ... ok
+test backend::routes::table_check::two_routes_that_answer_the_same_requests_are_one_too_many ... ok
+test backend::routes::table_check::a_route_the_interpreter_rejects_is_rejected_with_its_sentence ... ok
+test backend::x86_64::encode::tests::a_load_from_a_slot_is_rbp_relative ... ok
+test backend::x86_64::encode::tests::a_conditional_jump_uses_the_two_byte_opcode ... ok
+test backend::x86_64::encode::tests::a_label_fixes_up_a_relative_jump ... ok
+test backend::x86_64::encode::tests::an_undefined_label_is_an_error ... ok
+test backend::x86_64::encode::tests::mov_imm64_rax_is_forty_eight_b8 ... ok
+test backend::x86_64::encode::tests::moving_into_an_extended_register_sets_rex_r ... ok
+test backend::x86_64::encode::tests::the_x87_remainder_opcodes_are_the_documented_bytes ... ok
+test backend::x86_64::tests::a_call_to_a_missing_function_is_refused_by_name ... ok
+test backend::x86_64::tests::a_collection_shape_crosses_a_call_in_both_directions ... ok
+test backend::x86_64::tests::a_list_index_is_typed_from_its_members ... ok
+test backend::x86_64::tests::a_list_with_two_element_kinds_has_a_dynamic_element ... ok
+test backend::x86_64::tests::a_dict_loop_walks_its_keys_as_strings ... ok
+test backend::x86_64::tests::a_parameter_learns_its_kind_from_the_caller ... ok
+test backend::x86_64::tests::a_nested_index_is_typed_from_the_inner_elements ... ok
+test backend::x86_64::tests::a_number_loop_walks_ints_from_zero ... ok
+test backend::x86_64::tests::a_parameter_nothing_reveals_is_refused ... ok
+test backend::x86_64::tests::a_read_of_a_dynamic_element_is_typed_dynamic ... ok
+test backend::x86_64::tests::a_remainder_follows_the_promoted_kind ... ok
+test backend::x86_64::tests::a_result_used_by_a_caller_does_not_type_a_void_function ... ok
+test backend::x86_64::tests::a_set_built_from_a_run_time_member_is_in_the_slice ... ok
+test backend::x86_64::tests::a_store_into_a_list_is_typed_from_its_elements ... ok
+test backend::x86_64::tests::a_tuple_with_the_wrong_number_of_names_is_refused ... ok
+test backend::x86_64::tests::abs_keeps_the_kind_of_its_argument ... ok
+test backend::x86_64::tests::a_store_into_a_string_is_refused_by_name ... ok
+test backend::x86_64::tests::comparing_two_strings_is_in_the_slice ... ok
+test backend::x86_64::tests::an_int_and_a_bool_have_their_own_kinds ... ok
+test backend::x86_64::tests::comparing_two_lists_is_typed_as_a_bool ... ok
+test backend::x86_64::tests::destructuring_a_string_is_refused_with_the_interpreters_code ... ok
+test backend::x86_64::tests::dividing_two_ints_learns_a_float ... ok
+test backend::x86_64::tests::joining_a_string_with_a_number_is_refused ... ok
+test backend::x86_64::tests::min_and_max_take_one_numeric_kind ... ok
+test backend::x86_64::tests::min_mixing_an_int_and_a_float_is_refused ... ok
+test backend::x86_64::tests::ordering_two_lists_compiles_to_the_interpreters_error ... ok
+test backend::x86_64::tests::rounding_builtins_give_an_int_for_any_number ... ok
+test backend::x86_64::tests::string_concatenation_types_as_a_string ... ok
+test backend::x86_64::tests::rounding_a_string_is_refused_with_the_interpreters_code ... ok
+test cli::new::new_tests::rejects_unsafe_names ... ok
+test cli::new::new_tests::accepts_plain_and_myanmar_names ... ok
+test cli::new::new_tests::name_length_limit_is_255_bytes ... ok
+test cli::progress::tests::a_pipe_never_gets_control_sequences ... ok
+test cli::progress::tests::blocks_need_an_interactive_stream ... ok
+test cli::progress::tests::styling_is_only_added_when_enabled ... ok
+test cli::progress::tests::windows_console_and_non_windows_use_blocks ... ok
+test cli::progress::tests::windows_console_without_windows_terminal_uses_ascii ... ok
+test diagnostics::render::tests::a_bad_alias_list_points_after_the_word ... ok
+test diagnostics::codes::tests::the_registry_is_sorted_and_unique ... ok
+test diagnostics::render::tests::a_bad_condition_points_at_its_bracket ... ok
+test diagnostics::render::tests::a_bad_eng_declaration_points_at_its_colon_or_line_end ... ok
+test diagnostics::render::tests::a_bad_eng_switch_points_at_the_keyword ... ok
+test diagnostics::render::tests::a_bad_eng_destructuring_points_at_the_bracket ... ok
+test diagnostics::render::tests::a_bad_lambda_points_at_the_fn_keyword ... ok
+test diagnostics::render::tests::a_bad_library_call_points_at_the_of_particle ... ok
+test diagnostics::render::tests::a_bad_myanmar_destructuring_points_at_the_bracket ... ok
+test diagnostics::render::tests::a_bad_library_list_points_after_the_keyword ... ok
+test diagnostics::render::tests::a_bad_myanmar_switch_points_at_the_keyword ... ok
+test diagnostics::codes::tests::every_code_used_in_the_source_is_registered ... ok
+test diagnostics::render::tests::a_bad_myanmar_ternary_points_at_its_open_paren ... ok
+test diagnostics::render::tests::a_bracket_pair_on_one_line_marks_both_brackets ... ok
+test diagnostics::render::tests::a_call_missing_its_argument_points_at_the_closing_word ... ok
+test diagnostics::render::tests::a_call_missing_its_particle_points_at_the_call_word ... ok
+test diagnostics::render::tests::a_class_header_without_a_name_points_after_the_keyword ... ok
+test diagnostics::render::tests::a_conditionless_while_points_at_the_closing_word ... ok
+test diagnostics::render::tests::a_declaration_with_no_value_stands_on_its_own ... ok
+test diagnostics::render::tests::a_conditionless_if_points_at_the_closing_word ... ok
+test diagnostics::render::tests::a_function_header_without_a_name_points_after_the_keyword ... ok
+test diagnostics::render::tests::a_function_alias_without_a_name_points_at_the_word ... ok
+test diagnostics::render::tests::a_function_alias_without_an_alias_points_after_the_word ... ok
+test diagnostics::render::tests::a_function_header_without_its_closing_word_points_past_the_line ... ok
+test diagnostics::render::tests::a_library_alias_without_a_name_points_after_the_word ... ok
+test diagnostics::render::tests::a_library_use_without_its_particle_points_at_the_verb ... ok
+test diagnostics::render::tests::a_math_statement_without_an_amount_points_at_the_particle ... ok
+test diagnostics::render::tests::a_missing_particle_points_before_the_function_word ... ok
+test backend::object::elf::tests::the_header_is_a_static_x86_64_executable ... ok
+test diagnostics::render::tests::a_missing_period_points_at_the_end_of_the_line ... ok
+test backend::object::pe::tests::code_and_data_are_separate_sections ... ok
+test diagnostics::render::tests::a_missing_then_word_points_past_the_line ... ok
+test diagnostics::render::tests::a_missing_while_word_points_past_the_line ... ok
+test diagnostics::render::tests::a_missing_print_value_points_at_the_particle ... ok
+test diagnostics::render::tests::a_runtime_float_floor_division_by_zero_points_at_the_operator ... ok
+test diagnostics::render::tests::a_runtime_integer_floor_division_by_zero_points_at_the_operator ... ok
+test diagnostics::render::tests::a_non_method_inside_a_class_points_at_the_statement ... ok
+test diagnostics::render::tests::a_removed_convert_sentence_points_at_its_verb ... ok
+test diagnostics::render::tests::a_runtime_split_count_mismatch_points_at_the_bracket ... ok
+test diagnostics::render::tests::a_runtime_pin_reassignment_points_at_the_name ... ok
+test diagnostics::render::tests::a_runtime_pin_redeclaration_points_at_the_name ... ok
+test diagnostics::render::tests::a_runtime_split_of_a_non_collection_points_at_the_bracket ... ok
+test diagnostics::render::tests::an_eng_alias_without_a_name_points_at_the_keyword ... ok
+test diagnostics::render::tests::a_runtime_type_mismatch_points_at_the_declared_name ... ok
+test diagnostics::render::tests::an_already_annotated_message_is_not_drawn_again ... ok
+test diagnostics::render::tests::an_eng_block_without_braces_points_past_the_line ... ok
+test diagnostics::render::tests::an_eng_semicolon_names_the_semicolon ... ok
+test diagnostics::render::tests::an_eng_call_without_parentheses_points_past_the_line ... ok
+test diagnostics::render::tests::an_eng_declaration_without_a_value_points_past_the_line ... ok
+test diagnostics::render::tests::an_eng_ternary_without_its_colon_points_at_the_question ... ok
+test diagnostics::render::tests::an_unknown_eng_type_points_at_the_type_name ... ok
+test diagnostics::render::tests::an_eng_use_without_a_library_points_after_the_keyword ... ok
+test diagnostics::render::tests::an_unclosed_bracket_keeps_its_own_message ... ok
+test diagnostics::render::tests::an_unterminated_string_points_past_the_line ... ok
+test diagnostics::render::tests::the_removed_new_marker_is_pointed_at ... ok
+test diagnostics::render::tests::brackets_inside_strings_and_comments_do_not_count ... ok
+test diagnostics::render::tests::other_messages_and_missing_lines_are_unchanged ... ok
+test diagnostics::render::tests::the_short_print_spelling_is_found_too ... ok
+test frontend::parser::tests::a_negated_branch_keeps_its_condition ... ok
+test frontend::parser::tests::a_conditional_value_does_not_swallow_the_next_statement ... ok
+test frontend::parser::tests::a_conditional_value_in_a_variable_parses_every_spelling ... ok
+test frontend::parser::tests::a_typed_dict_declaration_takes_short_entries ... ok
+test frontend::parser::tests::bare_neg_else_line_closes_an_if_chain ... ok
+test frontend::parser::tests::an_argument_first_call_stands_on_its_own ... ok
+test frontend::parser::tests::arguments_before_the_particle_call_a_function ... ok
+test frontend::parser::tests::neg_term_inside_a_header_is_not_an_else ... ok
+test ir::builder::tests::emitting_after_a_terminator_opens_a_new_block ... ok
+test frontend::parser::tests::the_argument_first_sentence_leaves_print_and_input_alone ... ok
+test ir::builder::tests::an_open_block_falls_through_to_the_next_one ... ok
+test ir::builder::tests::temporaries_and_blocks_are_distinct ... ok
+test ir::lower::tests::a_break_inside_a_switch_needs_no_loop ... ok
+test ir::lower::tests::a_division_guards_its_divisor ... ok
+test ir::lower::tests::a_construct_outside_mir_is_refused ... ok
+test ir::lower::tests::a_lambda_gets_its_own_frame_and_capture ... ok
+test ir::lower::tests::an_escaped_brace_pair_stays_literal_text ... ok
+test ir::lower::tests::an_interpolated_literal_becomes_a_str_chain ... ok
+test ir::lower::tests::a_name_becomes_a_binding ... ok
+test ir::lower::tests::a_range_loop_is_a_counted_loop ... ok
+test ir::lower::tests::an_unclosed_placeholder_is_refused_by_name ... ok
+test ir::lower::tests::mir_builds_blocks_for_an_if ... ok
+test backend::object::pe::tests::the_header_is_a_pe32_plus_console_image ... ok
+test ir::lower::tests::mir_lowers_a_switch_to_one_comparison_per_case ... ok
+test ir::lower::tests::an_unknown_name_stays_dynamic ... ok
+test ir::tests::a_loop_becomes_basic_blocks_with_a_branch ... ok
+test ir::tests::a_binding_is_one_symbol_in_the_dump ... ok
+test ir::tests::a_construct_outside_mir_is_reported_with_e176 ... ok
+test ir::tests::a_parse_error_is_the_parsers_own_message ... ok
+test opt::const_fold::tests::a_comparison_folds_into_a_constant_branch ... ok
+test ir::tests::a_program_lowers_to_hir_and_mir ... ok
+test ir::tests::the_opt_flag_prints_a_second_optimised_section ... ok
+test opt::const_fold::tests::a_constant_binding_makes_its_uses_constant ... ok
+test opt::const_fold::tests::an_overflowing_addition_is_not_folded ... ok
+test opt::const_fold::tests::division_by_zero_is_not_folded ... ok
+test opt::const_fold::tests::a_reassigned_binding_is_not_a_constant ... ok
+test opt::const_fold::tests::a_type_test_on_a_literal_folds ... ok
+test opt::const_fold::tests::two_ints_divided_fold_into_a_float ... ok
+test opt::const_fold::tests::integer_addition_folds ... ok
+test opt::const_fold::tests::strings_concatenate ... ok
+test opt::dce::tests::a_call_is_never_removed ... ok
+test opt::dce::tests::an_unused_index_is_kept_because_it_can_fail ... ok
+test opt::dce::tests::an_operand_that_becomes_unused_is_removed_in_the_next_round ... ok
+test opt::dce::tests::an_unreachable_block_is_removed_and_the_rest_renumbered ... ok
+test opt::dce::tests::an_unused_move_is_removed ... ok
+test opt::strings::tests::a_single_constant_binding_is_known ... ok
+test opt::strings::tests::a_known_string_length_becomes_a_constant ... ok
+test opt::strings::tests::a_known_string_loop_becomes_a_list_of_clusters ... ok
+test opt::strings::tests::a_string_that_arrives_at_run_time_is_left_alone ... ok
+test opt::tests::an_unused_constant_move_is_deleted ... ok
+test opt::tests::optimising_twice_changes_nothing_the_second_time ... ok
+test opt::tests::a_constant_condition_loses_its_blocks_and_temps ... ok
+test opt::tests::a_dynamic_condition_keeps_every_block ... ok
+test project::bundle::tests::header_and_payload_round_trip ... ok
+test project::bundle::tests::a_bytecode_body_round_trips ... ok
+test project::bundle::tests::crc32_matches_the_reference_vector ... ok
+test project::bundle::tests::patching_sets_the_slot_and_is_unique ... ok
+test project::bundle::tests::rejects_a_truncated_deps_blob ... ok
+test project::bundle::tests::rejects_an_unknown_version_or_kind ... ok
+test project::bundle::tests::rejects_a_bad_header_magic ... ok
+test project::bundle::tests::rejects_a_changed_payload_byte ... ok
+test project::bundle::tests::unpatched_slot_is_not_bundled ... ok
+test project::bundle::tests::rejects_lengths_that_do_not_add_up ... ok
+test project::bundle::tests::rejects_overflowing_lengths ... ok
+test backend::object::pe::tests::the_import_directory_names_each_dll ... ok
+test project::manifest::tests::defaults_fill_every_optional_field ... ok
+test project::library::tests::find_source_reads_a_packages_entry_file ... ok
+test project::manifest::tests::discover_walks_to_parent_folders ... ok
+test project::manifest::tests::bad_mode_is_e147 ... ok
+test runtime::alloc::tests::every_allocation_is_registered_and_markable ... ok
+test runtime::alloc::tests::bump_allocation_is_aligned_stable_and_chunked ... ok
+test project::manifest::tests::unknown_keys_are_warnings_not_errors ... ok
+test project::library::tests::find_source_searches_the_programs_folder_before_the_libraries_folder ... ok
+test runtime::http::request_check::the_parser_reads_a_body_by_content_length ... ok
+test runtime::http::request_check::the_parser_answers_400_for_a_request_line_it_cannot_read ... ok
+test runtime::http::request_check::the_parser_answers_413_when_the_body_is_larger_than_the_buffer ... ok
+test runtime::net::socket_check::the_socket_layer_listens_accepts_and_reads ... ok
+test runtime::http::request_check::the_parser_reads_a_get_with_a_query_and_a_header ... ok
+test runtime::case::probes::the_lower_table_is_the_hosts_per_scalar_mapping ... ok
+test runtime::request::request_check::an_empty_query_and_no_route_parameters_are_empty_dicts ... ok
+test runtime::request::request_check::the_query_is_split_and_percent_decoded_like_the_interpreter ... ok
+test runtime::serve::writer_check::a_head_answer_keeps_the_length_and_drops_the_body ... ok
+test runtime::text::probes::the_rules_match_the_interpreter ... ok
+test runtime::value::tests::display_and_repr_match_the_interpreter ... ok
+test runtime::value::tests::equality_matches_the_interpreters_representation_rule ... ok
+test runtime::value::tests::every_heap_value_has_a_header_of_the_right_kind ... ok
+test runtime::value::tests::every_kind_round_trips_through_one_word ... ok
+test runtime::value::tests::only_a_bool_is_a_condition ... ok
+test runtime::value::tests::string_helpers_match_the_interpreter_rules ... ok
+test runtime::value::tests::the_tags_are_distinct_and_outside_the_float_space ... ok
+test runtime::value::tests::the_word_is_eight_bytes_and_heap_payloads_are_aligned ... ok
+test scope::capture::tests::a_capture_is_recorded_once ... ok
+test scope::resolver::tests::a_parameter_is_a_binding_of_its_own_frame ... ok
+test scope::resolver::tests::an_inner_name_is_a_capture_not_a_local ... ok
+test scope::resolver::tests::an_unknown_name_resolves_to_nothing ... ok
+test scope::symbol::tests::a_declared_type_is_remembered ... ok
+test scope::symbol::tests::one_name_in_one_frame_is_one_binding ... ok
+test scope::symbol::tests::the_same_name_in_another_frame_is_another_binding ... ok
+test shared::tests::shared_frontend_middle_end_and_backend_do_not_reach_into_the_interpreter ... ok
+test stdlib::file::tests::a_missing_file_is_an_error_not_empty_text ... ok
+test stdlib::file::tests::list_is_sorted_and_delete_removes_a_file ... ok
+test stdlib::file::tests::write_read_append_and_lines_round_trip ... ok
+test text::tests::a_myanmar_syllable_is_one_character ... ok
+test text::tests::ascii_and_combining_text_keep_their_usual_meaning ... ok
+test text::tests::cached_boundaries_follow_the_text ... ok
+test text::tests::emoji_and_combining_sequences_keep_their_units ... ok
+test text::tests::evicted_entries_do_not_change_answers ... ok
+test text::tests::splitting_into_clusters_matches_len ... ok
+test text::tests::vowel_signs_stay_with_their_consonant ... ok
+test types::tests::an_unknown_name_is_not_a_type ... ok
+test types::tests::english_spellings_name_the_same_types ... ok
+test types::tests::every_type_round_trips_through_its_myanmar_name ... ok
+test backend::object::elf::tests::the_entry_point_is_inside_the_text ... ok
+test runtime::serve::writer_check::the_writer_sends_the_status_headers_and_body ... ok
+test runtime::serve::writer_check::a_204_carries_no_length ... ok
+test runtime::request::request_check::the_request_object_has_the_interpreter_shape ... ok
+test runtime::case::probes::the_property_tables_match_the_host ... ok
+test runtime::text::probes::every_scalar_clusters_like_the_interpreter ... ok
+test runtime::text::probes::the_class_table_matches_the_crate has been running for over 60 seconds
+test runtime::text::probes::the_class_table_matches_the_crate ... ok
+
+test result: ok. 239 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 79.12s
