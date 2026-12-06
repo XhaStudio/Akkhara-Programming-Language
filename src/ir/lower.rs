@@ -68,6 +68,11 @@ struct Lower {
     /// The script libraries compiled into this program (see
     /// `hir_with_units`). An `Import` naming one of them is accepted.
     script_libraries: std::collections::HashSet<String>,
+    /// Qualified methods callable through a class name, without an instance.
+    class_methods: std::collections::HashMap<(String, String), Stmt>,
+    compiled_methods: std::collections::HashSet<(String, String)>,
+    classes: std::collections::HashMap<String, Stmt>,
+    compiled_classes: std::collections::HashSet<String>,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -80,10 +85,30 @@ impl Lower {
             functions: Vec::new(),
             class_self: None,
             script_libraries: std::collections::HashSet::new(),
+            class_methods: std::collections::HashMap::new(),
+            compiled_methods: std::collections::HashSet::new(),
+            classes: std::collections::HashMap::new(),
+            compiled_classes: std::collections::HashSet::new(),
         }
     }
 
     fn stmts(&mut self, list: &[Stmt]) -> Vec<HirStmt> {
+        // Register names before lowering bodies, including calls to a method
+        // defined later in the class or later in this statement list.
+        for stmt in list {
+            if let Stmt::ClassDef { name, body, .. } = stmt {
+                self.classes.insert(name.clone(), stmt.clone());
+                for method in body {
+                    if let Stmt::FuncDef {
+                        name: method_name, ..
+                    } = method
+                    {
+                        self.class_methods
+                            .insert((name.clone(), method_name.clone()), method.clone());
+                    }
+                }
+            }
+        }
         let mut out = Vec::with_capacity(list.len());
         for stmt in list {
             self.stmt(stmt, &mut out);
@@ -353,12 +378,7 @@ impl Lower {
                 args,
                 line,
             } => out.push(HirStmt::Eval {
-                value: HirExpr::LibCall {
-                    lib: lib.clone(),
-                    func: fn_name.clone(),
-                    args: self.exprs(args),
-                    line: *line,
-                },
+                value: self.member_call(lib, fn_name, args, *line),
                 line: *line,
             }),
             Stmt::LibCallAssign {
@@ -369,12 +389,7 @@ impl Lower {
                 line,
             } => {
                 let var = self.declare(name, SymbolKind::Var, *line, None);
-                let value = HirExpr::LibCall {
-                    lib: lib.clone(),
-                    func: fn_name.clone(),
-                    args: self.exprs(args),
-                    line: *line,
-                };
+                let value = self.member_call(lib, fn_name, args, *line);
                 out.push(HirStmt::Store {
                     var,
                     ty: None,
@@ -391,12 +406,9 @@ impl Lower {
                 &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
                 *line,
             )),
-            Stmt::ClassDef {
-                name,
-                params,
-                body,
-                line,
-            } => self.class_def(name, params.as_deref(), body, *line),
+            // Constructors are lowered only when referenced. A class used as
+            // a method namespace need not have a callable constructor.
+            Stmt::ClassDef { .. } => {}
             Stmt::SelfFieldSet { field, value, line } => {
                 // Inside a constructor this is a store into the object being
                 // built; anywhere else the name stays dynamic, which is the
@@ -586,7 +598,8 @@ impl Lower {
 
     /// The index of the function called `name`, once its definition has been
     /// lowered. A function named without calling it is a function value.
-    fn function_value(&self, name: &str) -> Option<usize> {
+    fn function_value(&mut self, name: &str) -> Option<usize> {
+        self.ensure_class(name);
         self.functions.iter().position(|f| f.name == name)
     }
 
@@ -597,7 +610,10 @@ impl Lower {
         let args = self.exprs(args);
         match self.resolver.resolve(name) {
             Some(var) => HirExpr::CallValue(var, args),
-            None => HirExpr::Call(name.to_string(), args),
+            None => {
+                self.ensure_class(name);
+                HirExpr::Call(name.to_string(), args)
+            }
         }
     }
 
@@ -666,12 +682,7 @@ impl Lower {
                 body,
                 line,
             } => HirExpr::Lambda(self.function("<lambda>", params, defaults, body, *line)),
-            Expr::LibCall(lib, func, args, line) => HirExpr::LibCall {
-                lib: lib.clone(),
-                func: func.clone(),
-                args: self.exprs(args),
-                line: *line,
-            },
+            Expr::LibCall(lib, func, args, line) => self.member_call(lib, func, args, *line),
             Expr::LibFnRef(lib, func, _) => HirExpr::LibFnRef {
                 lib: lib.clone(),
                 func: func.clone(),
@@ -802,6 +813,52 @@ impl Lower {
         value
     }
 
+    fn member_call(&mut self, lib: &str, func: &str, args: &[Expr], line: usize) -> HirExpr {
+        let args = self.exprs(args);
+        let key = (lib.to_string(), func.to_string());
+        if let Some(Stmt::FuncDef {
+            params,
+            defaults,
+            body,
+            line,
+            ..
+        }) = self.class_methods.get(&key).cloned()
+        {
+            // Compile on use: existing instance constructors may depend on
+            // header parameters and `self`, which a class-name call does not
+            // supply. Merely defining one must retain its existing behavior.
+            if self.compiled_methods.insert(key) {
+                let outer = self.class_self.take();
+                self.function(&format!("{lib}.{func}"), &params, &defaults, &body, line);
+                self.class_self = outer;
+            }
+            call(&format!("{lib}.{func}"), args)
+        } else {
+            if self.script_libraries.contains(lib)
+                && !self.functions.iter().any(|function| function.name == func)
+            {
+                self.ensure_class(func);
+            }
+            HirExpr::LibCall {
+                lib: lib.to_string(),
+                func: func.to_string(),
+                args,
+                line,
+            }
+        }
+    }
+
+    fn ensure_class(&mut self, name: &str) {
+        if let Some(Stmt::ClassDef {
+            params, body, line, ..
+        }) = self.classes.get(name).cloned()
+        {
+            if self.compiled_classes.insert(name.to_string()) {
+                self.class_def(name, params.as_deref(), &body, line);
+            }
+        }
+    }
+
     /// Lower a function or lambda body under its own frame, and return its
     /// index in `functions`.
     fn function(
@@ -845,9 +902,9 @@ impl Lower {
     /// `ပုံသေ Name(params) သည် ... ပြီး။`: a class becomes one function named
     /// after it, which builds the object, runs the constructor body with that
     /// object as `self`, and answers it -- what `construct_object` does in the
-    /// interpreter. Only the first method is the constructor (the interpreter's
-    /// other methods have no call spelling), and a header parameter list wins
-    /// over the constructor's own, exactly as there.
+    /// interpreter. The first method remains the constructor, and a header
+    /// parameter list wins over its own. Methods also compile under qualified
+    /// names for calls through the class name; these have no implicit `self`.
     fn class_def(&mut self, name: &str, header: Option<&[String]>, body: &[Stmt], line: usize) {
         let (method_params, method_body) = match body.first() {
             Some(Stmt::FuncDef { params, body, .. }) => (params.clone(), body.clone()),

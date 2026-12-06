@@ -751,6 +751,75 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn short_class_and_library_calls_execute() {
+    let dir = std::env::temp_dir().join(format!("akk-short-member-calls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.akk");
+    std::fs::write(
+        &source,
+        r#"
+ပုံသေ main သည်
+    အလုပ် print(name) သည်
+        name ကို ပြပါ။
+    ပြီး။
+ပြီး။
+main ၏ "Xhazlan" ကို print။
+
+ပုံသေ hello သည်
+    အလုပ် print သည်
+        "Hello, world" ကို ပြပါ။
+    ပြီး။
+ပြီး။
+hello ၏ print။
+
+# Calling a method must not run the class constructor.
+ပုံသေ tools သည်
+    အလုပ် init သည်
+        "unexpected constructor" ကို ပြပါ။
+    ပြီး။
+    အလုပ် add(a, b) သည်
+        print(a + b);
+    ပြီး။
+    အလုပ် relay သည်
+        tools ၏ 2, 3 ကို add။
+    ပြီး။
+ပြီး။
+tools ၏ relay။
+
+နည်းပညာများ ကျပန်း အဖြစ် r, time, Tools ကို အသုံးပြုပါ။
+r ၏ ["library"] ကို တန်ဖိုး။
+picked အတွက် r ၏ ["stored"] ကို တန်ဖိုး။
+picked ကို ပြပါ။
+n အတွက် r ၏ (5, 6) ကို ကိန်း။
+n ကို ပြပါ။
+time ၏ now။
+Tools ၏ hello။
+Tools ၏ "script arg" ကို echo။
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Tools.akk"),
+        r#"
+အလုပ် hello သည်
+    "script" ကို ပြပါ။
+ပြီး။
+အလုပ် echo(value) သည်
+    value ကို ပြပါ။
+ပြီး။
+"#,
+    )
+    .unwrap();
+    let output = run(&[source.as_os_str()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "Xhazlan\nHello, world\n5\nstored\n5\nscript\nscript arg\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn self_field_short_assignments_preserve_each_object() {
     let output = run_fixture("self_field_short", &[]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));

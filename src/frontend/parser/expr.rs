@@ -231,6 +231,38 @@ pub(crate) fn try_parse_lib_call(
     if !ident_eq(&rest[1].tok, KW_OF) {
         return Ok(None);
     }
+
+    // Short calls: `<lib/class> ၏ <args> ကို <fn>။` and
+    // `<lib/class> ၏ <fn>။`. Inspect only top-level particles so an
+    // argument's nested call or collection cannot split this call.
+    let short_call = if rest.len() == 3 {
+        match &rest[2].tok {
+            Tok::Ident(name) if !is_reserved_word(name) => Some((name.clone(), Vec::new())),
+            _ => None,
+        }
+    } else if let Some(particle) = find_kw_top_level(&rest[2..], KW_PARTICLE) {
+        let particle = particle + 2;
+        if particle + 2 == rest.len() {
+            match &rest[particle + 1].tok {
+                Tok::Ident(name) if !is_reserved_word(name) => {
+                    let args = parse_call_args(&rest[2..particle], line)?;
+                    Some((name.clone(), args))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let Some((fn_name, args)) = short_call {
+        if !end_present {
+            return Err(missing_period_err(line));
+        }
+        return Ok(Some(lib_call_stmt(assign_name, lib, fn_name, args, line)));
+    }
+
     let fn_name = match &rest[2].tok {
         Tok::Ident(s) => s.clone(),
         _ => return Ok(None),

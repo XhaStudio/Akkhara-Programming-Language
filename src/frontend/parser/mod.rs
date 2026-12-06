@@ -656,6 +656,47 @@ pub fn parse_source(tokens: &[Token], source: &str) -> Result<Vec<Stmt>, String>
 mod tests {
     use super::*;
 
+    #[test]
+    fn short_member_calls_parse_arguments_and_assignment() {
+        for (source, arity, assigned) in [
+            ("main ၏ print။", 0, false),
+            ("main ၏ \"Xhazlan\" ကို print။", 1, false),
+            ("main ၏ name ကို print။", 1, false),
+            ("main ၏ 1 + 2, len([3, 4]) ကို add။", 2, false),
+            ("main ၏ (1, 2) ကို add။", 2, false),
+            ("main ၏ {1, 2} ကို add။", 2, false),
+            ("main ၏ obj ၏ field ကို print။", 1, false),
+            ("result အတွက် lib ၏ 1 ကို work။", 1, true),
+            ("result အတွက် lib ၏ now။", 0, true),
+        ] {
+            let stmts = parse(&crate::frontend::lexer::lex(source).unwrap())
+                .unwrap_or_else(|error| panic!("{source}: {error}"));
+            let args = match &stmts[0] {
+                Stmt::LibCall { args, .. } if !assigned => args,
+                Stmt::LibCallAssign { args, name, .. } if assigned && name == "result" => args,
+                other => panic!("{source}: unexpected statement {other:?}"),
+            };
+            assert_eq!(args.len(), arity, "{source}");
+        }
+    }
+
+    #[test]
+    fn short_member_calls_reject_missing_parts() {
+        for source in [
+            "main ၏ print",
+            "main ၏ 1 ကို print",
+            "main ၏ ကို print။",
+            "main ၏ 1,,2 ကို print။",
+            "main ၏ 1 ကို။",
+            "main ၏ 1 ကို print extra။",
+        ] {
+            assert!(
+                parse(&crate::frontend::lexer::lex(source).unwrap()).is_err(),
+                "{source}"
+            );
+        }
+    }
+
     /// `မဖြစ်ရင်` on a line of its own is the chain's else branch, not the
     /// negative terminator of a header.
     #[test]

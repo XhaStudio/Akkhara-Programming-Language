@@ -487,6 +487,8 @@ Import a library, then reach its functions with the `၏` particle.
   The `ကို` particle is required: writing `နည်းပညာများ <lib> အသုံးပြုပါ။` fails with
   `E094 လိုင်း <line> တွင် နည်းပညာ(<lib>) ကို အသုံးပြုရန် "ကို" ခံရေးရန် လိုအပ်ပါသည်`.
 - Call (no arguments): `<lib> ၏ <fn> ကို လုပ်ပါ။`
+- Short call (no arguments): `<class/lib> ၏ <fn>။`
+- Short call with arguments: `<class/lib> ၏ <args> ကို <fn>။`
 - Call with arguments in parens: `<lib> ၏ <fn>(<arg>) ကို လုပ်ပါ။`
 - Call with `လုပ်ရန်`/`ဖြင့်`: `<lib> ၏ <fn> ကို လုပ်ရန် <arg> ဖြင့်။`
   (the argument(s) may also be parenthesized: `<lib> ၏ <fn> ကို လုပ်ရန် (<arg>) ဖြင့်။`)
@@ -496,6 +498,30 @@ Import a library, then reach its functions with the `၏` particle.
 
 Multiple arguments are comma-separated; each form accepts either spelling of
 the argument list (`<a>, <b>` or `(<a>, <b>)`).
+
+Short calls also work with methods declared in a class. A call through the
+class name runs that method with its declared parameters; it does not create
+an instance or supply `အတု` (`self`). Existing constructor calls are unchanged.
+
+```akk
+ပုံသေ main သည်
+    အလုပ် print(name) သည်
+        name ကို ပြပါ။
+    ပြီး။
+ပြီး။
+main ၏ "Xhazlan" ကို print။
+```
+
+For a method without parameters, omit the argument and `ကို`:
+
+```akk
+ပုံသေ main သည်
+    အလုပ် print သည်
+        "Hello, world" ကို ပြပါ။
+    ပြီး။
+ပြီး။
+main ၏ print။
+```
 
 Built-in libraries and the functions they expose:
 
