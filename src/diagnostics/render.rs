@@ -538,13 +538,14 @@ pub(crate) fn with_snippet(message: &str, source: &str) -> String {
             .unwrap_or_else(|| message.to_string());
     }
     // --- library imports and library calls --------------------------------
-    // `E072`: the `နည်းပညာများ` list is not a comma-separated list of names.
+    // `E072`: the import list in front of `ကို` is not a comma-separated list
+    // of names.
     if message.starts_with("E072") && message.contains("နည်းပညာ အမည်များကို")
     {
-        return after_needle_snippet(
+        return at_needle_snippet(
             message,
             source,
-            "နည်းပညာများ",
+            &["သုံးပါ"],
             "နည်းပညာ အမည်များ \",\" ဖြင့် ခွဲရန်",
         )
         .unwrap_or_else(|| message.to_string());
@@ -555,10 +556,10 @@ pub(crate) fn with_snippet(message: &str, source: &str) -> String {
         return after_needle_snippet(message, source, "အဖြစ်", "အမည်လွှဲ အမည် လိုအပ်")
             .unwrap_or_else(|| message.to_string());
     }
-    // `E094`: the `ကို` particle in front of `သုံးမည်` is missing.
+    // `E094`: the `ကို` particle in front of `သုံးပါ` is missing.
     if message.starts_with("E094") && message.contains("ကို\" ခံရေးရန် လိုအပ်ပါသည်")
     {
-        return at_needle_snippet(message, source, &["သုံးမည်", "အသုံးပြုပါ"], "\"ကို\" ခံရေးရန်")
+        return at_needle_snippet(message, source, &["သုံးပါ"], "\"ကို\" ခံရေးရန်")
             .unwrap_or_else(|| message.to_string());
     }
     // `E075`: no function name in front of `အဖြစ်`.
@@ -727,7 +728,7 @@ pub(crate) fn with_snippet(message: &str, source: &str) -> String {
         let label = "အပြန်အလှန် သွင်းယူမှု";
         return quoted_keyword(message)
             .and_then(|name| at_needle_snippet(message, source, &[name], label))
-            .or_else(|| at_needle_snippet(message, source, &["နည်းပညာများ"], label))
+            .or_else(|| at_needle_snippet(message, source, &["သုံးပါ"], label))
             .unwrap_or_else(|| message.to_string());
     }
     let Some(Hint { line, label }) = hint(message) else {
@@ -1045,21 +1046,21 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_library_list_points_after_the_keyword() {
-        let message = "E072 လိုင်း 1 တွင် \"နည်းပညာများ\" ၏ နည်းပညာ အမည်များကို \",\" ဖြင့် ခွဲ၍ရေးပါ။ အသုံးပြုပုံ — နည်းပညာများ <lib1>, <lib2> ကို သုံးမည်။";
-        let source = "နည်းပညာများ ၅ ကို အသုံးပြုပါ။";
+    fn a_bad_library_list_points_at_the_verb() {
+        let message = "E072 လိုင်း 1 တွင် နည်းပညာ အမည်များကို \",\" ဖြင့် ခွဲ၍ရေးပါ။ အသုံးပြုပုံ — <lib1>, <lib2> ကို သုံးပါ။";
+        let source = "၅ ကို သုံးပါ။";
         let rendered = with_snippet(message, source);
         assert!(
             rendered.ends_with("နည်းပညာ အမည်များ \",\" ဖြင့် ခွဲရန်"),
             "{rendered}"
         );
-        assert!(points_at(&rendered, source, " ၅"), "{rendered}");
+        assert!(points_at(&rendered, source, "သုံးပါ"), "{rendered}");
     }
 
     #[test]
     fn a_library_alias_without_a_name_points_after_the_word() {
-        let message = "E093 လိုင်း 1 တွင် \"အဖြစ်\" ၏ နောက်တွင် အမည်လွှဲ အမည် တစ်ခု လိုအပ်ပါသည်။ အသုံးပြုပုံ — နည်းပညာများ <lib> အဖြစ် <alias> ကို သုံးမည်။";
-        let source = "နည်းပညာများ ကျပန်း အဖြစ် ကို အသုံးပြုပါ။";
+        let message = "E093 လိုင်း 1 တွင် \"အဖြစ်\" ၏ နောက်တွင် အမည်လွှဲ အမည် တစ်ခု လိုအပ်ပါသည်။ အသုံးပြုပုံ — <lib> အဖြစ် <alias> ကို သုံးပါ။";
+        let source = "ကျပန်း အဖြစ် ကို သုံးပါ။";
         let rendered = with_snippet(message, source);
         assert!(rendered.ends_with("အမည်လွှဲ အမည် လိုအပ်"), "{rendered}");
         assert!(points_at(&rendered, source, " ကို"), "{rendered}");
@@ -1068,10 +1069,10 @@ mod tests {
     #[test]
     fn a_library_use_without_its_particle_points_at_the_verb() {
         let message = "E094 လိုင်း 1 တွင် နည်းပညာ(ကျပန်း) ကို အသုံးပြုရန် \"ကို\" ခံရေးရန် လိုအပ်ပါသည်";
-        let source = "နည်းပညာများ ကျပန်း သုံးမည်။";
+        let source = "ကျပန်း သုံးပါ။";
         let rendered = with_snippet(message, source);
         assert!(rendered.ends_with("\"ကို\" ခံရေးရန်"), "{rendered}");
-        assert!(points_at(&rendered, source, "သုံးမည်"), "{rendered}");
+        assert!(points_at(&rendered, source, "သုံးပါ"), "{rendered}");
     }
 
     #[test]

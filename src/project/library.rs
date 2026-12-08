@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 ///      globally.
 ///   3. Plain scripts -- a `<name>.akk` file sitting next to the running
 ///      program (or in the current working directory). `find_script_source`
-///      reads it, so `နည်းပညာများ Tools ကို အသုံးပြုပါ။` can pull in a
+///      reads it, so `Tools ကို သုံးပါ။` can pull in a
 ///      neighboring `Tools.akk` without a separate `akk install` step.
 pub struct LibraryLoader {
     loaded: HashMap<String, ()>,
@@ -279,7 +279,7 @@ pub struct ScriptUnit {
 
 /// Load every script/package library these statements import, transitively.
 ///
-/// The order is the order a bytecode build registers them in: a library that
+/// The order is the order an executable registers them in: a library that
 /// another library imports comes first, then the importer. A built-in name is
 /// skipped, and so is a name with no source files: a run reports that
 /// library when the call happens, and a build leaves the call to the backend's
@@ -360,7 +360,7 @@ fn load_unit(
     loading: &mut HashSet<String>,
 ) -> Result<(), String> {
     // Already read, or an import cycle: the second import runs nothing, which
-    // is what a bytecode build and a run do as well.
+    // is what the executable does as well.
     if seen.contains(name) || !loading.insert(name.to_string()) {
         return Ok(());
     }

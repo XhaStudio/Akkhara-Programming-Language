@@ -1,5 +1,5 @@
 //! The libraries compiled into `akk`, one module each. A program loads one
-//! with `use json;` or `နည်းပညာများ ဂျေဆန် ကို သုံးမည်။`
+//! with `use json;` or `ဂျေဆန် ကို သုံးပါ။`
 
 pub(crate) mod app;
 pub(crate) mod file;
@@ -146,6 +146,11 @@ pub(crate) fn resolve_library(
     for (library, alias) in libraries {
         let written = alias.as_deref().unwrap_or(library.as_str());
         if written == name || library == name {
+            return native_library(library);
+        }
+        // The two spellings of one library (`json` / `ဂျေဆန်`) are one import:
+        // importing either makes both callable, as the interpreter does.
+        if native_library(name).is_some() && native_library(name) == native_library(library) {
             return native_library(library);
         }
     }

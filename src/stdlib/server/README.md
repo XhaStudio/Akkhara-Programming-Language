@@ -20,11 +20,11 @@ same implementation.
 
 ```
 use server;                              # English import
-နည်းပညာများ ဆာဗာ ကို သုံးမည်။              # Myanmar import
+ဆာဗာ ကို သုံးပါ။                          # Myanmar import
 ```
 
-> The Myanmar import line the parser accepts is `… ကို သုံးမည်။`: the verb is
-> `သုံးမည်`, and the `ကို` particle before it is required (leaving it out is
+> The Myanmar import line the parser accepts is `<lib> ကို သုံးပါ။`: the verb
+> is `သုံးပါ`, and the `ကို` particle before it is required (leaving it out is
 > `E094`).
 
 ## Functions
@@ -138,7 +138,7 @@ Myanmar: import and calls in the Myanmar spelling, with the handler bodies in
 the eng forms the language provides for them.
 
 ```
-နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+ဆာဗာ ကို သုံးပါ။
 
 fn greeting(req) {
     လမ်း မှာ req ၏ လမ်း ဖြစ်၏။

@@ -4,6 +4,6 @@
 # import of a library with no native form still refuses with E176 (see the
 # app fixtures). See tests/parity.
 print("before");
-နည်းပညာများ json ကို သုံးမည်။
+json ကို သုံးပါ။
 json.stringify(1);
 print("after");

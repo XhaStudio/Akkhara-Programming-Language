@@ -950,7 +950,7 @@ fn a_dependency_library_is_compiled_into_the_native_build() {
         "",
         "\n[dependencies]\nTools = { path = \"vendor/Tools.akk\" }\n",
     );
-    write_main(&project, "နည်းပညာများ Tools ကို သုံးမည်။\n\"main\" ကို ပြပါ။\n");
+    write_main(&project, "Tools ကို သုံးပါ။\n\"main\" ကို ပြပါ။\n");
     fs::create_dir_all(project.join("vendor")).unwrap();
     fs::write(
         project.join("vendor").join("Tools.akk"),
@@ -1174,7 +1174,7 @@ fn the_app_library_builds_into_the_native_executable() {
     write_manifest(&project, "", "");
     write_main(
         &project,
-        "နည်းပညာများ App ကို သုံးမည်။\nw သည် App.screen(400, 300) ဖြစ်၏။\n\"hi\" ကို ပြပါ။\n",
+        "App ကို သုံးပါ။\nw သည် App.screen(400, 300) ဖြစ်၏။\n\"hi\" ကို ပြပါ။\n",
     );
 
     // The window library is part of the native backend too, so the build
@@ -1388,7 +1388,7 @@ fn bytecode_library_program_matches_the_interpreter() {
 fn a_script_library_is_compiled_into_the_native_build() {
     let dir = temp_dir("native-script-lib");
     let project = demo(&dir);
-    write_main(&project, "နည်းပညာများ Tools ကို သုံးမည်။\n\"main\" ကို ပြပါ။\n");
+    write_main(&project, "Tools ကို သုံးပါ။\n\"main\" ကို ပြပါ။\n");
     write_script(&project, "Tools.akk", "fn shout(s) { return s + \"!\"; }\n");
 
     let exe = assert_built(&project);

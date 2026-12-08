@@ -112,7 +112,6 @@ pub(crate) fn is_reserved_word(name: &str) -> bool {
         KW_SELF,
         KW_NEW,
         KW_USE,
-        KW_LIBRARIES,
         KW_WAIT,
         KW_RANDOM,
         KW_BETWEEN,

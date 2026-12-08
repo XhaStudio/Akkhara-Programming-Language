@@ -3,14 +3,14 @@
 // Usage (from an .akk program): import it, register handlers for paths, then
 // serve, either spelling:
 //
-//     use server;                             # = နည်းပညာများ server ကို သုံးမည်။
+//     use server;                             # = server ကို သုံးပါ။
 //     server.get("/hello", "hello");
 //     server.serve(8080);
 //
 // This module owns the wire protocol only: binding a port, parsing one HTTP/1.1
 // request, and writing one response. What a path means, which function handles
 // it, and what a handler returns are all the interpreter's business (see
-// `eval_server_call` / `serve_server` in `crate::interp`), so the language
+// `eval_server_call` in `crate::value`), so the language
 // side stays in one place and this side stays testable as plain Rust.
 //
 // Deliberately minimal, because a language server library should not drag in a

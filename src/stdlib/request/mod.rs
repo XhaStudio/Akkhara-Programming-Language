@@ -1,7 +1,7 @@
 // Akkhara HTTP Request library ("request")
 //
 // Usage (from an .akk program):
-//     နည်းပညာများ request ကို အသုံးပြုပါ။
+//     request ကို သုံးပါ။
 //
 // This module provides simple HTTP GET/POST support, similar in spirit to
 // Python's `requests` library. It is backed by the `ureq` crate, which is
@@ -18,7 +18,7 @@
 //     y အတွက် request ၏ "https://api.example.com/submit" သို့ "a=1&b=2" ကို ပို့ပါ။
 //
 // A response is represented as an Akkhara object tagged "request-response"
-// (see RESP_CLASS in `crate::interp`) with three readable fields,
+// (see RESP_CLASS in `crate::value`) with three readable fields,
 // accessed with the generic "<expr> ၏ <field>" syntax:
 //
 //     အခြေအနေကုဒ်   -- HTTP status code (integer), e.g. 200, 404

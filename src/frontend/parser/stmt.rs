@@ -1,7 +1,7 @@
 use super::*;
 
-/// The library names in the tokens between "နည်းပညာများ" and
-/// "သုံးမည်", e.g. `["ကျပန်း"]` for `ကျပန်း အဖြစ် r`. Used only to fill in
+/// The library names in the tokens before the `ကို` of an import sentence,
+/// e.g. `["ကျပန်း"]` for `ကျပန်း အဖြစ် r`. Used only to fill in
 /// the missing-"ကို" error message, so a part that doesn't start with a name
 /// is simply skipped.
 pub(crate) fn library_names_before_use(tokens: &[Token]) -> Option<String> {
@@ -960,7 +960,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
     }
 
     // --- eng library import: `use <lib> [as <alias>] [, ...];` -- the
-    //     English spelling of `နည်းပညာများ <lib> ကို သုံးမည်။`. Like
+    //     English spelling of `<lib> ကို သုံးပါ။`. Like
     //     every eng statement it needs its ';' terminator. ---
     if body.first().map(|t| ident_eq(&t.tok, ENG_USE)) == Some(true) {
         if !terminated {
@@ -1152,15 +1152,13 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         }
     }
 
-    // --- Library import: နည်းပညာများ <lib name>[, <lib name>, ...] ကို သုံးမည်။ ---
-    if !body.is_empty() && ident_eq(&body[0].tok, KW_LIBRARIES) {
+    // --- Library import: <lib name>[, <lib name>, ...] ကို သုံးပါ။ ---
+    if !body.is_empty() && ident_eq(&body.last().unwrap().tok, KW_USE) {
         if !end_present {
             return Err(missing_period_err(line));
         }
-        let ends_with_use = ident_eq(&body.last().unwrap().tok, KW_USE)
-            || ident_eq(&body.last().unwrap().tok, KW_USE_ALT);
-        if ends_with_use && body.len() >= 4 && ident_eq(&body[body.len() - 2].tok, KW_PARTICLE) {
-            let names_tokens = &body[1..body.len() - 2];
+        if body.len() >= 3 && ident_eq(&body[body.len() - 2].tok, KW_PARTICLE) {
+            let names_tokens = &body[..body.len() - 2];
             let mut libs: Vec<(String, Option<String>)> = Vec::new();
             // Split on top-level commas only, so a parenthesized alias list
             // like "(r, random)" isn't torn apart by its own inner comma.
@@ -1220,15 +1218,25 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             }
             return Ok(Stmt::UseLibrary { libs, line });
         }
-        // `နည်းပညာများ <lib> သုံးမည်။` -- "သုံးမည်" is there but the
-        // "ကို" in front of it is missing, so the sentence was never closed
-        // as `<lib> ကို ...`. Reporting it by name makes the fix obvious.
-        if ends_with_use {
-            if let Some(names) = library_names_before_use(&body[1..body.len() - 1]) {
-                return Err(library_use_missing_particle_err(line, &names));
-            }
+        // `<lib> သုံးပါ။` -- the verb is there but the "ကို" in front of it
+        // is missing, so the sentence was never closed as `<lib> ကို ...`.
+        // Reporting it by name makes the fix obvious.
+        if let Some(names) = library_names_before_use(&body[..body.len() - 1]) {
+            return Err(library_use_missing_particle_err(line, &names));
         }
         return Err(generic_syntax_err(line));
+    }
+
+    // --- The import sentence in its removed spelling:
+    //     `နည်းပညာများ <lib> ကို သုံးမည်။` / `... ကို အသုံးပြုပါ။` -- its words
+    //     are ordinary identifiers now, so the line arrives here and is
+    //     reported with the sentence that replaced it. ---
+    if !body.is_empty()
+        && (ident_eq(&body[0].tok, KW_LIBRARIES_OLD)
+            || ident_eq(&body.last().unwrap().tok, KW_USE_OLD)
+            || ident_eq(&body.last().unwrap().tok, KW_USE_OLD_ALT))
+    {
+        return Err(library_use_removed_spelling_err(line));
     }
 
     // --- Wait (sleep): <amount><unit?> ကို စောင့်ပါ။ ---

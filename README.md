@@ -1,6 +1,6 @@
 # Akkhara (အက္ခရာ)
 
-A programming language with Myanmar-language syntax, keywords, and error messages, interpreted by a Rust binary called `akk`.
+A programming language with Myanmar-language syntax, keywords, and error messages, compiled by a Rust binary called `akk`.
 
 ## Build
 
@@ -60,11 +60,10 @@ then runs it.
 A single file compiles into a `build` folder beside its source
 (`build/<file_name>.exe`); a project uses its manifest's `[build] out_dir` and
 `[build] output`. A missing `build` folder, a missing file, or a file older
-than the source all take the same path: compile, then run. Bytecode is embedded
-when the program can be carried that way, and the source is embedded instead
-for a program the bytecode backend refuses (`E170`: `App`, `request`, script
-imports), so both forms run identically. `akk file.akk` (without `run`) still
-interprets the source directly and writes no executable.
+than the source all take the same path: compile, then run. The file it runs is
+the native executable `akk build` writes, so the program's source is never
+interpreted at run time. `akk file.akk` (without `run`) takes the same path:
+it is `akk run file.akk`.
 
 ### akk build
 
@@ -86,7 +85,7 @@ The header a build and a run print, in order:
 Compiling demo 0.1.0 (/path/to/demo)
 Building [##########] 100% (3/3)
 Compiled in 0.003s
-Finished /path/to/demo/build/demo.exe (257814613 bytes)
+Finished /path/to/demo/build/demo.exe (462848 bytes)
 ```
 
 On a terminal the words are styled -- `Compiling` and the folder name bold,
@@ -94,49 +93,42 @@ the version bold blue, every number bold cyan, and `Finished` bold green. `NO_CO
 all of it off and leaves the same text, so a script can match these lines
 without stripping escape codes.
 
-The output file is **a copy of the `akk` you ran, with the program appended
-to the end of it**. It is not machine code, nothing is translated, and it does
-not start or run any faster than `akk run` on the same source: a built program
-only saves typing the command. Open the built file in a text editor and the
-program's source is there, readable, after the interpreter's bytes — so a
-built file is not a way to keep source secret.
+The output file is **native machine code for this computer**, written byte by
+byte by `akk`'s own backend: no assembler or linker is involved, and the file
+does not need `akk` to start. Nothing is interpreted, and the program's source
+text is not inside it: open a built file in a text editor and you get
+instructions, not your `.akk` file.
 
-When the file starts, the interpreter inside it finds the appended program and
-runs it exactly as `akk run src/main.akk` would: same output, same error
-messages, same exit code, and the same `<name>.akop` transcript, written
-beside the executable (`build\demo.akop`). Every command-line argument is
-ignored except `--no-warn` — `demo.exe update` runs the program, not the
-updater. A built program makes no `libraries` folder and prints no
+When the file starts, it runs that code directly, with the same output, the
+same error messages and the same exit code `akk run src/main.akk` would give.
+It writes no `.akop` transcript (only `akk run` writes one, beside the
+executable), ignores every command-line argument (`demo.exe update` runs the
+program, not the updater), makes no `libraries` folder and prints no
 `Compiling`/`Building`/`Running` header.
 
-What is carried inside the file:
+What is compiled into the file:
 
-- the entry file's source (from `[package] entry`, default `src/main.akk`);
+- the entry program (`[package] entry`, default `src/main.akk`);
 - every `[dependencies] ... { path = ... }` script it uses;
 - every neighbouring `<name>.akk` script its `use` statements reach, directly
-  or through another script.
+  or through another script, and every installed package it uses.
 
-What is **not** carried inside:
+They are compiled, not carried as text, together with the runtime routines a
+program needs (printing, string building, the grapheme and case tables, the
+heap), so a built program reads no `.akk` file and needs no `libraries` folder
+at run time.
 
-- packages installed under `libraries\` (anything `akk install` put there).
-  They are read from the `libraries` folder next to the built executable at
-  run time, so copy that folder beside the executable if the program uses an
-  installed library;
+Three things are **not** inside a built file:
+
+- the source text, so it cannot be rebuilt or edited by opening it;
 - `[build.bundle] include` files — not implemented yet, and a manifest with a
-  non-empty `include` is refused instead of silently dropped;
-- the source text, when `[build] mode = "bytecode"`: the program is compiled
-  to bytecode first (`AKKBC001` plus the instruction stream) and the build
-  embeds that instead of the `.akk` source. A construct the bytecode backend
-  does not implement yet is refused at build time with `E170` rather than
-  compiled into behaviour that differs from `akk run`.
-
-At run time the file checks the appended program first: the length, the
-header, and three CRC-32 checksums. A file that was truncated, edited or
-partly copied prints an error and runs nothing.
+  non-empty `include` is refused (`E164`) instead of silently dropped;
+- a construct the native backend cannot compile: such a program is refused at
+  build time with `E177` rather than compiled into behaviour that differs from
+  `akk run`.
 
 Platforms: **Windows and Linux**. macOS and anything else are refused with
-`E165`, because appending bytes to a signed arm64 binary would break its
-signature.
+`E165`: the backend writes PE and ELF images only.
 
 Where the output goes: `[build] out_dir` (default `build`) under the project
 root, named `[build] output` (default the package name) plus `.exe` on
@@ -149,38 +141,33 @@ Errors `akk build` can report:
 
 | Code | Meaning |
 | --- | --- |
-| `E159` | a built file is damaged (run time: trailer, header, length or CRC) |
-| `E160` | a built file's format version or kind is not understood (run time) |
-| `E161` | the slot was not found exactly once in the copy, or `akk` is itself a built file |
+| `E159` | a file built by an older version is damaged (header, length or CRC) |
+| `E160` | an older built file's format version or kind is not understood |
 | `E163` | a `use` script was found but could not be read |
 | `E164` | a build option is not implemented (`[build.bundle] include`) |
-| `E170` | the program uses something `mode = "bytecode"` cannot compile yet |
-| `E165` | bundles are not supported on this platform |
-| `E168` | writing the output failed (creating `out_dir`, copying, writing, renaming) |
-| `E177` | `akk build <file>` (native): the program uses a construct the native backend cannot compile |
+| `E165` | this platform is not supported (Windows and Linux only) |
+| `E168` | writing the output failed (creating `out_dir`, writing, renaming) |
+| `E177` | the program uses a construct the native backend cannot compile |
+| `E179` | the file was built by a version with an interpreter: build it again |
 
 Both forms of `akk build` leave a diagnostics file when compilation fails:
 `akk build <file>` writes `<file_name>_info.akop` beside the source, and the
 project build writes `<output>_info.akop` beside the executable in `out_dir`.
 The file holds the static warnings the program has, then the error that
-stopped the build (`E177`, a lexer/parser error, or a bytecode refusal such as
-`E170`). A build that succeeds writes no info file and removes one left by an
-earlier failure.
-
-> Antivirus note: a program that copies its own executable and writes it to
-> disk looks like a packer to some scanners, and a freshly built file may be
-> quarantined. That is a false positive about the copying, not about the
-> program; add an exclusion for the project folder if it happens.
+stopped the build (`E177` or a lexer/parser error). A build that succeeds
+writes no info file and removes one left by an earlier failure.
 
 ## Performance
 
-The interpreter is a Rust binary, and for anything with functions in it most of
-a run's cost is in the call and loop paths rather than in lexing or parsing.
+`akk` compiles a program to native machine code, so what a build costs is the
+compile: lexing, parsing, lowering, optimisation and code generation. A built
+program runs its own instructions, and for anything with functions in it most
+of that run's cost is in the call and loop paths.
 
 > **Not measured yet.** The benchmark programs and timing harness this section
 > used to describe are not checked into this repository, so no numbers are
 > published here and none can be reproduced from a clone. If you change the
-> interpreter, time a real program before and after: `cargo build --release`,
+> compiler, time a real program before and after: `cargo build --release`,
 > then time `target/release/akk prog.akk` against a copy of the previous
 > binary. `akk` prints no run timer, so time the whole process -- on Windows a
 > plain run also pays process startup.
@@ -339,7 +326,7 @@ error.
   rather than a copy (`adder(5)` and `adder(9)` both read 5 afterwards) and
   a compiled copy would answer differently.
 - `akk build` compiles the `ကျပန်း` (random) library. `use ကျပန်း;` or
-  `နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။` loads it, and the alias one names
+  `ကျပန်း ကို သုံးပါ။` loads it, and the alias one names
   (`ကျပန်း အဖြစ် r`) answers to `r` from there on, exactly as when interpreted.
   `ကျပန်း ၏ ကိန်း(min, max)` answers an int in `[min, max)` and
   `ကျပန်း ၏ တန်ဖိုး(xs)` one element of a list, tuple, set or text -- a text is
@@ -483,8 +470,9 @@ error.
 
 Import a library, then reach its functions with the `၏` particle.
 
-- Import: `နည်းပညာများ <lib>[, <lib>] ကို အသုံးပြုပါ။`
-  The `ကို` particle is required: writing `နည်းပညာများ <lib> အသုံးပြုပါ။` fails with
+- Import: `<lib>[, <lib>] ကို သုံးပါ။` (the old `နည်းပညာများ … ကို သုံးမည်။` /
+  `… ကို အသုံးပြုပါ။` spelling is gone and reports `E180`.)
+  The `ကို` particle is required: writing `<lib> သုံးပါ။` fails with
   `E094 လိုင်း <line> တွင် နည်းပညာ(<lib>) ကို အသုံးပြုရန် "ကို" ခံရေးရန် လိုအပ်ပါသည်`.
 - Call (no arguments): `<lib> ၏ <fn> ကို လုပ်ပါ။`
 - Short call (no arguments): `<class/lib> ၏ <fn>။`
@@ -535,7 +523,7 @@ Built-in libraries and the functions they expose:
 | `App` | `screen` / `label` / `button` / ... | see below | window / widget handle (GUI) |
 
 ```
-နည်းပညာများ request ကို အသုံးပြုပါ။
+request ကို သုံးပါ။
 
 response အတွက် request ၏ get("https://api.example.com/data") ကို လုပ်ပါ။
 response ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
@@ -569,7 +557,7 @@ function, given as text.
 | canvas | `rect`, `circle`, `line`, `text`, `clear` |
 
 ```
-နည်းပညာများ App ကို အသုံးပြုပါ။
+App ကို သုံးပါ။
 
 w အတွက် App ၏ screen(320, 180) ကို လုပ်ပါ။
 App ၏ title(w, "Greeting") ကို လုပ်ပါ။
@@ -592,7 +580,7 @@ names, font handling, canvas drawing and the `E120`–`E128` error codes) is in
 
 #### Connecting another script
 
-`နည်းပညာများ <name> ကို အသုံးပြုပါ။` resolves `<name>` in three steps, and
+`<name> ကို သုံးပါ။` resolves `<name>` in three steps, and
 reports `E062` only when all of them miss:
 
 1. a built-in library (`request`, `ကျပန်း`, `အချိန်`),
@@ -612,7 +600,7 @@ fn add(a, b) {
 
 ```
 # main.akk
-နည်းပညာများ Tools ကို အသုံးပြုပါ။
+Tools ကို သုံးပါ။
 
 TOOL :int = Tools.add(1, 100);      # = Tools ၏ add(1, 100)
 print(TOOL);                        # 101
@@ -621,8 +609,8 @@ print(TOOL);                        # 101
 The imported script's functions are reached through its library name
 (`<name> ၏ <fn>` or `<name>.<fn>`), and only the functions that script
 defines are visible that way. Adding `အဖြစ် <alias>` to the import line gives
-the script a shorter name -- `နည်းပညာများ ExpensesStore အဖြစ် Store ကို
-အသုံးပြုပါ။` later reaches its functions as `Store.<fn>`. A script that
+the script a shorter name -- `ExpensesStore အဖြစ် Store ကို သုံးပါ။` later
+reaches its functions as `Store.<fn>`. A script that
 imports itself -- directly, or through a cycle of other scripts -- is
 reported as `E119` instead of recursing forever.
 
@@ -879,7 +867,7 @@ spelling of it: `use <lib>;` (and `use <lib> as <alias>;` for an alias,
 — the same call as `<lib> ၏ <fn>(args) ကို လုပ်ပါ။`.
 
 ```
-use ကျပန်း;                      # = နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+use ကျပန်း;                      # = ကျပန်း ကို သုံးပါ။
 
 time = ကျပန်း.ကိန်း(1, 100);     # = ကျပန်း ၏ ကိန်း(1, 100) ကို လုပ်ပါ။
 print(time);
@@ -899,7 +887,7 @@ first-class value that can be stored and called later. When the declaration
 carries a type annotation, that type is the type the call will return.
 
 ```
-use Tools;                       # = နည်းပညာများ Tools ကို အသုံးပြုပါ။
+use Tools;                       # = Tools ကို သုံးပါ။
 
 TOOL :int = Tools.add;           # bind Tools.akk's `add`
 r :int = TOOL(1, 100);           # 101

@@ -786,7 +786,7 @@ hello ၏ print။
 ပြီး။
 tools ၏ relay။
 
-နည်းပညာများ ကျပန်း အဖြစ် r, time, Tools ကို အသုံးပြုပါ။
+ကျပန်း အဖြစ် r, time, Tools ကို သုံးပါ။
 r ၏ ["library"] ကို တန်ဖိုး။
 picked အတွက် r ၏ ["stored"] ကို တန်ဖိုး။
 picked ကို ပြပါ။

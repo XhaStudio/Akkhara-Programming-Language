@@ -166,14 +166,13 @@ Operator names used in error messages: `ပေါင်း` (+), `နှတ်` 
 
 | Myanmar                     | English / meaning                          | Used in                                     |
 | --------------------------- | ------------------------------------------ | ------------------------------------------- |
-| `နည်းပညာများ`               | `libraries` (import header)                | `နည်းပညာများ <lib> ကို အသုံးပြုပါ။`         |
-| `သုံးမည်`                   | `use` (import verb)                        | `... ကို သုံးမည်။`                          |
-| `အသုံးပြုပါ`                | `use` (import verb, README spelling)       | `... ကို အသုံးပြုပါ။`                       |
+| `သုံးပါ`                    | `use` (import verb)                        | `<lib> ကို သုံးပါ။`                         |
+| `နည်းပညာများ` / `သုံးမည်` / `အသုံးပြုပါ` | the removed import spelling (reported as `E180`) | `<lib> ကို သုံးပါ။`                |
 | `စောင့်ပါ`                  | `wait` (sleep statement)                   | `10s ကို စောင့်ပါ။`                         |
 | `ကျပန်းကိန်း`               | `random_int` (statement)                   | `ကျပန်းကိန်း x သည် 1 နှင့် 10 အကြား ဖြစ်၏။` |
 | `အကြား`                     | `between`                                  | `1 နှင့် 10 အကြား`                          |
 | `ပို့ပါ`                    | `send` (`request` POST sentence)           | `request ၏ <url> သို့ <data> ကို ပို့ပါ။`   |
-| `ဖိုင်` / `ဂျေဆန်` / `ဆာဗာ` | library aliases `file` / `json` / `server` | `နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။`         |
+| `ဖိုင်` / `ဂျေဆန်` / `ဆာဗာ` | library aliases `file` / `json` / `server` | `ဖိုင် ကို သုံးပါ။`                          |
 
 Language keywords the lexer also peels off when fused to a word:
 `ပြောင်းပါ`, `ဖော်ပြပါ`, `မြှောက်ပါ`, `လျော့ပါ`, `စားပါ`, `တိုးပါ`, `မေးပါ`,

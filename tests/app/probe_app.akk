@@ -4,7 +4,7 @@
 # the callback ran, and closes the window with `WM_CLOSE` -- all without a
 # mouse or a keyboard, so the check is headless even though the window shows
 # for a moment.
-နည်းပညာများ App ကို အသုံးပြုပါ။
+App ကို သုံးပါ။
 
 w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
 App ၏ title(w, "Akkhara App probe") ကို လုပ်ပါ။

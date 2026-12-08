@@ -1,7 +1,7 @@
 // Akkhara App library (App)
 //
 // Usage (from an .akk program):
-//     နည်းပညာများ App ကို အသုံးပြုပါ။
+//     App ကို သုံးပါ။
 //
 //     w အတွက် App ၏ screen(400, 300) ကို လုပ်ပါ။
 //     App ၏ title(w, "My App") ကို လုပ်ပါ။
@@ -52,7 +52,7 @@ use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Strok
 // ---------------------------------------------------------------------------
 
 /// One widget value, in the shape the interpreter can translate to and from
-/// its own `Value` type. Keeping this module free of `crate::interp`
+/// its own `Value` type. Keeping this module free of `crate::value`
 /// types is what lets it be a standalone library, the same way `request`
 /// returns its own `HttpResponse`.
 #[derive(Debug, Clone, PartialEq)]

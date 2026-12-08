@@ -163,13 +163,21 @@ pub(crate) const KW_SELF: &str = "အတု";
 pub(crate) const KW_NEW: &str = "အသစ်";
 
 // Library system keywords.
-pub(crate) const KW_USE: &str = "သုံးမည်";
+/// `သုံးပါ` -- the verb that ends an import sentence:
+/// `<lib>[, <lib>] ကို သုံးပါ။`. It replaced the `နည်းပညာများ … ကို
+/// သုံးမည်။` / `… ကို အသုံးပြုပါ။` spelling, which is gone.
+pub(crate) const KW_USE: &str = "သုံးပါ";
 
-/// `အသုံးပြုပါ` -- the other verb the import sentence is written with (the
-/// spelling the README and the library READMEs use).
-pub(crate) const KW_USE_ALT: &str = "အသုံးပြုပါ";
+/// The removed spelling of the import sentence, kept only so a line still
+/// written that way reports its replacement instead of a generic syntax
+/// error — the same way `KW_CONVERT` reports the removed conversion
+/// sentence. These words are **not** reserved: they are ordinary
+/// identifiers, and the parser recognises the old sentence around them.
+pub(crate) const KW_USE_OLD: &str = "သုံးမည်";
 
-pub(crate) const KW_LIBRARIES: &str = "နည်းပညာများ";
+pub(crate) const KW_USE_OLD_ALT: &str = "အသုံးပြုပါ";
+
+pub(crate) const KW_LIBRARIES_OLD: &str = "နည်းပညာများ";
 
 pub(crate) const KW_WAIT: &str = "စောင့်ပါ";
 

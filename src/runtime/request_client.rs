@@ -33,7 +33,7 @@ use crate::runtime::value::{TAG_BOOL, TAG_INT, TAG_STR};
 const RESPONSE_LIMIT: u32 = 32 * 1024;
 
 /// The interpreter's class and field names for the object this builds (see
-/// `RESP_CLASS` and its three fields in `crate::interp`).
+/// `RESP_CLASS` and its three fields in `crate::value`).
 const CLASS: &str = "request-response";
 const FIELD_STATUS: &str = "အခြေအနေကုဒ်";
 const FIELD_BODY: &str = "အကြောင်းအရာ";

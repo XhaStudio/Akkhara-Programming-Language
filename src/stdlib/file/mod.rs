@@ -3,7 +3,7 @@
 // Usage (from an .akk program): import it, then call through the library name,
 // in either spelling:
 //
-//     နည်းပညာများ file ကို အသုံးပြုပါ။
+//     file ကို သုံးပါ။
 //     text အတွက် file ၏ read("notes.txt") ကို လုပ်ပါ။
 //     text ကို ဖော်ပြပါ။
 //
@@ -13,7 +13,7 @@
 // This module owns the disk I/O only: paths in, bytes out, and a plain error
 // string on failure. Which path a program is allowed to touch, what a missing
 // file means, and how an error is worded in Myanmar are the interpreter's
-// business (see `eval_file_call` in `crate::interp`), so this side stays
+// business (see `eval_file_call` in `crate::value`), so this side stays
 // testable as plain Rust and the language side stays in one place.
 //
 // Every function works on UTF-8 text: a file that is not valid UTF-8 is a

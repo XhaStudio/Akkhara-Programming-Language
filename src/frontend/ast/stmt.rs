@@ -157,7 +157,7 @@ pub enum Stmt {
         finally_body: Option<Vec<Stmt>>,
     },
     /// Library import:
-    /// `နည်းပညာများ <lib name>[, <lib name>, ...][ အဖြစ် <alias>] ကို သုံးမည်။`
+    /// `<lib name>[, <lib name>, ...][ အဖြစ် <alias>] ကို သုံးပါ။`
     UseLibrary {
         /// `(library name, optional alias)` pairs, in source order. The
         /// alias (from `... အဖြစ် <alias>`) lets later statements reach the

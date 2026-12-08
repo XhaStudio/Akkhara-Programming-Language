@@ -2,7 +2,7 @@
 //
 // Usage (from an .akk program), either spelling:
 //
-//     use json;                               # = နည်းပညာများ json ကို သုံးမည်။
+//     use json;                               # = json ကို သုံးပါ။
 //     d = json.parse("{\"a\": 1}");
 //     print(json.stringify(d));
 //
@@ -10,7 +10,7 @@
 // a tree back out as JSON text. The tree is this module's own `Json` type, not
 // the interpreter's `Value`, so the library is plain Rust with no dependency on
 // the language runtime -- the interpreter converts at the boundary (see
-// `eval_json_call` in `crate::interp`), which is also where the JSON tree
+// `eval_json_call` in `crate::value`), which is also where the JSON tree
 // becomes the dicts/lists a program indexes.
 //
 // No dependencies, no `serde`: the grammar is small, and a backend library

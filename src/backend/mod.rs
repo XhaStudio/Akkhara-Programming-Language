@@ -73,10 +73,9 @@ pub(crate) fn host() -> Result<Box<dyn Backend>, String> {
 /// `Tools ၏ greet("Aung")` is a call to `greet` after the build.
 ///
 /// The library's own top-level statements run at the start of the program, in
-/// the order its import reaches it. That is where the interpreter runs them
-/// only when the `use` line is reached and the bytecode VM runs them at the
-/// first call, so a program that prints before its `use` line can see a
-/// different order here; the difference is written down in `Step.md`.
+/// the order its import reaches it. The removed interpreter ran them only when
+/// the `use` line was reached, so a program that prints before its `use` line
+/// can see a different order here; the difference is written down in `Step.md`.
 pub(crate) fn build_source_with_libraries(
     source: &str,
     loader: &mut crate::project::library::LibraryLoader,

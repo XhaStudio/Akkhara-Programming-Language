@@ -297,9 +297,9 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
         }
     };
 
-    // A built file is a copy of this executable plus appended bytes. On macOS
-    // that would invalidate the arm64 signature, and no other platform has
-    // been tried, so only Windows and Linux are offered.
+    // The native backend is only exercised on Windows and Linux; no other
+    // platform has been tried, so the build is refused there rather than
+    // writing an executable nobody has run.
     if !cfg!(windows) && !cfg!(target_os = "linux") {
         eprintln!(
             "E165 ဤ ပလက်ဖောင်း ({}) တွင် ထုပ်ပိုးဖိုင်ကို မထောက်ပံ့ပါ။ Windows သို့မဟုတ် Linux တွင် build ပါ။",

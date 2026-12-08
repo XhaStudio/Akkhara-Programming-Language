@@ -1,5 +1,5 @@
 # app_errors.akk -- every App error code, caught by code.
-နည်းပညာများ App ကို သုံးမည်။
+App ကို သုံးပါ။
 
 w သည် App.screen(800, 600) ဖြစ်၏။
 lbl သည် App.label(w, "errors", 10, 10) ဖြစ်၏။

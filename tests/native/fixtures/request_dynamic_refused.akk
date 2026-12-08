@@ -1,7 +1,7 @@
 # The address and the request line are built before the program runs, so a
 # URL that is only known at run time is refused with `E177` rather than
 # guessed.
-နည်းပညာများ request ကို သုံးမည်။
+request ကို သုံးပါ။
 
 url သည် "http://127.0.0.1/a" ဖြစ်၏။
 request ၏ url ကို ဖော်ပြပါ။

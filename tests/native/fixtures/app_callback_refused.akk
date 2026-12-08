@@ -2,7 +2,7 @@
 # program. The callback is bound by name when the program is built
 # (`backend::app`), so a name nothing defines is refused there, with `E177`,
 # rather than at the click.
-နည်းပညာများ App ကို အသုံးပြုပါ။
+App ကို သုံးပါ။
 
 w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
 App ၏ button(w, "Go", 20, 60, "on_missing") ကို လုပ်ပါ။

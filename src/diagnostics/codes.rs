@@ -18,6 +18,7 @@
 //! | `E177` | the native backend (`backend`): a construct outside its slice |
 //! | `E179` | a built file that carries source for the removed interpreter |
 //! | `E178` | a user-raised error (`ပစ်ပါ` / `throw`) |
+//! | `E180` | the parser: an import sentence still in its removed spelling |
 //! | `E999` | the catch-all for a message that has no more specific code |
 //! | `W001`-`W008` | the static warnings (`sema::warnings`) |
 
@@ -38,7 +39,7 @@ pub(crate) const ALL: &[&str] = &[
     "E138", "E139", "E140", "E141", "E142", "E143", "E144", "E145", "E146", "E147", "E148", "E149",
     "E150", "E151", "E152", "E153", "E154", "E155", "E156", "E157", "E158", "E159", "E160", "E161",
     "E163", "E164", "E165", "E166", "E167", "E168", "E171", "E172", "E175", "E176", "E177",
-    "E178", "E179", "E999", "W001", "W002", "W003", "W004", "W005", "W006", "W007", "W008",
+    "E178", "E179", "E180", "E999", "W001", "W002", "W003", "W004", "W005", "W006", "W007", "W008",
 ];
 
 /// Is `code` one of the registered codes?

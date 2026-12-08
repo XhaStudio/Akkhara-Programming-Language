@@ -4,7 +4,7 @@
 # request object (`req ၏ လမ်း`, `req ၏ လမ်းအပိုင်း`, `req ၏ ကိုယ်ထည်`, the
 # query dict), which a compiled handler can do now that a route's parameter is
 # typed as the request object.
-နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+ဆာဗာ ကို သုံးပါ။
 
 fn greeting(req) {
     return "မင်္ဂလာပါ " + req ၏ လမ်း;

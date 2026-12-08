@@ -27,10 +27,9 @@ pub(crate) use crate::project::{bundle, library, manifest};
 /// should end with.
 ///
 /// The very first thing it does is check whether this executable *is* a
-/// program: `akk build` writes a copy of this interpreter with one program
-/// appended, and that file must run the program and nothing else -- before
-/// the `libraries/` folder is created, before an argument is looked at, and
-/// before any dispatch.
+/// program built by an older version: such a file carries a program only the
+/// removed interpreter could run, so it is refused before the `libraries/`
+/// folder is created and before an argument is looked at.
 pub fn run() -> i32 {
     if let Some(bundle) = bundle::probe() {
         return run::run_bundle(bundle);
@@ -175,7 +174,7 @@ pub(crate) fn library_raw_base() -> String {
 }
 
 /// Where `akk install` places downloaded packages, and where
-/// `နည်းပညာများ <name> ကို သုံးမည်။` looks for them at runtime: a
+/// `<name> ကို သုံးပါ။` looks for them at runtime: a
 /// `libraries/` folder next to the akk binary itself (not the current
 /// working directory), so it works no matter where a script is run from.
 pub(crate) fn libraries_dir() -> PathBuf {

@@ -1,5 +1,5 @@
 # `https://` needs a TLS stack, and no compiled program links one in: the
 # build refuses the URL with `E177` instead of sending bytes it cannot read.
-နည်းပညာများ request ကို သုံးမည်။
+request ကို သုံးပါ။
 
 request ၏ "https://127.0.0.1/a" ကို ဖော်ပြပါ။

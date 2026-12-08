@@ -2,7 +2,7 @@
 # E177 ဖြင့် ရိုးသားစွာ ငြင်းဆဲသည် — ထို အကွက်၏ အမျိုးအစားကို compile-time
 # တွင် မသိနိုင်ပါ။ (အကွက် ၇ ခု — method/path/query/body/headers/
 # path_params/query_params — ကိုသာ သိသည်။)
-နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+ဆာဗာ ကို သုံးပါ။
 
 fn greeting(req) {
     return req ၏ မရှိသောအကွက်;

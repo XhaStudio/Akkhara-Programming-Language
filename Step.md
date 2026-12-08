@@ -550,3 +550,215 @@ print လုပ်သော program တွင် အစဉ် ကွာနို
 
 **မစစ်နိုင်သေးသည်:** README/ARCHITECTURE/CHANGELOG နှင့် version bump (အဆင့် ၇)၊
 `tests/bundle.rs` → `tests/build.rs` အမည်ပြောင်းခြင်း (အဆင့် ၆)။
+
+#### ပြန်စစ်ချက် — `38765a8` (native lambda call) နောက်ပိုင်း (၂၀၂၆ ဒီဇင်ဘာ ၆)
+
+အထက်ပါ ဇယားသည် အဆင့် ၅ ပြီးစ ကွက်တိ အခြေအနေဖြစ်သည်။ lambda call
+ပံ့ပိုးမှု commit နောက်တွင် suite တစ်ခုလုံးကို ပြန် run ပြီး ရလဒ်:
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၁ အောင်၊ ၀ ကျ** | ၄၆.၈ စက္ကန့် |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၂၈.၂ စက္ကန့် (အမည်မပြောင်းမီ `--test bundle`) |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | lambda test ၂ ခု တိုးလာသည် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၈.၁ စက္ကန့် |
+| `cargo test --test native` | **၂၈ အောင်၊ ၀ ကျ** | ၄၆၃ စက္ကန့် |
+
+`src/` တွင် `crate::vm`/`mod vm` ရည်ညွှန်း ကျန်မရှိ (၀); `src/vm/` မရှိ။
+
+### check — အဆင့် ၆: စမ်းသပ်မှု suite ပြန်ညှိခြင်း (၂၀၂၆ ဒီဇင်ဘာ ၆)
+
+`step_remove[VM].md` အဆင့် ၆ အတိုင်း `tests/bundle.rs` ကို `tests/build.rs`
+သို့ `git mv` ဖြင့် အမည်ပြောင်းပြီ။
+
+- `tests/build.rs` (၄၂ လိုင်းခန့် header + test ၃၉) — bundle ဖိုင် အားလုံးကို
+  native build အပြုအမူအတိုင်း ပြင်ပြီးသားဖြစ်သဖြင့် ကုဒွ မပြောင်းဘဲ အမည်သာ
+  ပြောင်းသည်။ header comment က "Integration tests for `akk build`" ဟု
+  ယခင်ကတည်းက မှန်နေသည်။
+- `docs/ARCHITECTURE.md` Tests အပိုင်း (၂၁၅) ကို `tests/build.rs` အဖြစ် ပြင်ပြီ။
+  (၇၆ ကြောင်း `vm` ဇယားသည် အဆင့် ၇ စာရွက်စာတမ်း ရှင်းလင်းခြင်းတွင်
+  ဖျက်ရန် ကျန်သည် — `src/project/bundle.rs` ရှိနေဆဲဖြစ်သဖြင့် ၇၈ ကြောင်း မပြောင်းပါ။)
+- `tests/fixtures/*.akop` (၇၄ ဖိုင်) — ၀ `E170`/`--vm` မျှော်လင့်ချက် မကျန်ပါ;
+  `tests/build.rs:1186` က `E170` မပါကြောင်း စစ်သည်သာ။ `tests/cli.rs` က
+  `--vm` case များ ဖျက်၍ native fixture ၃၉ ခုကို golden corpus အဖြစ်
+  စစ်ပြီးသားပါ (အဆင့် ၂/၃)။ `src/cli/mod.rs` တွင်သာ `--vm` ကို ငြင်းသည်
+  (usage က `akk <file name>` သို့ ညွှန်သည်)။
+- docs/ARCHITECTURE.md ၏ ၇၆ ကြောင်း `E170`/`vm` ပါ ဇယားနှင့် README ၏
+  `mode = "bytecode"`/`E170` များကို မဖျက်ရသေးပါ — အဆင့် ၇ တွင် ရှင်းရမည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၂၇.၉ စက္ကန့်; အမည်ပြောင်းပြီးနောက် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၅.၈ စက္ကန့် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၇.၃ စက္ကန့် |
+| `cargo test --bin akk` | ၂၄၁ အောင်၊ ၀ ကျ | ကုဒွ မပြောင်းသည့်အတွက် ပြန် run မလိုအပ် |
+| `cargo test --test native` | ၂၈ အောင်၊ ၀ ကျ | ကုဒွ မပြောင်းသည့်အတွက် ပြန် run မလိုအပ် |
+
+**မလုပ်ရသေးသည်:** အဆင့် ၇ (စာရွက်စာတမ်း ရှင်းလင်းခြင်း — README/ARCHITECTURE မှ
+`mode = "bytecode"`/`E170`/`vm` ရည်ညွှန်း ၁၀+ ကြောင်း၊ `crate::interp` ဟောင်း
+comment များ)။ එහි version bump ပါပြီး commit ပြီးသားဖြစ်သဖြင့်
+(`Cargo.toml` 3.1.9-alpha.16, `Release.md`) ၎င်းကို ပြန် မလုပ်ပါ။
+
+### check — အဆင့် ၇: စာရွက်စာတမ်း ရှင်းလင်းခြင်း (၂၀၂၆ ဒီဇင်ဘာ ၈)
+
+`step_remove[VM].md` အဆင့် ၇ အတိုင်း ဖြုတ်လိုက်သည့် engine ကို ရည်ညွှန်းနေသော
+comment နှင့် စာရွက်စာတမ်းများကို ပြင်ပြီ။
+
+**ကုဒ် (`src`)**:
+
+- `crate::interp` → `crate::value`: `src/backend/routes.rs:119`, `src/runtime/object.rs:68`,
+  `src/runtime/request_client.rs:36`, `src/stdlib/app/mod.rs:55`,
+  `src/stdlib/file/mod.rs:16`, `src/stdlib/json/mod.rs:13`,
+  `src/stdlib/request/mod.rs:21`, `src/stdlib/server/mod.rs:13` (၈ ဖိုင်)။
+  `src/stdlib/server/mod.rs` ၏ `serve_server` ကိုပါ ဖြုတ်သည်။
+- doc comment များ: `src/main.rs` (bytecode engine ဝါကျ)၊ `src/cli/mod.rs`
+  (`run()` — copy-of-build ဖော်ပြချက် → ဟောင်း-ဗားရှင်း ငြင်းချက်)၊ `src/cli/run.rs`
+  (`run_bundle`)၊ `src/backend/mod.rs` (bytecode VM)၊ `src/cli/build.rs` (E165)။
+- `src/project/library.rs` ၏ "bytecode build" ၂ ကြောင်းနှင့်
+  `src/value/mod.rs` ၏ "bytecode program"/"bytecode VM" ၃ ကြောင်းကို
+  value model / compiled program အဖြစ် ပြန် ရေးသည်။
+  `src/project/bundle.rs` ၏ bytecode ရည်ညွှန်းများ (ဟောင်း payload ကို ဖတ်ရန်
+  writer/reader) ကို **ရည်ရွယ်ချက်ရှိစွာ ဆက်ထား**သည်။
+- `src/shared/mod.rs`: `crate::interp` ကို စစ်သော guard test
+  (`shared_frontend_middle_end_and_backend_do_not_reach_into_the_interpreter`)
+  ကို ဖျက်သည် — ၎င်း စောင့်ကြည့်သော module သည် မရှိတော့သဖြင့် test သည်
+  ဘယ်တော့မှ မကျတော့ပါ; ထို့ကြောင့် ဤသည် assert အားနည်းခြင်း မဟုတ်ဘဲ
+  အသုံးမဝင်တော့သော test ဖျက်ခြင်း ဖြစ်သည်။ module doc ကိုပါ ပြင်သည်။
+  (unit test ၂၄၁ → ၂၄၀ — ဖျက်သည့် test တစ်ခုတည်း။)
+
+**စာရွက်စာတမ်း**:
+
+- `README.md`: အပေါ်ဆုံး ဖော်ပြချက် (interpreted → compiled)၊ `akk run` အပိုင်း
+  (bytecode embed/E170 ဖျက်; `akk file.akk` = `akk run` compile+run)၊ "`akk build`
+  ၏ output သည် `akk` မိတ္တူ" အပိုင်းတစ်ခုလုံးကို native machine code အမှန်အတိုင်း
+  ပြန် ရေး (source မပါ၊ `.akop` မ ရေး၊ argument မဖတ်၊ `libraries` folder မလို)၊
+  `mode = "bytecode"`/CRC/antivirus note ဖျက်၊ E165 ရပ်ကြောင်း ပြင်၊
+  error ဇယားမှ `E161`/`E170` ဖြုတ်၍ `E179` ထည့်၊ diagnostics စာသားနှင့်
+  Performance အပိုင်း ပြင်။
+- `docs/ARCHITECTURE.md`: `--vm` flag/command row ဖျက်; `akk build` → `backend`;
+  tree မှ `interp/`/`vm/` ဖျက်၍ `value/` ထည့်; `interp`/`vm` ဇယားတန်း ၂ ခုကို
+  `value` တစ်ခုဖြင့် အစားထိုး; `project` row တွင် `bundle.rs` = legacy reader;
+  "the interpreter's" → "the value model's" (၁၂ နေရာ)။
+- `docs/COLLECTIONS.md`: "interpreter/VM တွင် သုံးနိုင်သည်" → "value model တွင်" (၁ ကြောင်း)။
+- `KEYWORDS_AND_FUNCTIONS.md`: `--vm` မပါ (၀) — မပြောင်း။
+- `CHANGELOG.md`/`Release.md`: အသုံးပြုသူ ညွှန်ကြားချက်အတိုင်း မထိ (ဗားရှင်း bump
+  နှင့် release note များ ရေးပြီးသား — 3.1.9-alpha.16)။
+
+**check — grep:** `grep -rn "crate::interp\|--vm\|bytecode" src README.md docs`
+- README နှင့် docs: **၀**။
+- `src/cli/mod.rs:53–58` — `--vm` ကို ရှင်းလင်းသော error ဖြင့် ငြင်းရန် ရည်ရွယ်သည်။
+- `src/cli/run.rs:356` — `E179` ရှင်းလင်းချက် comment (ရည်ရွယ်သည်)။
+- `src/project/bundle.rs` — ဟောင်း bytecode payload ကို ဖတ်ရန် (ရည်ရွယ်သည်)။
+
+`cargo check --bin akk` — error ၀။
+
+### check — အဆင့် ၈: အပြီးသတ် gate (၂၀၂၆ ဒီဇင်ဘာ ၈)
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၁)၊ ၂၉.၇ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၇.၀ စက္ကန့်; guard test ၁ ခု ဖျက်ပြီးနောက် |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၄၂.၅ စက္ကန့်; `E179` legacy case ပါသည် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၅.၉ စက္ကန့် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၆.၁ စက္ကန့်; project build→run ပါသည် |
+| `cargo test --test native` | **၂၈ အောင်၊ ၀ ကျ** | ၃၄၁.၂ စက္ကန့် |
+| `python tests/app/appcheck.py` | အောင် | window ပွင့်၊ button callback run၊ စစ်ချက်အားလုံး အောင် |
+| `python tests/request/requestcheck.py` | အောင် | ၉ ကြောင်း၊ engine နှစ်ခု တူ၊ ကျရှုံးမှုများ `E080`/`E081` |
+
+မှတ်ချက်: ဤ host တွင် `py` မရှိသဖြင့် `python` ဖြင့် run သည်။ gate command က
+`py` ကို မ တွေ့ဘဲ app/request script များ မ run ခဲ့ပါ; ထို့ကြောင့် ထို နှစ်ခုကို
+သီးခြား run ပြီး အထက်ပါအတိုင်း အတည်ပြုသည်။
+
+### check — `use` စာကြောင်း အသစ်: `<lib> ကို သုံးပါ။` (၂၀၂၆ ဒီဇင်ဘာ ၈)
+
+အသုံးပြုသူ ညွှန်ကြားချက်အတိုင်း `နည်းပညာများ` keyword ကို ဖျက်ပြီး၊
+`သုံးမည်။` နှင့် `အသုံးပြုပါ။` နှစ်ခုကို `သုံးပါ` တစ်ခုတည်းဖြင့်
+အစားထိုးသည်။ import စာကြောင်းသည် ယခု —
+
+```
+<lib>[, <lib>, ...] ကို သုံးပါ။
+<lib> အဖြစ် <alias> ကို သုံးပါ။
+<lib> အဖြစ် (<alias1>, <alias2>) ကို သုံးပါ။
+```
+
+English `use <lib> [as <a>];` ကို မပြောင်း။ ဟောင်း ပုံစံသည် အခု `E180`
+ဖြင့် အသစ်ပုံစံကို ညွှန်ပြသည် (`KW_CONVERT`/`KW_NEW` မူဝါဒအတိုင်း;
+`နည်းပညာများ`/`သုံးမည်`/`အသုံးပြုပါ` သုံးခုကို reserved မလုပ်ထား —
+သာမန် identifier အဖြစ် ဆက်သုံးနိုင်သည်)။
+
+**ကုဒ်:**
+
+- `src/frontend/lexer/keywords_my.rs`: `KW_USE = "သုံးပါ"`; `KW_LIBRARIES` နှင့်
+  `KW_USE_ALT` ကို ဖျက်၍ `KW_USE_OLD`/`KW_USE_OLD_ALT`/`KW_LIBRARIES_OLD`
+  (ဟောင်းပုံစံ ဖော်ထုတ်ရန်သာ) ထည့်။
+- `src/frontend/parser/mod.rs`: `RESERVED` မှ `KW_LIBRARIES` ဖြုတ်။
+- `src/frontend/parser/stmt.rs`: import ကို "စာကြောင်းဆုံး token = `သုံးပါ`" ဖြင့်
+  ဖော်ထုတ်; list သည် `body[..len-2]` (keyword မရှိတော့); ဟောင်းပုံစံကို
+  နောက်တွင် သီးခြား စစ်၍ `E180` ပြန်။
+- `src/frontend/parser/error.rs`: `E072`/`E093` စာသားများကို ပုံစံအသစ်ဖြင့်
+  ပြင်; `library_use_removed_spelling_err` (`E180`) ထည့်။
+- `src/diagnostics/codes.rs`: `E180` ကို registry ထည့်။
+- `src/diagnostics/render.rs`: `E072`/`E094`/`E119` snippet needle များကို
+  `သုံးပါ` သို့ ပြောင်း; unit test ၃ ခု ကို ပုံစံအသစ်ဖြင့် ပြင်။
+- `src/value/mod.rs`: `E089` စာသားတွင် `"<lib> ကို သုံးပါ။"`။
+- `src/cli/install.rs`: install ပြီးနောက် ပြသည့် စာကြောင်း။
+- doc comment များ: `cli/mod.rs`, `cli/run.rs`, `project/library.rs`,
+  `sema/warnings.rs`, `frontend/ast/stmt.rs`, `stdlib/*/mod.rs`။
+
+**စာရွက်စာတမ်း:** `README.md`, `KEYWORDS_AND_FUNCTIONS.md` (ဇယားတွင် `သုံးပါ`
+တစ်ကြောင်း + ဖျက်လိုက်သည့် သုံးလုံးအတွက် `E180` မှတ်ချက်),
+`src/stdlib/{app,json,server,request}/README.md`။
+`CHANGELOG.md`/`Release.md` ကို ညွှန်ကြားချက်အတိုင်း မထိ။
+
+**စမ်းသပ်မှု (fixture ၃၄ ဖိုင်၊ ပုံစံ ၆၁ ကြောင်း ပြောင်း):**
+
+| စစ်ဆေးမှု | ရလဒ် |
+|---|---|
+| `cargo check --bin akk` | error ၀ |
+| `cargo build --bin akk` | အောင် (warning ၃၅၁ — မပြောင်း) |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** |
+| `cargo test --test native` | **၂၈ အောင်၊ ၀ ကျ** (၆၀၂.၉ စက္ကန့်) |
+| `python tests/app/appcheck.py` | အောင် |
+| `python tests/request/requestcheck.py` | အောင် (၉ ကြောင်း) |
+
+**လက်ဖြင့် စစ်ပြီ (target/debug/akk.exe):**
+- `အချိန် ကို သုံးပါ။` → run အောင် (timestamp ထွက်)။
+- `ကျပန်း အဖြစ် r ကို သုံးပါ။` → alias အောင် (`r ၏ ကိန်း(1, 5)` → 3)။
+- `နည်းပညာများ ကျပန်း ကို သုံးမည်။` → `E180`, exit 1။
+- `App ကို အသုံးပြုပါ။` → `E180`, exit 1။
+- `ကျပန်း သုံးပါ။` → `E094` (+ caret snippet), exit 1။
+
+### check — v3.1.10: `alpha` ဖြုတ်ခြင်း၊ `Release.md` နှင့် ဗားရှင်း bump (၂၀၂၆ ဒီဇင်ဘာ ၈)
+
+အသုံးပြုသူ ညွှန်ကြားချက်အတိုင်း Akkhara ကို native compiler အဖြစ်
+သတ်မှတ်ပြီး ဗားရှင်းမှ `alpha` အမှတ်အသားကို ဖြုတ်သည်။
+
+**ပြောင်းလဲမှု:**
+
+- `Cargo.toml` နှင့် `Cargo.lock`: `3.1.9-alpha.16` → `3.1.10` (`akk` package
+  entry တစ်ခုသာ; dependency ဗားရှင်းများ မပြောင်း)။
+- `Release.md`: `v3.1.10` အပိုင်းအသစ်ကို ထိပ်တွင် ထည့်သည် (native compiler
+  အဖြစ် သတ်မှတ်ချက်၊ import ပုံစံအသစ်၊ json runtime အမှား ၂ ခု၊ စစ်ဆေးမှု
+  ဇယား၊ ကန့်သတ်ချက်များ)။ ယခင် `v3.1.9-alpha.16` နှင့် အဟောင်း အပိုင်းများကို
+  မပြောင်းဘဲ အောက်တွင် ဆက်ထားသည်။
+- `CHANGELOG.md`: `3.1.10` အပိုင်း (Changed/Added/Fixed) ကို ထိပ်တွင် ထည့်သည်။
+- ကုဒ် မပြောင်း; `src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့်
+  `akk --version` သည် အလိုအလျောက် `akk 3.1.10` ပြန်သည်။
+
+**ကျန် `alpha` ရှာဖွေမှု:** `src/` တွင် `alpha` ဟူသော ဗားရှင်း အမှတ်အသား ၀;
+ကျန်သည့် `alpha` များသည် `docs/releases/v3.1.*-alpha.3.md`၊ `Release.md`/`CHANGELOG.md`
+၏ သမိုင်း အပိုင်းများနှင့် `Step.md` မှတ်တမ်းများသာ ဖြစ်သည် (မပြောင်း)။
+`scripts/install.sh`/`install.ps1` သည် `AKK_VERSION` ကို အသုံးပြုသူ ပေးသည့် tag
+အဖြစ် ဖတ်သဖြင့် ဗားရှင်း မထည့်ထားပါ (မပြောင်း)။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၁) |
+| `target/debug/akk.exe --version` | `akk 3.1.10` | exit 0 |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၂၇၈ စက္ကန့် မဟုတ်; ၂.၈ စက္ကန့် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၄.၉ စက္ကန့် |
+| `cargo test --test native` | NATIVE_RESULT | json regression test အသစ် ပါသည် |

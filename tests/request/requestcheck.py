@@ -63,7 +63,7 @@ EXPECTED = [
 
 # The POST's failure path is checked with its own program: the first failing
 # GET above stops the run before a second request could be made.
-FAILING_POST = """နည်းပညာများ request ကို သုံးမည်။
+FAILING_POST = """request ကို သုံးပါ။
 
 answer သည် request.post("http://127.0.0.1:8796/none", "x=1") ဖြစ်၏။
 answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

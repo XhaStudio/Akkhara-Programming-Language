@@ -2,7 +2,7 @@
 //!
 //! `main` does one thing -- call [`cli::run`]. Everything else lives in its
 //! own module: the front end (`frontend`), the value model (`value`), the
-//! bytecode engine (`vm`), the static warnings (`sema`), the
+//! static warnings (`sema`), the
 //! compiled-in libraries (`stdlib`), and the project files `akk build` and
 //! `akk.toml` are made of (`project`).
 //!

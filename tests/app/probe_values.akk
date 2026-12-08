@@ -2,7 +2,7 @@
 # checkbox, written and read back, then moved, resized, hidden and shown. The
 # window is closed before `run`, so the queued `WM_CLOSE` ends the loop at
 # once and the program exits without a person touching anything.
-နည်းပညာများ App ကို အသုံးပြုပါ။
+App ကို သုံးပါ။
 
 w အတွက် App ၏ screen(360, 260) ကို လုပ်ပါ။
 App ၏ title(w, "Akkhara App values") ကို လုပ်ပါ။

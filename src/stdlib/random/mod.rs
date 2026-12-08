@@ -1,7 +1,7 @@
 // Akkhara Random library (ကျပန်း)
 //
 // Usage (from an .akk program):
-//     နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+//     ကျပန်း ကို သုံးပါ။
 //
 // This module provides random number generation backed by the `rand` crate.
 // It is compiled into the akk binary as a Rust module and registered

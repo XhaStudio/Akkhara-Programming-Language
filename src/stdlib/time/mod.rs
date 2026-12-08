@@ -1,7 +1,7 @@
 // Akkhara Time library (အချိန်)
 //
 // Usage (from an .akk program):
-//     နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+//     အချိန် ကို သုံးပါ။
 //
 // This module provides the "wait" (စောင့်) capability backed by the
 // standard library thread-sleep, and "now" (ယခု), the current Unix time in

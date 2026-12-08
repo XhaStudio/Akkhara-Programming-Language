@@ -1,5 +1,5 @@
 # script_library.akk -- a neighbouring Tools.akk is compiled into the
 # executable, so a call written through the library is a plain call.
-နည်းပညာများ Tools ကို သုံးမည်။
+Tools ကို သုံးပါ။
 Tools ၏ greet("Aung") ကို ဖော်ပြပါ။
 Tools ၏ add(2, 3) ကို ဖော်ပြပါ။

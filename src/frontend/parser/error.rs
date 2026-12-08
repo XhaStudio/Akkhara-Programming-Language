@@ -167,24 +167,35 @@ pub(crate) fn func_call_missing_arg_err(line: usize) -> String {
 
 pub(crate) fn library_use_bad_list_err(line: usize) -> String {
     format!(
-        "E072 လိုင်း {} တွင် \"နည်းပညာများ\" ၏ နည်းပညာ အမည်များကို \",\" ဖြင့် ခွဲ၍ရေးပါ။ အသုံးပြုပုံ — နည်းပညာများ <lib1>, <lib2> ကို သုံးမည်။",
+        "E072 လိုင်း {} တွင် နည်းပညာ အမည်များကို \",\" ဖြင့် ခွဲ၍ရေးပါ။ အသုံးပြုပုံ — <lib1>, <lib2> ကို သုံးပါ။",
         line
     )
 }
 
 pub(crate) fn library_use_alias_err(line: usize) -> String {
     format!(
-        "E093 လိုင်း {} တွင် \"အဖြစ်\" ၏ နောက်တွင် အမည်လွှဲ အမည် တစ်ခု လိုအပ်ပါသည်။ အသုံးပြုပုံ — နည်းပညာများ <lib> အဖြစ် <alias> ကို သုံးမည်။",
+        "E093 လိုင်း {} တွင် \"အဖြစ်\" ၏ နောက်တွင် အမည်လွှဲ အမည် တစ်ခု လိုအပ်ပါသည်။ အသုံးပြုပုံ — <lib> အဖြစ် <alias> ကို သုံးပါ။",
         line
     )
 }
 
-/// `နည်းပညာများ <lib> သုံးမည်။` -- the statement wrote "သုံးမည်" without
-/// the "ကို" particle in front of it.
+/// `<lib> သုံးပါ။` -- the statement wrote the verb without the "ကို"
+/// particle in front of it.
 pub(crate) fn library_use_missing_particle_err(line: usize, lib_name: &str) -> String {
     format!(
         "E094 လိုင်း {} တွင် နည်းပညာ({}) ကို အသုံးပြုရန် \"ကို\" ခံရေးရန် လိုအပ်ပါသည်",
         line, lib_name
+    )
+}
+
+/// The import sentence in its removed spelling: `နည်းပညာများ <lib> ကို
+/// သုံးမည်။` or `<lib> ကို အသုံးပြုပါ။`. The words are ordinary identifiers
+/// now, so the line reaches the parser as something unrecognisable; this says
+/// what to write instead.
+pub(crate) fn library_use_removed_spelling_err(line: usize) -> String {
+    format!(
+        "E180 လိုင်း {} တွင် \"နည်းပညာများ … ကို သုံးမည်။\" / \"… ကို အသုံးပြုပါ။\" ပုံစံကို ဖြုတ်ပြီးပါပြီ။ အခု ပုံစံ — <lib> ကို သုံးပါ။",
+        line
     )
 }
 

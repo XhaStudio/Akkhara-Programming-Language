@@ -115,7 +115,7 @@ pub(crate) fn run_program(
     };
 
     // Let this program import a neighboring `<name>.akk` script with
-    // `နည်းပညာများ <name> ကို သုံးမည်။`: search the program's own folder
+    // `<name> ကို သုံးပါ။`: search the program's own folder
     // first, then the current working directory, before the libraries/
     // folder next to the binary. The static warning pass uses the same
     // folders, so a script's own source is checked too.
@@ -345,11 +345,10 @@ pub(crate) fn cmd_run(no_warn: bool, file: Option<&str>) -> i32 {
     run_program(&filename, options, &warnings, &dependencies, project)
 }
 
-/// Run the program appended to this executable. `argv` is ignored except for
-/// the literal `--no-warn`: `myapp update` and `myapp build` run the program,
-/// not the updater or the builder. No header lines are printed, no `libraries/`
-/// folder is created, and the `.akop` transcript is written beside the
-/// executable.
+/// Refuse a program built by an older version. `argv` is not read: the file
+/// carries a program only the removed interpreter could run, so nothing of it
+/// is decoded and `E179` says to build again. No header lines are printed and
+/// no `libraries/` folder is created.
 pub(crate) fn run_bundle(program: bundle::Bundle) -> i32 {
     let anchor = plain_path(&program.anchor);
 

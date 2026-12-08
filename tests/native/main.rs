@@ -2815,24 +2815,24 @@ fn the_random_library_matches_the_interpreter() {
     let cases = [
         (
             "random_library",
-            "နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။\n\nprint(ကျပန်း.ကိန်း(3, 4));\nwords မှာ [\"မြန်မာ\"] ဖြစ်၏။\nw အတွက် ကျပန်း ၏ တန်ဖိုး(words) ကို လုပ်ပါ။\nprint(w);\nprint(ကျပန်း.တန်ဖိုး(\"မြ\"));\n",
+            "ကျပန်း ကို သုံးပါ။\n\nprint(ကျပန်း.ကိန်း(3, 4));\nwords မှာ [\"မြန်မာ\"] ဖြစ်၏။\nw အတွက် ကျပန်း ၏ တန်ဖိုး(words) ကို လုပ်ပါ။\nprint(w);\nprint(ကျပန်း.တန်ဖိုး(\"မြ\"));\n",
             0,
         ),
         (
             "random_range_error",
-            "နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။\n\nprint(\"before\");\nကျပန်း ၏ ကိန်း(5, 5) ကို လုပ်ပါ။\nprint(\"after\");\n",
+            "ကျပန်း ကို သုံးပါ။\n\nprint(\"before\");\nကျပန်း ၏ ကိန်း(5, 5) ကို လုပ်ပါ။\nprint(\"after\");\n",
             1,
         ),
         (
             "random_catch",
-            "နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။\n\nစမ်းရန်\n    ကျပန်း ၏ ကိန်း(7, 7) ကို လုပ်ပါ။\nE064 ကို ဖမ်းပါ။\n    print(\"E064 caught\");\nပြီး။\nprint(\"after\");\n",
+            "ကျပန်း ကို သုံးပါ။\n\nစမ်းရန်\n    ကျပန်း ၏ ကိန်း(7, 7) ကို လုပ်ပါ။\nE064 ကို ဖမ်းပါ။\n    print(\"E064 caught\");\nပြီး။\nprint(\"after\");\n",
             0,
         ),
         // `ဒဿမ`: the drawn double is compared, never printed, so the
         // interpreter and the built program write the same lines.
         (
             "random_float_range",
-            r#"နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+            r#"ကျပန်း ကို သုံးပါ။
 
 x အတွက် ကျပန်း ၏ ဒဿမ(2.0, 3.0) ကို လုပ်ပါ။
 အကယ်၍ (x >= 2.0) ဖြစ်လျှင်
@@ -2855,7 +2855,7 @@ y သည် ကျပန်း.ဒဿမ(1, 2) ဖြစ်၏။
         // ends rendered the way `print` renders a float.
         (
             "random_float_range_error",
-            r#"နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+            r#"ကျပန်း ကို သုံးပါ။
 
 print("before");
 ကျပန်း ၏ ဒဿမ(2.5, 2.5) ကို လုပ်ပါ။
@@ -2865,7 +2865,7 @@ print("after");
         ),
         (
             "random_float_catch",
-            r#"နည်းပညာများ ကျပန်း ကို အသုံးပြုပါ။
+            r#"ကျပန်း ကို သုံးပါ။
 
 စမ်းရန်
     ကျပန်း ၏ ဒဿမ(7, 7) ကို လုပ်ပါ။
@@ -3038,7 +3038,7 @@ fn the_time_and_json_libraries_match_the_interpreter() {
         // lines; `စောင့်(0)` has to answer at once.
         (
             "time_clock",
-            r#"နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+            r#"အချိန် ကို သုံးပါ။
 
 t အတွက် အချိန် ၏ ယခု() ကို လုပ်ပါ။
 အကယ်၍ (t > 1600000000) ဖြစ်လျှင်
@@ -3058,7 +3058,7 @@ print("woke");
         // `.0` the print form keeps.
         (
             "time_wait_error",
-            r#"နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+            r#"အချိန် ကို သုံးပါ။
 
 print("before");
 အချိန် ၏ စောင့်(-1) ကို လုပ်ပါ။
@@ -3067,7 +3067,7 @@ print("after");
         ),
         (
             "time_wait_catch",
-            r#"နည်းပညာများ အချိန် ကို အသုံးပြုပါ။
+            r#"အချိန် ကို သုံးပါ။
 
 စမ်းရန်
     အချိန် ၏ စောင့်(-2.5) ကို လုပ်ပါ။
@@ -3081,7 +3081,7 @@ print("after");
         // value, written back compact and pretty, and counted.
         (
             "json_tree",
-            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+            r#"ဂျေဆန် ကို သုံးပါ။
 
 a အတွက် ဂျေဆန် ၏ ဖတ်("[1, 2.5, \"မြန်မာ\", true, null, \{\"k\": [3]\}]") ကို လုပ်ပါ။
 print(a);
@@ -3102,7 +3102,7 @@ print(len(o));
         // pair the dict holds, so printing and writing it both work).
         (
             "json_get",
-            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+            r#"ဂျေဆန် ကို သုံးပါ။
 
 d မှာ { "x" သည် 1 ဖြစ်၏။ "y" သည် 2 ဖြစ်၏။ } ဖြစ်၏။
 v အတွက် ဂျေဆန် ၏ ရယူ(d, "y", 0) ကို လုပ်ပါ။
@@ -3129,7 +3129,7 @@ y2 ကို ဖော်ပြပါ။
         // control character becomes the `\u00XX` form.
         (
             "json_escape",
-            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+            r#"ဂျေဆန် ကို သုံးပါ။
 
 s မှာ "မြန်မာ \"ok\"" ဖြစ်၏။
 print(ဂျေဆန်.ရေးပါ(s));
@@ -3143,7 +3143,7 @@ print(len(c));
         // A JSON text that is one value instead of a collection.
         (
             "json_scalar",
-            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+            r#"ဂျေဆန် ကို သုံးပါ။
 
 q အတွက် ဂျေဆန် ၏ ဖတ်("123") ကို လုပ်ပါ။
 q ကို ဖော်ပြပါ။
@@ -3160,7 +3160,7 @@ f ကို ဖော်ပြပါ။
         // one; the same text has to come out of the built program.
         (
             "json_special_float",
-            r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+            r#"ဂျေဆန် ကို သုံးပါ။
 
 f မှာ 170141183460469231731687303715884105728.0 ဖြစ်၏။
 f မှာ f * f ဖြစ်၏။
@@ -3224,6 +3224,50 @@ print(ဂျေဆန်.ရေးပါ(f));
     );
 }
 
+/// `json.get` on a tree the reader builds at run time: the container's tag is
+/// only known then, so the lookup reads it from the value itself. Both the
+/// found and the missing answer have to leave the stack balanced -- a saved
+/// default left behind crashed the program after it printed (exit 139).
+#[test]
+fn a_runtime_parsed_json_tree_is_read_at_run_time() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let dir = work_dir("json_runtime_get", "opt");
+    let source = dir.join("json_runtime_get.akk");
+    fs::copy(
+        fixtures().join("json_runtime_get.akk"),
+        &source,
+    )
+    .expect("the fixture");
+
+    let built = build(&source, true);
+    assert!(
+        built.status.success(),
+        "`akk build` failed: {}",
+        text(&built.stderr)
+    );
+    let native = execute(&executable_for(&source));
+    assert_eq!(
+        native.status.code(),
+        Some(0),
+        "the program did not exit cleanly: {}",
+        text(&native.stderr)
+    );
+    assert_eq!(
+        text(&native.stdout),
+        expected(&[
+            "Aung",
+            "30",
+            "True",
+            "မရှိ",
+            "{\"name\":\"Aung\",\"age\":30,\"ok\":true}",
+            "{\"name\":\"Aung\",\"age\":30,\"ok\":true}",
+        ])
+    );
+}
+
 /// `ဂျေဆန် ၏ ဖတ်` reads text that is only known when the program runs with the
 /// backend's own reader, and the built program prints the parsed value. A
 /// constant text that is malformed is `E132` at build time, with the reason
@@ -3238,7 +3282,7 @@ fn json_parse_of_runtime_text_is_read_and_refused() {
     let source = dir.join("json_runtime_parse.akk");
     fs::write(
         &source,
-        r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+        r#"ဂျေဆန် ကို သုံးပါ။
 
 s မှာ "\"မြန်မာ\"" ဖြစ်၏။
 d အတွက် ဂျေဆန် ၏ ဖတ်(s) ကို လုပ်ပါ။
@@ -3269,7 +3313,7 @@ print(d);
     let broken = dir.join("json_broken_text.akk");
     fs::write(
         &broken,
-        r#"နည်းပညာများ ဂျေဆန် ကို အသုံးပြုပါ။
+        r#"ဂျေဆန် ကို သုံးပါ။
 
 d အတွက် ဂျေဆန် ၏ ဖတ်("[1, 2,") ကို လုပ်ပါ။
 print(d);
@@ -3305,7 +3349,7 @@ fn the_file_library_matches_the_interpreter() {
     let cases = [
         (
             "file_round_trip",
-            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+            r#"ဖိုင် ကို သုံးပါ။
 
 ဖိုင် ၏ ရေး("notes.txt", "line one\nline two\n") ကို လုပ်ပါ။
 print(ဖိုင်.ရှိ("notes.txt"));
@@ -3324,7 +3368,7 @@ print(ဖိုင်.ရှိ("notes.txt"));
         ),
         (
             "file_myanmar_name",
-            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+            r#"ဖိုင် ကို သုံးပါ။
 
 ဖိုင် ၏ ရေး("မြန်မာ.txt", "မင်္ဂလာပါ\nဒုတိယ") ကို လုပ်ပါ။
 print(ဖိုင်.ဖတ်("မြန်မာ.txt"));
@@ -3336,14 +3380,14 @@ print(ဖိုင်.ရှိ("မြန်မာ.txt"));
         ),
         (
             "file_list",
-            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+            r#"ဖိုင် ကို သုံးပါ။
 
 print(ဖိုင်.စာရင်း("folder"));
 "#,
         ),
         (
             "file_missing",
-            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+            r#"ဖိုင် ကို သုံးပါ။
 
 print("before");
 print(ဖိုင်.ဖတ်("မရှိသော.txt"));
@@ -3352,14 +3396,14 @@ print("after");
         ),
         (
             "file_delete_missing",
-            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+            r#"ဖိုင် ကို သုံးပါ။
 
 ဖိုင် ၏ ဖျက်("မရှိသော.txt") ကို လုပ်ပါ။
 "#,
         ),
         (
             "file_invalid_utf8",
-            r#"နည်းပညာများ ဖိုင် ကို အသုံးပြုပါ။
+            r#"ဖိုင် ကို သုံးပါ။
 
 print(ဖိုင်.ဖတ်("bad.bin"));
 "#,
@@ -3511,7 +3555,7 @@ fn the_app_library_builds_a_window_program() {
     );
 }
 
-/// A script library next to the program (`နည်းပညာများ Tools ကို သုံးမည်။`)
+/// A script library next to the program (`Tools ကို သုံးပါ။`)
 /// is compiled into the executable: the call through the library name becomes
 /// a call to the function `Tools.akk` defined. Both build modes have to print
 /// what the interpreter prints, so a run and a build agree on the library.

@@ -65,7 +65,7 @@ const FIELD_SIZE: u32 = 32;
 
 /// The strings the object layer writes or names: the `repr` punctuation, the
 /// two error sentences, and the interpreter's Myanmar name for every kind a
-/// field read can land on (`type_name_mm` in `crate::interp`).
+/// field read can land on (`type_name_mm` in `crate::value`).
 struct Words {
     open: u32,
     colon: u32,

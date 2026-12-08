@@ -1883,6 +1883,7 @@ impl Gen {
                             // the default pair, exactly as the interpreter's
                             // lenient read does.
                             let miss = format!("json_get_dyn_miss{}", self.next_site());
+                            let found = format!("json_get_dyn_found{}", self.next_site());
                             let done = format!("json_get_dyn_done{}", self.next_site());
                             let default_kind = self.kind(&args[2])?;
                             code.push(RDI);
@@ -1913,10 +1914,15 @@ impl Gen {
                             code.load_ptr_disp32(RDI, R10, 8);
                             code.call("rt_json_get");
                             code.test_rr(RAX, RAX);
-                            code.jcc(CC_NE, &done);
+                            code.jcc(CC_NE, &found);
                             code.label(&miss);
                             code.pop(RAX);
                             code.jmp(&done);
+                            // The member was found: drop the saved default pair,
+                            // keeping the answer, so the stack balances on both
+                            // paths (a leftover word corrupted the frame at exit).
+                            code.label(&found);
+                            code.pop(RCX);
                             code.label(&done);
                         } else {
                             // No members: the answer is the default, which the

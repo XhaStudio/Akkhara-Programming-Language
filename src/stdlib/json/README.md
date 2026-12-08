@@ -17,7 +17,7 @@ same implementation.
 
 ```
 use json;                                # English import
-နည်းပညာများ ဂျေဆန် ကို သုံးမည်။            # Myanmar import
+ဂျေဆန် ကို သုံးပါ။                       # Myanmar import
 ```
 
 ## Functions
@@ -82,7 +82,7 @@ The same program in the Myanmar spelling — the import line and the calls
 change, the handler-visible text does not:
 
 ```
-နည်းပညာများ ဂျေဆန် ကို သုံးမည်။
+ဂျေဆန် ကို သုံးပါ။
 
 ဒေတာ မှာ "\{\"name\": \"Aung\"\}" ဖြစ်၏။
 d အတွက် ဂျေဆန် ၏ ဖတ်(ဒေတာ) ကို လုပ်ပါ။

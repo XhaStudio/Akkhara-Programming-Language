@@ -19,7 +19,7 @@
 //! counts as one -- so a warning means the file really never uses the thing.
 //!
 //! Imports are followed: a script or package library the program brings in
-//! with `နည်းပညာများ <name> ကို သုံးမည်။` is checked too, and so is a library
+//! with `<name> ကို သုံးပါ။` is checked too, and so is a library
 //! that library imports. Each file keeps its own variables, functions and
 //! imports, but the *uses* are pooled across all of them, because an
 //! imported library runs in the program's own global scope: a name a library

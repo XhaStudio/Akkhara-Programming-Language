@@ -7,7 +7,7 @@ because real network I/O can't be written in plain Akkhara source.
 ## Import
 
 ```
-နည်းပညာများ request ကို အသုံးပြုပါ။
+request ကို သုံးပါ။
 ```
 
 ## Syntax
@@ -67,7 +67,7 @@ response ၏ အောင်မြင်မှု ကို ဖော်ပြ�
 ## Full example
 
 ```
-နည်းပညာများ request ကို အသုံးပြုပါ။
+request ကို သုံးပါ။
 
 response သည် request ၏ "https://api.example.com/data" ဖြစ်၏။
 response ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

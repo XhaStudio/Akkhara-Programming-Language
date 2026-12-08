@@ -1,0 +1,17 @@
+# json_runtime_get.akk -- a JSON text that is only known when the program
+# runs (`ဒေတာ` is a binding, not a literal at the call site), so the tree is
+# read by the image's own reader and `json.get` takes the path where the
+# container's tag is known only at run time. A member that is present, one
+# that is missing, and the whole tree written back out.
+json ကို သုံးပါ။
+
+ဒေတာ မှာ "\{\"name\": \"Aung\", \"age\": 30, \"ok\": true\}" ဖြစ်၏။
+d အတွက် json ၏ ဖတ်(ဒေတာ) ကို လုပ်ပါ။
+print(json.get(d, "name", "မရှိ"));
+print(json.get(d, "age", 0));
+print(json.get(d, "ok", false));
+print(json.get(d, "zzz", "မရှိ"));
+print(json.stringify(d));
+# `json` imported, `ဂျေဆန်` called: either spelling reaches the one import.
+ပြန် အတွက် ဂျေဆန် ၏ ရေးပါ(d) ကို လုပ်ပါ။
+print(ပြန်);

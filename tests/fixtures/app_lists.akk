@@ -1,5 +1,5 @@
 # app_lists.akk -- listbox / choice / table item lists, selections and cells.
-နည်းပညာများ App ကို သုံးမည်။
+App ကို သုံးပါ။
 
 w သည် App.screen(640, 480) ဖြစ်၏။
 lbl သည် App.label(w, "lists", 10, 440) ဖြစ်၏။

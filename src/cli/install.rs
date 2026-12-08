@@ -64,7 +64,7 @@ pub(crate) enum InstallDownload {
 
 /// `akk install <name>` -- downloads a library from the Akkhara library
 /// repo (`LIBRARY_REPO`) into the local `libraries/` folder next to the
-/// akk binary, so `နည်းပညာများ <name> ကို သုံးမည်။` can find it later.
+/// akk binary, so `<name> ကို သုံးပါ။` can find it later.
 ///
 /// Libraries live at `<LIBRARY_PATH>/<name>/` in that repo: `main/`
 /// holds the library's source file(s) (plain Akkhara, so no recompiling
@@ -207,7 +207,7 @@ pub(crate) fn cmd_install(name: &str) {
     }
     println!();
     println!("    ပရောဂျက်တွင် ဤသို့ သုံးပါ —");
-    println!("        နည်းပညာများ {} ကို သုံးမည်။", name);
+    println!("        {} ကို သုံးပါ။", name);
 }
 
 /// On an install miss, browses the repo's `index.json` (a flat list of

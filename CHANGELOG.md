@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.1.10
+
+### Changed
+
+- The version is `3.1.10`, no longer an `alpha`: `akk` compiles and runs
+  `.akk` programs as native machine code (`akk build`, `akk <file>`), and the
+  bytecode VM was removed in `3.1.9-alpha.16`.
+- `akk --version` reports `3.1.10`.
+
+### Added
+
+- Regression test `a_runtime_parsed_json_tree_is_read_at_run_time`
+  (`tests/native/fixtures/json_runtime_get.akk`).
+
+### Fixed
+
+- A JSON tree parsed at run time and read with `json.get` left the `default`
+  on the stack when the key was found, so the native program crashed with a
+  segmentation fault (exit 139) after printing correct output.
+- Importing `json` and calling the other spelling (`ဂျေဆန် ၏ …`) was refused
+  with `E177` ("not imported"); both spellings now reach the one import.
+
 ## 3.1.9-alpha.14
 
 ### Added

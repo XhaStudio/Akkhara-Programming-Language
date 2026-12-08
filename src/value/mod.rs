@@ -105,8 +105,8 @@ pub struct ObjectValue {
     pub fields: Vec<(String, Value)>,
 }
 
-/// What a `Value::Callable` refers to: a function compiled into a bytecode
-/// program's own function table, addressed by its index there. `label` is the
+/// What a `Value::Callable` refers to: a function of the compiled program,
+/// addressed by its index in that program's own function table. `label` is the
 /// name its error messages use -- the function's name, or `fn(x, y)` for a
 /// lambda.
 #[derive(Debug, Clone)]
@@ -1312,7 +1312,7 @@ pub(crate) fn lib_fn_argc_count(
 /// `E089`: the library has not been imported.
 pub(crate) fn lib_not_imported_err(lib: &str, line: usize) -> String {
     format!(
-        "E089 လိုင်း {} တွင် \"{}\" ကို သုံးရန် \"နည်းပညာများ {} ကို သုံးမည်။\" ဖြင့် နည်းပညာများကို အရင်ထည့်သွင်းရပါမည်။",
+        "E089 လိုင်း {} တွင် \"{}\" ကို သုံးရန် \"{} ကို သုံးပါ။\" ဖြင့် နည်းပညာများကို အရင်ထည့်သွင်းရပါမည်။",
         line, lib, lib
     )
 }
@@ -1453,17 +1453,16 @@ const FX_SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
 
 /// Run a pure builtin on already-evaluated arguments.
 ///
-/// One implementation means `len`, `sqrt` and the rest cannot drift
-/// between the native backend and the bytecode VM, including their
-/// `E111` and wrong-argument messages.
+/// One implementation means `len`, `sqrt` and the rest answer the same
+/// everywhere, including their `E111` and wrong-argument messages.
 
 
 /// Run a pure builtin on already-evaluated arguments.
 ///
-/// Split out of `call_builtin` so the bytecode VM can run the same code on
-/// the values it popped: one implementation means `len`, `sqrt` and the
-/// rest cannot drift between the two backends, including their `E111` and
-/// wrong-argument messages.
+/// Split out of `call_builtin` so the backend and the compiled runtime can
+/// run the same code on a value: one implementation means `len`, `sqrt` and
+/// the rest cannot drift, including their `E111` and wrong-argument
+/// messages.
 pub(crate) fn builtin_value_result(
     name: &str,
     args: &[Value],

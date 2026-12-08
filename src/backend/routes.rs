@@ -116,7 +116,7 @@ fn route_shape(parts: &[Part]) -> String {
     shape
 }
 
-/// The interpreter's `E130`: `server_route_err` in `crate::interp`.
+/// The interpreter's `E130`: `server_route_err` in `crate::value`.
 fn route_err(line: usize, message: &str) -> String {
     format!("E130 လိုင်း {} တွင် {}", line, message)
 }

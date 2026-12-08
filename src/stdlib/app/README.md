@@ -12,7 +12,7 @@ program needs no extra runtime and no Python.
 ## Import
 
 ```
-နည်းပညာများ App ကို အသုံးပြုပါ။
+App ကို သုံးပါ။
 ```
 
 or, in the eng spelling:
@@ -211,7 +211,7 @@ order, so later shapes draw on top. A common animation pattern is
 
 ```
 # A tiny calculator: two inputs, four buttons, one label for the result.
-နည်းပညာများ App ကို အသုံးပြုပါ။
+App ကို သုံးပါ။
 
 w အတွက် App ၏ screen(320, 220) ကို လုပ်ပါ။
 App ၏ title(w, "Akkhara Calculator") ကို လုပ်ပါ။
@@ -256,7 +256,7 @@ animation (`app_paint.akk`) are not checked into this repository yet.
 |---|---|
 | `E086` | no such function in the `App` library |
 | `E087` | wrong number of arguments |
-| `E089` | `App` was used without `နည်းပညာများ App ကို အသုံးပြုပါ။` |
+| `E089` | `App` was used without `App ကို သုံးပါ။` |
 | `E090` | a coordinate, size, row/column index or interval argument wasn't a number |
 | `E120` | a window/widget handle was expected, something else was given |
 | `E121` | the handle has no window or widget behind it |

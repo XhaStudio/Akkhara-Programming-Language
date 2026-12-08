@@ -2,7 +2,7 @@
 # route ၏ parameter ကို request object အဖြစ် compile-time တွင် သတ်မှတ်သည်။
 # native test က build ကိုသာ စစ်သည် (run လျှင် ရပ်စောင့်နေမည်); TCP အပြုအမူကို
 # `tests/server/nativecheck.py` က စမ်းသည်။
-နည်းပညာများ ဆာဗာ ကို သုံးမည်။
+ဆာဗာ ကို သုံးပါ။
 
 fn greeting(req) {
     return "မင်္ဂလာပါ " + req ၏ လမ်း;
