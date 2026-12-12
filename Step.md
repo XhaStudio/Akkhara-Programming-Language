@@ -1385,3 +1385,33 @@ native backend က `E177` ဖြင့် ငြင်းသည် — "a store 
   lower သည်; သို့သော် `finally` body ထဲမှ `raise` သည် ထို try ၏ dispatch သို့
   ပြန်သွားသည် — interpreter နှင့် တူသည်ဟု သီးခြား မ စမ်းရသေး။
 - Linux တွင် မ run ရသေး — Windows native suite သာ။
+
+### check — `README.md` native အပိုင်း ကုဒ်နှင့် ကိုက်ညီမှု (၂၀၂၆ ဒီဇင်ဘာ ၁၂)
+
+**ရည်ရွယ်:** README ၏ native (`akk build`) အပိုင်းတွင် “refused with `E177`”
+ဟု ရေးထားသည့် စာကြောင်းများ ကုဒ်နှင့် ကိုက်ညီမှုရှိမရှိ စစ်ခြင်း။
+စစ်နည်း: စာကြောင်းတစ်ခုစီအတွက် ပရိုဂရမ်ငယ် တစ်ခု ရေး၍
+`akk <file>` ဖြင့် run။
+
+| README ပြောချက် | probe | ရလဒ် |
+|---|---|---|
+| mixed collection element ကို `str` လုပ်လျှင် `E177` | `str([1, "a"][0])` | `E177 a \`str\` of a dynamic` — မှန် |
+| mixed element ကို arithmetic လုပ်လျှင် `E177` | `[1, "a"][0] + 1` | `E177 arithmetic on a dynamic value` — မှန် |
+| mixed collection ကို iterate လုပ်လျှင် `E177` | `for x in [1, "a"]` | `E177 iteration over a collection whose elements have more than one kind` — မှန် |
+| mixed collection ကို `sum` လုပ်လျှင် `E177` | `sum([1, "a"])` | `E177 a builtin over a collection whose elements…` — မှန် |
+| `null` နှင့် arithmetic လျှင် `E177` | `null + 1` | `E177 arithmetic on a null value` — မှန် |
+| parameter ၏ shape မတူသော call နှစ်ခု `E177` | `f([1]); f(["a"]);` | `E177 calling \`f\` with a list of string where its parameter #1 is a list of int` — မှန် |
+| collection နှစ်ခု နှိုင်းယှဉ်လျှင် `E042` | `[1] < [2]` | `E042` — မှန် |
+| list/tuple မဟုတ်သည်ကို destructure လျှင် `E154` (build အချိန်) | `[a, b] = 5;` | `E154` — မှန် |
+| `ဒဿမ` ကို ငြင်းသည် | `ကျပန်း ၏ ဒဿမ(0, 1)` | **မ ငြင်းပါ** — `0.5540500485979915` ထွက်; README မှားနေသည် |
+| ငြင်းသည့် library ရှိသည် | `use nosuchlib;` | `E177` (+ `W002`) — မှန် (သို့သော် stdlib ၇ ခုလုံး compile ဖြစ်သည်) |
+| alias ကို သီးခြား statement အဖြစ် ရေးလျှင် `E176` | `ကျပန်း အဖြစ် r2။` | `E176 the aliases r2 …` — မှန် |
+
+**ပြင်ဆင်ချက်:** `README.md` ၏ “`ဒဿမ` (a random float) … are still refused”
+စာကြောင်းကို ဖြုတ်၍ `ဒဿမ(min, max)` သည် `[min, max)` အတွင်း float ပြန်သည်ဟု
+ရေး; compile ဖြစ်သည့် library ၇ ခုကို အမည်တပ်ပြီး အခြား အမည်ကို `E177`,
+alias statement ကို `E176` ဟု ရေးသည်။ အခြား စာကြောင်း မပြောင်း (အားလုံး မှန်)။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| probe ၁၁ ခု (`akk <file>`) | ဇယားအတိုင်း | ကုဒ် မပြောင်း; README တစ်ကြောင်းသာ ပြင် |

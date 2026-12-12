@@ -334,8 +334,10 @@ error.
   counter. An empty range raises the interpreter's `E064` and an empty
   collection its `E091`, so `E064 ကို ဖမ်းပါ။` catches them; the sentence is
   built at run time because the interpreter puts the range's two ends in it.
-  `ဒဿမ` (a random float), every other library, and the alias written as its own
-  statement (`ကျပန်း အဖြစ် r2။`) are still refused with `E177` or `E176`.
+  `ဒဿမ(min, max)` answers a float in `[min, max)`. The backend compiles
+  `ကျပန်း`, `အချိန်`, `json`, `file`, `server`'s response values, `request` and
+  `App`; a `use` that names any other library is refused with `E177`, and the
+  alias written as its own statement (`ကျပန်း အဖြစ် r2။`) with `E176`.
 - `akk build` supports `switch` in both spellings. The subject is evaluated
   once, then the case expressions in written order until one is equal to it,
   so a later case is never evaluated and its side effects never happen; the
