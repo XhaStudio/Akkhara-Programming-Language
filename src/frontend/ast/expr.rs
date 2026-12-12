@@ -15,7 +15,9 @@ pub enum Expr {
     /// back to `NumLit`.
     Int(i64),
     Float(f64),
-    StrLit(String),
+    /// The text, then the line its quote is on: interpolation reports a
+    /// `{အတု <field>}` field it cannot read on that line.
+    StrLit(String, usize),
     BoolLit(bool),
     /// `null` / `ဗလာ` -- JSON's null, now writable as a literal as well as
     /// returned by `json.parse`.

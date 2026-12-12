@@ -1,0 +1,6 @@
+# `break <value>` in a plain loop: the value is evaluated and dropped, and the
+# loop still ends.
+loop {
+    break 5;
+}
+print("done");

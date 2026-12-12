@@ -759,6 +759,629 @@ English `use <lib> [as <a>];` ကို မပြောင်း။ ဟောင
 |---|---|---|
 | `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၁) |
 | `target/debug/akk.exe --version` | `akk 3.1.10` | exit 0 |
-| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၂၇၈ စက္ကန့် မဟုတ်; ၂.၈ စက္ကန့် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၂.၈ စက္ကန့် |
 | `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၄.၉ စက္ကန့် |
-| `cargo test --test native` | NATIVE_RESULT | json regression test အသစ် ပါသည် |
+| `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | ၄၂၉.၂ စက္ကန့်; json regression test အသစ် ပါသည် |
+
+## Step — native backend: မထောက်ပံ့ရသေးသော keyword များ (၂၀၂၆ ဒီဇင်ဘာ ၉)
+
+ဤအဆင့်သည် ယခင် ဇယားတွင် ဖော်ပြခဲ့သော `E177` ငြင်းဆိုမှုများကို
+တစ်ခုချင်း ဖြေရှင်းသည်။ Gate တစ်ခုလျှင် probe ပရိုဂရမ် build + run နှင့်
+`cargo test --test native` ဖြစ်သည်။ ငြင်းဆိုချက် တစ်ခု ဖယ်တိုင်း
+`unsupported_constructs_are_refused_by_name` ထဲမှ ထို case ကို ဖျက်၍
+အပြုသဘော fixture တစ်ခု ထည့်သည် (test အားနည်းအောင် မပြင်ရ)။
+
+### Batch 1 — statement လေးခု (ဤ check)
+
+| ရေးပုံ | ယခင် | ယခု လုပ်မည့်အလုပ် |
+|---|---|---|
+| `<n>[s/m/h] ကို စောင့်ပါ။` | `E176` (`wait`) | `အချိန် ၏ စောင့်(<seconds>)` အဖြစ် lower လုပ် (unit ကို စက္ကန့်သို့ ပြောင်း) |
+| `<fn> အဖြစ် <alias>[။;]` | `E176` (aliases) | alias ကို နာမည် ဖြေရှင်းမှုတွင် မှတ်; ခေါ်လျှင် မူရင်း function ကို ခေါ် |
+| `<var> အတွက် request ၏ <url> သို့ <data> ကို ပို့ပါ။` | `E176` (HTTP send) | `request ၏ post(url, data)` အဖြစ် lower လုပ် |
+| `xs[i] += <n>` | `E176` (compound into element) | element ကို တစ်ကြိမ် ဖတ်၊ တွက်ပြီး တစ်ကြိမ် ရေး |
+
+- Gate: probe လေးခု build + run; `cargo test --test native` အောင်။
+
+### Batch 2 — စစ်ဆေးမှုနှင့် loop တန်ဖိုး
+
+| ရေးပုံ | လုပ်မည့်အလုပ် |
+|---|---|
+| `(x သည် <type>) ဖြစ်ရင်` | `IsType` ကို tag နှိုင်းယှဉ်မှုဖြင့် codegen လုပ် |
+| `break <value>` | အနီးဆုံး loop ၏ တန်ဖိုးအဖြစ် သယ် |
+| `x :int = loop { ... }` | loop ကို တန်ဖိုးအဖြစ် lower လုပ် |
+
+### Batch 3 — stdin နှင့် higher-order builtin
+
+| ရေးပုံ | လုပ်မည့်အလုပ် |
+|---|---|
+| `မေးပါ။` / `input(...)` | runtime တွင် stdin မှ တစ်လိုင်း ဖတ်သည့် routine ထည့် |
+| `map`, `filter`, `reduce` | element တစ်ခုချင်း function value ခေါ်သည့် runtime helper ထည့် |
+
+### Batch 4 — capture နှင့် ရေးသွင်းမှု
+
+| ရေးပုံ | လုပ်မည့်အလုပ် |
+|---|---|
+| binding ဖမ်းသော lambda | closure descriptor ဖြင့် capture ကို ကိုယ်ပိုင် copy အဖြစ် သိမ်း |
+| `s[i] = ...` | text ကို mutable buffer အဖြစ် ပြန် ဆောက် |
+| `g[0][1] = ...` | အတွင်းပိုင်း ကို ဖတ်၊ ပြင်ပြီး အပြင်ပိုင်းသို့ ပြန် ရေး |
+| `{အတု …}` | constructor အတွင်း `အတု` field ၏ တန်ဖိုးကို အစားထိုး |
+
+**မှတ်ချက်:** `return` ကို top level တွင် ငြင်းခြင်းနှင့် bool မဟုတ်သော
+condition ငြင်းခြင်းသည် interpreter ၏ `E108`/`E043` နှင့် တူညီသော
+အပြုအမူဖြစ်သဖြင့် ဤအဆင့်တွင် မပြောင်း။
+
+### check — Batch 1: statement လေးခု (၂၀၂၆ ဒီဇင်ဘာ ၉)
+
+**ကုဒ်:**
+
+- `src/ir/hir.rs`: `HirStmt::SetIndexOp` အသစ် — target/index ကို တစ်ကြိမ်သာ
+  တွက်ပြီး element ကို ဖတ်၊ `op` ကို သုံး၊ ပြန် ရေး။
+- `src/ir/lower.rs`:
+  - `Stmt::Wait` → `အချိန်` ကို import လုပ်ပြီး `အချိန် ၏ စောင့်(<seconds>)`
+    အဖြစ် lower; `s`/`m`/`h` ကို ၁/၆၀/၃၆၀၀ ဖြင့် မြှောက်။
+  - `Stmt::HttpSend` → var ကို ကြေညာပြီး `request ၏ post(url, data)` သိမ်း။
+  - `Stmt::MathAssign` ၏ index target → `SetIndexOp`; အခြား target များ
+    ယခင်အတိုင်း `E176`။
+  - `Stmt::FuncAlias` → alias ကို နာမည် ဖြေရှင်းမှုတွင် မှတ် (`call_expr`,
+    `function_value`); statement ကိုယ်တိုင် ဘာမှ မ ထုတ်။ မူရင်းအမည်သည်
+    program ၏ function/class မ ဖြစ်လျှင် (ဥပမာ `ကျပန်း အဖြစ် r2။`)
+    ယခင်အတိုင်း `E176` ဖြင့် ငြင်း။
+- `src/ir/dump.rs`: `SetIndexOp` အတွက် arm။
+- `tests/native/fixtures/{alias_statement,wait_statement,compound_index}.akk`
+  နှင့် `tests/native/main.rs` ၏ `CASES` တွင် case ၃ ခု။
+- `tests/native/main.rs` ၏ `REFUSED` ထဲမှ ဤ ၄ ခုအတွက် case မ ရှိသဖြင့်
+  ဖျက်စရာ မ ရှိ; အခြား ငြင်းဆိုမှု အားလုံး ယခင်အတိုင်း ကျန်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | |
+| `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | ၇၂၈.၂ စက္ကန့် (fixture အသစ် ၃ ခု အပါ; ပထမ run ၄၂၇.၈ စက္ကန့်လည်း အောင်) |
+
+**လက်ဖြင့် စစ်ပြီ (`target/debug/akk.exe`, opt နှင့် no-opt နှစ်မျိုး):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `fn add` + `add အဖြစ် plus။` + `print(plus(1, 2));` | `3`, `30` (run exit 0) |
+| `0 ကို စောင့်ပါ။` / `1s ကို စောင့်ပါ။` | `before`၊ `after` (run exit 0) |
+| `xs[0] += 10;` နှင့် `d["a"] += 5;` | `[11, 2, 3]`၊ `6` (run exit 0) |
+| `request ၏ "http://1.2.3.4/x" သို့ "body" ကို ပို့ပါ။` | build အောင် |
+| `ကျပန်း အဖြစ် r2။` | `E177` (E176 aliases) — ယခင်အတိုင်း |
+
+**မစစ်နိုင်သေးသည်:** HTTP POST ကို တကယ် server သို့ ပို့၍ မစမ်းရသေးပါ
+(probe တွင် build သာ စစ်)။ `tests/native/fixtures/request_post_ok.akk`
+သည် ထို codegen လမ်းကြောင်းကို ဆက်စစ်သည်။
+
+**ကျန်သည်:** Batch 2–4 (အထက်ဇယား)။
+
+### check — Batch 2: type test နှင့် loop တန်ဖိုး (၂၀၂၆ ဒီဇင်ဘာ ၉)
+
+**ကုဒ်:**
+
+- `src/backend/x86_64/gen.rs`: `MirInst::IsType` အတွက် codegen — kind သေချာ
+  ဖြစ်လျှင် build အချိန်တွင် 0/1; `Kind::Dynamic` ဖြစ်လျှင် ၎င်း၏ pair
+  ပထမ word (tag) ကို run time တွင် နှိုင်းယှဉ်။
+- `src/backend/x86_64/mod.rs`: `IsType` ငြင်းဆိုမှု ၂ ခု ဖျက်; `dest` ကို
+  `Kind::Bool` အဖြစ် မှတ်။
+- `src/ir/hir.rs` + `src/ir/dump.rs`: `HirStmt::LoopValue` အသစ်။
+- `src/ir/lower.rs`:
+  - `Stmt::EngLoopAssign` → binding ကို type default (0 / 0.0 / "" / false)
+    ဖြင့် seed လုပ်ပြီး `LoopValue` ကို lower။
+  - `Ctx::breaks` တွင် loop တစ်ခု၏ value binding ကို ပါ သယ်;
+    `break <value>` သည် ထို binding သို့ ရေး (plain loop/switch တွင် တန်ဖိုးကို
+    တွက်ပြီး ပစ်)။
+- `tests/native/fixtures/{type_test,dyn_type_test,loop_value,break_value}.akk`
+  နှင့် `CASES` တွင် case ၄ ခု။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၃၅.၁ စက္ကန့် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၅.၀ စက္ကန့် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၅.၅ စက္ကန့် |
+| `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | ၇၀၀.၉ စက္ကန့်; fixture အသစ် ၄ ခု opt/no-opt နှစ်မျိုး |
+
+**လက်ဖြင့် စစ်ပြီ (opt နှင့် no-opt နှစ်မျိုး၊ အားလုံး exit 0):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `(x သည် စာသား)`၊ `(f သည် ဒဿမကိန်း)`၊ `(b သည် မှန်/မှား)` | `x is not str`၊ `f is float`၊ `b is bool` |
+| mixed list ၏ element ကို စစ် | `elem is str`၊ `first is not str` |
+| `total :int = loop { total += 3; ... break total }` | `12` |
+| `name :str = loop { break "hi"; }` | `hi` |
+| အတွင်း plain loop ၏ `break 7` + အပြင် `break 2` | `2` |
+| `loop { break 5; }` | `done` |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- `(x သည် ကိန်း)` (broad numeric check) သည် parser တွင် type check အဖြစ်
+  မ သတ်မှတ်သဖြင့် ယခင်အတိုင်း `E176`။ `ကိန်းပြည့်` ကိုလည်း type check
+  အဖြစ် မ ဖတ်ပါ (E012)။
+- loop-as-value သည် eng ပုံစံ (`x :int = loop { ... };`) သာ ဖြစ်သည်။
+- switch arm အတွင်း `break <value>` ၏ တန်ဖိုးကို ပစ်သည် (switch က loop
+  မဟုတ်)။
+
+**ကျန်သည်:** Batch 3 (`input`, `map`/`filter`/`reduce`), Batch 4 (lambda capture,
+string/nested write, `{အတု …}`), နှင့် App widget များ။
+
+### check — Batch 3a: `map` / `filter` / `reduce` (၂၀၂၆ ဒီဇင်ဘာ ၉)
+
+**နည်းလမ်း:** ဤ builtin သုံးခုကို machine routine အဖြစ် မ ရေးဘဲ၊ ပထမ
+ခေါ်သည့်အခါ ၎င်း၏ **Akkhara body** ကို program ထဲ ထည့်သည်။ ထို့ကြောင့်
+callback သည် သာမန် function value ဖြစ်ပြီး backend ၏ ရှိပြီးသား
+call-through-a-value လမ်းကြောင်းဖြင့် အလုပ်လုပ်သည်။
+
+- `src/ir/lower.rs`: `builtin_fn_source` (body သုံးခု) နှင့်
+  `ensure_builtin_fn` — ပရိုဂရမ်က ထို အမည်ကို ကိုယ်တိုင် သတ်မှတ်ထားလျှင်
+  မ ထည့် (`user_fns`); တစ်ကြိမ်သာ ထည့် (`builtin_fns`)။
+- `src/backend/x86_64/mod.rs`: `Compare` သည် ordering တွင် တစ်ဖက်၏ kind
+  မသိလျှင် အခြားဖက်၏ kind ကို မှတ်သည်။ ဤမပါလျှင် `filter` သို့ ပေးသည့်
+  `fn(x) { x > 2 }` ၏ parameter သည် kind မရ။
+- `tests/native/fixtures/{hof,hof_named,hof_own}.akk` နှင့် `CASES` တွင်
+  case ၃ ခု။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၀.၉ စက္ကန့် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၄.၁ စက္ကန့် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၆.၆ စက္ကန့် |
+| `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | ၆၄၁.၆ စက္ကန့်; fixture အသစ် ၃ ခု opt/no-opt |
+
+**လက်ဖြင့် စစ်ပြီ (exit 0):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| README ဥပမာ (map/filter/reduce၊ lambda) | `[2, 4, 6, 8, 10]`၊ `[2, 4]`၊ `15` |
+| named function callback + lambda filter | `[2, 4, 6]`၊ `[3, 4]` |
+| မြန်မာ ပုံစံ `map(xs, fn(x) { x * x })` | `[1, 4, 9]` |
+| ပရိုဂရမ်ကိုယ်တိုင် `fn map` သတ်မှတ်ခြင်း | `mine` (builtin မ ထည့်) |
+
+**ကန့်သတ်ချက်:**
+
+- အလွတ် list ကို ပေးလျှင် (`map([], ...)`) element kind မသေချာသဖြင့်
+  ယခင်အတိုင်း `E177`။
+- `filter` ၏ callback သည် bool မ ပြန်လျှင် `E177` (int predicate ကို
+  ငြင်းသည်)။
+- binding ကို ဖမ်းသော lambda သည် ယခင်အတိုင်း `E177` (Batch 4)။
+
+**ကျန်သည်:** `input` / `မေးပါ။` (Batch 3b — runtime stdin) နှင့် Batch 4
+(lambda capture, string/nested write, `{အတု …}`)။
+
+### check — Batch 3a-2: `map` / `filter` / `reduce` ၏ မြန်မာ အမည်များ (၂၀၂၆ ဒီဇင်ဘာ ၁၀)
+
+**အမည်:** `map` → `ပြောင်းလဲ`၊ `filter` → `စစ်ထုတ်`၊ `reduce` → `စုစည်း`။ function ကို
+ခေါ်သူ ရေးသည့် အမည်ဖြင့် သတ်မှတ်သဖြင့် အင်္ဂလိပ် နှင့် မြန်မာ နှစ်မျိုးလုံး
+အတူ ရှိနိုင်သည်။
+
+- `src/ir/lower.rs`: `builtin_fn_source` သည် `String` ပြန်ပြီး အမည် ၆ ခုကို
+  လက်ခံ — မြန်မာ အမည်ဖြင့် ခေါ်လျှင် ထို အမည်ဖြင့်ပင် body ကို ထည့်သည်။
+- `src/sema/warnings.rs`: higher-order call တွင် callback အဖြစ် ပေးသည့်
+  function ကို "ခေါ်သုံးသည်" ဟု မှတ်ရန် မြန်မာ အမည် ၃ ခု ထည့်သည်။
+  မပါလျှင် `ပြောင်းလဲ(xs, square)` က `W005` (မခေါ်သုံးပါ) ကို မှားထုတ်သည်။
+- `docs/COLLECTIONS.md` ဇယားတွင် အမည် နှစ်မျိုး ရေးပြီ။
+- `tests/native/fixtures/hof_my.akk` နှင့် `CASES` တွင် case ၁ ခု။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၃၈.၈ စက္ကန့် |
+| `cargo test --test native built_programs_match_the_interpreter` | **၁ အောင်၊ ၀ ကျ** | ၃၄၇.၅ စက္ကန့်; case ၃၀ (opt + no-opt) | 
+
+**လက်ဖြင့် စစ်ပြီ (exit 0):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `hof_my.akk` (`akk <file>`) | `[2, 4, 6, 8, 10]`၊ `[2, 4]`၊ `15`၊ `[1, 4, 9]` |
+| တူညီသော ဖိုင် (`--no-opt` executable) | ထို လိုင်း ၄ လိုင်း အတိအကျ |
+| အင်္ဂလိပ် + မြန်မာ ရောစပ်၊ argument-first `… ကို ပြောင်းလဲ။` | `[2, 3, 4]`၊ `[2, 3]`၊ `6` |
+
+### check — Batch 3b: `input` / `မေးပါ။` (၂၀၂၆ ဒီဇင်ဘာ ၁၀)
+
+**နည်းလမ်း:** `input(prompt)` ကို runtime routine `rt_input` အဖြစ် ရေးသည်။
+prompt ကို newline မပါဘဲ ရေးပြီး stdin မှ တစ်ဘိုက်ချင်း ဖတ်သည်။ `\n` နှင့်
+`\r\n` ကို လိုင်းအဆုံး အဖြစ် ယူပြီး terminator ကို ရလဒ်ထဲ မထည့်ပါ။
+input ကုန်လျှင် အလွတ် စာသား ပြန်သည်။ ရလဒ်ကို `{length, bytes}` descriptor
+အဖြစ် `rt_alloc` ဖြင့် ဆောက်သည်။ Windows တွင် `GetStdHandle(-10)` နှင့်
+`ReadFile`၊ Linux တွင် `read(0, …)`။
+
+- `src/runtime/input.rs` အသစ်; `src/runtime/mod.rs` တွင် ထည့်။
+  `src/runtime/print.rs` ၏ `Platform` တွင် `read` slot နှင့် `ReadFile` import
+  ထည့်။
+- `src/backend/x86_64/mod.rs`: `Builtin::Input`၊ `builtin("input")` နှင့်
+  `learn_builtin` (argument ၁ ခု၊ စာသား → စာသား)။
+  `src/backend/x86_64/gen.rs`: `rt_input` ကို ခေါ်။
+- `src/ir/lower.rs`: `n :int = input(…)` ကဲ့သို့ ကိန်း/bool သို့ ပြောင်းသည့်
+  console input ကို E177 ဖြင့် တိတိကျကျ ငြင်းသည် — ယခင် ဝိုးတဝါး kind
+  error အစား။
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- `n :int = input(…)`၊ `r :float = input(…)`၊ `ok :bool = input(…)` ကို
+  မထောက်ပံ့သေးပါ (စာသားမှ ကိန်း/bool ဖတ်သည့် routine မရှိ)။ `str` binding
+  နှင့် `x အတွက် … ကို မေးပါ။` ကို ထောက်ပံ့သည်။
+- တစ်လိုင်း အများဆုံး ၄၀၉၆ ဘိုက်; ကျော်လျှင် ထိုနေရာတွင် ရပ်သည်။
+- Linux လမ်းကြောင်းကို ဤ host (Windows) တွင် run-test မလုပ်နိုင်ပါ —
+  compile သာ ဖြစ်သည်။
+
+**စမ်းသပ်မှု အသစ်:**
+
+- `tests/native/fixtures/input_text.akk` (eng declaration၊ `မေးပါ` no-assign၊
+  မြန်မာ assign) နှင့် `tests/native/main.rs` ၏
+  `the_input_builtin_reads_a_line_from_stdin` — opt/no-opt နှစ်မျိုး၊
+  `\r\n` stdin နှင့် input ကုန်သည့် အခြေအနေ နှစ်ခု။
+- `tests/build.rs`: `input` ငြင်းဆိုသည့် စမ်းသပ်မှု ၃ ခုကို အပြုသဘော
+  စမ်းသပ်မှု အဖြစ် ပြောင်း — build၊ run၊ stdout နှိုင်းယှဉ်။
+- `tests/parity/expectations.txt`: `eng_input` ၏ ငြင်းဆိုမှု စကားလုံးကို
+  အသစ် စာသားသို့ ပြောင်း။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၂၆.၈ စက္ကန့် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | ၃.၀ စက္ကန့် |
+| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | ၄.၁ စက္ကန့် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၄၃၄.၄ စက္ကန့်; input test အသစ် ပါဝင် |
+| `cargo test --test build` | **၃၈ အောင်၊ ၁ ကျ** | `bytecode_loop_values_match_the_interpreter` — `a break that would skip a finally` (input နှင့် မဆိုင်) |
+| `cargo test --test parity` | **မအောင် (အသစ် မဟုတ်)** | `self_field_short` fixture တွင် မှတ်တမ်း မရှိ — ယခင် ကတည်းက |
+
+**လက်ဖြင့် စစ်ပြီ:**
+
+| ပရိုဂရမ် | stdin | ရလဒ် |
+|---|---|---|
+| `name :str = input("Name: "); print(name);` | `Dara\n` | `Name: Dara` |
+| `"ask: " ကို မေးပါ။` + print | `Aung\n` | `ask: hi` (print လိုင်း) |
+| `n :int = input("n: ");` | — | E177 `console input converted to int, float or bool` |
+
+**ကျန်သည်:** Batch 4 (lambda capture, `s[i] = …`, nested write,
+`{အတု …}`), `README.md` native အပိုင်း၊ parity ၏ `self_field_short`
+မှတ်တမ်း (ယခင် ကတည်းက ကျန်)။
+
+### check — Batch 4a: lambda capture (၂၀၂၆ ဒီဇင်ဘာ ၁၀)
+
+**နည်းလမ်း:** capture ကို **ကိုယ်ပိုင် copy** အဖြစ် သိမ်းသည် — lambda တန်ဖိုး
+ဖန်တီးသည့်နေရာတွင် captured binding များ၏ တန်ဖိုးကို `{ code, captures... }`
+descriptor ထဲ ကူးထည့်ပြီး၊ routine စတင်ချိန်တွင် ၎င်းတို့ကို frame slot
+များထဲ ပြန်ဖတ်သည်။ body အတွင်း ရေးချက်သည် ထို call ၏ copy တွင်သာ ရှိသည်။
+`fn outer() { … fn inner() { … } … inner() }` ကဲ့သို့ တိုက်ရိုက် ခေါ်မှုသည်လည်း
+descriptor ကို `r11` ဖြင့် ပို့သည်။
+
+- `src/backend/x86_64/mod.rs`: capture ငြင်းဆိုမှု ဖယ်; fixpoint တွင် captured
+  binding ၏ kind ကို ပိုင်ဆိုင်သည့် frame မှ သင်ယူ; `Call` က ပြန်ပေးသော
+  function value ၏ routine set ကို caller သို့ ပို့ (ယခင် လိုအပ်ချက် ဖြစ်ခဲ့).
+- `src/backend/x86_64/gen.rs`: `load_fn` (descriptor ဆောက်ခြင်း) ခွဲထုတ်;
+  `call` နှင့် `indirect_call_with_captures` က descriptor ကို argument များ
+  တွက်ပြီးမှ `r11` သို့ ထည့် (argument တွက်ချိန်တွင် `rt_alloc` က `r11` ကို
+  ဖျက်နိုင်သဖြင့် stack slot တွင် သိမ်း); `slots()` တွင် capture slot များ
+  ကြိုတင် သတ်မှတ်။
+- `src/scope/resolver.rs`: frame တစ်ခုစီတွင် **မပြန်ကျပ်သော id** ထည့် — ယခင်
+  frame အညွှန်း ပြန်သုံးမှုကြောင့် ပြီးသွားသော function ၏ binding ကို ေနာက်
+  frame တွင် local ဟု မှားယွင်း ဖတ်ခဲ့သည် (`lambda_capture` ၏ `bump`)။
+- `src/ir/lower.rs`: သတ်မှတ်ချက် မရှိသေးသော အမည်သို့ ရေးသည့်အခါ ညာဖက်
+  တန်ဖိုးကို အမည် မတည်မီ တွက်သည် — `n = n + 1` တွင် `n` သည် အသစ်ဖန်တီးမည့်
+  slot ကို မဖတ်တော့ဘဲ မသိသော အမည် အဖြစ် ငြင်းခံရသည်။
+
+**စမ်းသပ်မှု အသစ်/ပြင်ဆင်မှု:**
+
+- `tests/native/fixtures/closure_named.akk` (direct call) နှင့်
+  `closure_lambda.akk` (copy သည် နောက် call အတွက် မပြောင်း) + `CASES` case ၂ ခု။
+- `tests/native/main.rs` ၏ ငြင်းဆိုသည့် `closure` case ကို ဖျက်၍ အထက်ပါ
+  အပြုသဘော case ၂ ခု ထည့်။
+- `tests/parity/expectations.txt`: `lambda_capture` → `E177 the run-time name "n"`
+  (အဆိုပါ ပရိုဂရမ်က မည်သည့် enclosing frame မှ မကြေညာသည့် `n` ကို ဖတ်သည်);
+  `lambda_return` → `match`; `shorthand`, `eng_loop`, `json_lib` → `match`;
+  `request_not_imported` ၏ စကားလုံး အသစ်။ `self_field_short` (fixture ရှိ၊
+  မှတ်တမ်း/golden မရှိ — ယခင် ကတည်းက) အတွက် golden ၃ ဖိုင် ဖန်တီး၍ `match`။
+- `tests/parity/golden/lambda_return.out`: တတိယ လိုင်း `6` → `10`. အကြောင်းရင်း —
+  capture ကို copy ယူသော စည်းမျဉ်း (README၊ `scope/capture.rs`) အတိုင်း
+  `add9(1)` သည် 10 ဖြစ်သည်; ဖျက်လိုက်သော interpreter က shared environment
+  ကြောင့် 6 ဟု မှတ်ထားခဲ့သည်။
+- `tests/build.rs` ၏ `bytecode_build_runs_lambdas_and_closures`: ငြင်းဆိုမှု
+  အစား build + run + stdout နှိုင်းယှဉ်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၄.၅ စက္ကန့် |
+| `cargo test --test cli` / `cli_project` | **၇ / ၁၃ အောင်** | ၉ စက္ကန့် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၄၉၂.၇ စက္ကန့်; case အသစ် ၂ ခု |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၆၅.၆ စက္ကန့်; ငြင်းဆို/မှတ်တမ်း ဟောင်း ၅ ခု ပြင် |
+| `cargo test --test build` | **၃၈ အောင်၊ ၁ ကျ** | `bytecode_loop_values_match_the_interpreter` — `a break that would skip a finally` (ဤ batch နှင့် မဆိုင်) |
+
+**လက်ဖြင့် စစ်ပြီ:**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `fn make(n){ return fn(x){ return x + n; }; }` → `step(1)` | `11` |
+| `adder(5)`၊ `adder(9)`၊ နောက် `add5(1)` | `6`, `105`, `10`, `6` (copy စည်းမျဉ်း) |
+| `n သည် 10` + `bump = fn(){ n = n + 1; return n; }` ×၂ | `11`, `11` |
+| `fn outer(start){ n သည် start; fn inner(){ n + 1 }; inner() }` | `5`, `10` |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- capture သည် တန်ဖိုး copy ဖြစ်သည်။ ဖျက်လိုက်သော interpreter ၏ shared
+  environment အပြုအမူ (တစ်ခုတည်းသော binding ကို မျှဝေ၊ write ကို ပြန်ဖျက်)
+  ကို မတူအောင် မလုပ်ပါ — ထို အပြုအမူကို `lambda_return` golden တွင် ပြင်ထားသည်။
+- မည်သည့် enclosing frame မှ မကြေညာသည့် အမည်ကို ဖတ်သော ပရိုဂရမ်
+  (`lambda_capture` ၏ `bump`) ကို `E177` ဖြင့် ငြင်းသည်။
+- captured collection ၏ element shape ကို မသယ်ပါ; element ဖတ်လျှင်
+  ယခင်အတိုင်း ငြင်းနိုင်သည်။
+
+**ကျန်သည်:** Batch 4b (`s[i] = …`), 4c (nested write), 4d (`{အတု …}`),
+`README.md` native အပိုင်း၊ `break` + `finally` (build suite ၏ ကျန် ၁ ခု)။
+(ယခု 4b/4c/4d ပြီးပါပြီ — အောက်ပါ check များ။)
+
+### check — Batch 4b: စာသားထဲ စာလုံး ရေး (`s[i] = …`) (၂၀၂၆ ဒီဇင်ဘာ ၁၁)
+
+**ဆုံးဖြတ်ချက်:** ဤ အရေးသည် ဘာသာစကား၏ စည်းမျဉ်း မဟုတ်ပါ။ `src/value/mod.rs`
+၏ `set_index` က စာသားကို **မပြောင်းလဲနိုင်** ဟု သတ်မှတ်ပြီး
+`E139 လိုင်း N တွင် စာသား၏ အက္ခရာကို ပြောင်း၍မရပါ။ စာသားအသစ်တစ်ခု ဖန်တီးပါ။`
+ဟု ပြန်သည် (`docs/COLLECTIONS.md` လိုင်း ၃၃၄ တွင်လည်း ထိုအတိုင်း)။ ထို့ကြောင့်
+native backend က ဤအရေးကို build အချိန်တွင် `E177` ဖြင့် ငြင်းမည့်အစား
+**run time တွင် တူညီသော `E139` ကို ပစ်** စေသည် — စာသား မပြောင်းလဲခြင်း
+စည်းမျဉ်းကို မဖျက်ပါ။ `E139` သည် `rt_raise_panic` မှတစ်ဆင့် catchable ဖြစ်ပြီး
+မဖမ်းလျှင် `rt_report_error` က ထို စာကြောင်းကို ရေးပြီး exit 1 ဖြစ်သည်။
+
+**ကုဒ်:**
+
+- `src/backend/x86_64/mod.rs`: `StoreIndex` ၏ `Kind::Str` arm က ငြင်းမှု ဖယ်၍
+  index ကို int အဖြစ် သင်ယူသည် (တန်ဖိုး အမျိုးအစား မစစ် — interpreter က
+  `E139` ကို အရင် ပစ်သဖြင့် တူညီသည်)။ ငြင်းသည့် unit test ကို အပြုသဘော
+  test အဖြစ် ပြောင်း။
+- `src/backend/x86_64/gen.rs`: `Kind::Str` base အတွက် `E139` စာကြောင်းကို
+  build အချိန်တွင် line နှင့် တကွ ရေးပြီး `E139` identity ဖြင့်
+  `rt_raise_panic` ကို ခေါ်သည်; binding ကို မရေး (မပြောင်းလဲရ)။
+- `src/ir/lower.rs`: `Stmt::SetIndex` နှင့် `SetIndexOp` ၏ store နောက်တွင်
+  `CheckError` ထည့် — ပစ်လိုက်သော error ကို အနီးဆုံး `catch` က ဖမ်းနိုင်ရန်။
+- `tests/native/fixtures/text_write.akk` အသစ် — `E139` ကို ဖမ်းသည့်အပိုင်း
+  (စာသား မပြောင်း) နှင့် မဖမ်းဘဲ ပြီးဆုံးသည့်အပိုင်း။ `CASES` တွင် case ၁ ခု။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၉၂.၈ စက္ကန့် |
+| `cargo test --test cli` / `cli_project` | **၇ / ၁၃ အောင်** | |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၉၄၇.၂ စက္ကန့် (အခြား suite နှင့် တစ်ပြိုင်နက် run သဖြင့် ပုံမှန်ထက် ကြာ); `text_write` opt/no-opt ပါ |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၉၃.၃ စက္ကန့် |
+
+**လက်ဖြင့် စစ်ပြီ (opt နှင့် no-opt နှစ်မျိုး):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `text_write.akk` | stdout `မြ`, `3`, `caught E139`, `မြန်မာ`, `န်`; stderr `E139 လိုင်း 18 တွင် စာသား၏ အက္ခရာကို ပြောင်း၍မရပါ။ စာသားအသစ်တစ်ခု ဖန်တီးပါ။`; exit 1 |
+| `w[0] += "x";` တစ်ကြိမ်တည်း (opt) | `plus E139` နှင့် `any E139`၊ `finally`၊ ထို့နောက် `မြ`; exit 0 (စာသား မပြောင်း) |
+
+**မှတ်ချက်:** `text_write` case က reference (`akk <file>`) နှင့် stdout နှင့် exit code
+သာ နှိုင်းယှဉ်သည်; stderr စာသားကို အထက်ပါ လက်ဖြင့် စစ်ချက်က ပြသည်။
+
+**ကျန်သည်:** Batch 4c, 4d, `README.md` native အပိုင်း, `break` + `finally`။
+
+### check — `cargo test --test build` (၂၀၂၆ ဒီဇင်ဘာ ၁၁)
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo test --test build` | **၃၈ အောင်၊ ၁ ကျ** | ၄၈.၆ စက္ကန့်; ကျသည်မှာ `bytecode_loop_values_match_the_interpreter` တစ်ခုတည်း (`a break that would skip a finally`) |
+
+## Step — Batch 4c: nested write (`g[0][1] = …`)
+
+`g[0][1] = v` ကို ယခု parser က လက်ခံပြီး (`g[0][1] = v;` နှင့် `g[0][1] သည် v ဖြစ်၏။`)
+native backend က `E177` ဖြင့် ငြင်းသည် — "a store into an element of a temporary"။
+လုပ်ရမည်မှာ: အတွင်းပိုင်း စုစည်းမှုကို ဖတ်၊ ထို **မိတ္တူ** ထဲ ရေး၊ ပြီးလျှင်
+မိတ္တူကို အပြင်ပိုင်း ဒြပ်စင်သို့ ပြန် ရေး (interpreter ၏ တန်ဖိုး သဘောတရား)။
+
+### check — Batch 4c: nested write (၂၀၂၆ ဒီဇင်ဘာ ၁၁)
+
+**ကုဒ်:**
+
+- `src/frontend/parser/stmt.rs`: `g[0][1] က v။` ကဲ့သို့ အတိုကောက် မြန်မာ
+  ပုံစံတွင် `[` အတွဲ တစ်ခုတည်းသာ ရှာခဲ့သည်။ ယခု `[` အတွဲ တိုင်းကို
+  လိုက်ပြီးမှ `က` ကို ရှာသည် (eng `g[0][1] = v;` နှင့် `သည်` ပုံစံတို့ ရှိပြီးသား)။
+- `src/ir/lower.rs`: `index_path` (base/index ကို တစ်ကြိမ် တွက်၊ အတွင်းပိုင်း
+  လမ်းကြောင်းကို စုစည်း) နှင့် `write_through` (အတွင်းဆုံးမှ ရေး၊ မိတ္တူကို
+  အပြင်သို့ တစ်ဆင့်ချင်း ပြန် ရေး) အသစ်။ `SetIndex` နှင့် `SetIndexOp`
+  နှစ်ခုလုံး ထို လမ်းကြောင်းကို သုံးသည်။
+- `src/backend/x86_64/mod.rs`: `StoreIndex` ၏ base ကို temporary ဖြစ်လျှင်လည်း
+  လက်ခံ (ထို temp သည် nested write ၏ အတွင်းပိုင်း မိတ္တူ); `E139` ကို temp
+  base အတွက်ပါ မှတ်။
+- `src/backend/x86_64/gen.rs`: store ၏ ရလဒ်ကို variable slot အစား base operand
+  (var သို့ temp) သို့ ရေး။
+- `tests/native/fixtures/nested_write.akk` အသစ် + `CASES` case ၁ ခု။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၉၉.၈ စက္ကန့် |
+| `cargo test --test cli` / `cli_project` | **၇ / ၁၃ အောင်** | |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၈၀၆.၀ စက္ကန့်; `nested_write` opt/no-opt |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၈၉.၂ စက္ကန့် |
+
+**လက်ဖြင့် စစ်ပြီ (exit 0၊ ၇ လိုင်း အတိအကျ):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `g[0][1] က 9။` (၂ အလွှာ) | `[[1, 9], [3, 4]]` |
+| `h[1][0][1] သည် 8 ဖြစ်၏။` (၃ အလွှာ) | `[[[1, 2]], [[3, 8]]]` |
+| `ys မှာ g`၊ `ys[0][0] က 99။` | `g` = `[[1, 9], [3, 4]]` (မပြောင်း)၊ `ys` = `[[99, 9], [3, 4]]` |
+| dict ထဲ စာရင်း `d["a"][0] က 7။` | `{"a": [7, 2]}` |
+| `n[1][1] += 5;` | `[[1, 2], [3, 9]]` |
+| tuple ထဲ စာရင်း `t[0][0] က 5။` | `([5], [2])` |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- nested write တွင် အလွှာ တစ်ခုစီ၏ အပြင်ဘက် စုစည်းမှုကို ရေးရန် ပြန် ဖတ်သဖြင့်
+  ထို အပြင်ဘက် စုစည်းမှု၏ index စာသားတွင် side effect ရှိလျှင် (ဥပမာ
+  `g[f()][1] = v`) ၂ ကြိမ် တွက်နိုင်သည်။ **ယခု ပြင်ပြီ** — အောက်ပါ
+  "index တစ်ခုစီ တစ်ကြိမ်သာ တွက်" check ကို ကြည့်ပါ။
+- `grid[row, column] = v` ကဲ့သို့ index တစ်ခုတည်းအတွင်း ကော်မာ ပုံစံကို
+  မထောက်ပံ့ပါ (ယခင်အတိုင်း)။
+
+**ကျန်သည်:** Batch 4d (အောက်တွင် ပြီး), `README.md` native အပိုင်း, `break` + `finally`။
+
+### check — nested write: index တစ်ခုစီ တစ်ကြိမ်သာ တွက် (၂၀၂၆ ဒီဇင်ဘာ ၁၁)
+
+**ပြဿနာ:** `g[f()][1] = v` တွင် `f()` ကို ၂ ကြိမ် တွက်ခဲ့သည် — တစ်ကြိမ်
+`index_path` ၏ `operand(target)` တွင်၊ နောက်တစ်ကြိမ် မိတ္တူကို ပြန် ရေးရန်
+အပြင်ဘက် index ကို ပြန် ဖတ်သောအခါ။
+
+**check ရမည့် အချက်:**
+
+- `g[f()][1] = v`၊ `h[f()][0][1] = v` နှင့် `+=` ပုံစံတွင် index တစ်ခုစီ၏
+  side effect (function ခေါ်ခြင်း) သည် **တစ်ကြိမ်သာ** ဖြစ်ရမည်။
+- မည်သည့် index တွင်မှ side effect မရှိလျှင် ရလဒ် မပြောင်းရ (Batch 4c ၏
+  လက်ဖြင့် စစ်ချက် ၇ လိုင်း အတိုင်း)။
+- `grid[row, column]` ကော်မာ ပုံစံ မထောက်ပံ့ခြင်း မပြောင်းရ။
+
+**ကုဒ်:**
+
+- `src/ir/lower.rs` ၏ `index_path`: target ၏ လမ်းကြောင်းကို အရင် စုစည်း၊
+  အတွင်းဆုံး စုစည်းမှုကို တစ်ကြိမ် တွက်၊ အလွှာ တစ်ခုစီ၏ index ကို တစ်ကြိမ်
+  တွက်ပြီး ဒြပ်စင်ကို ဖတ်၊ ထို operand များကို မိတ္တူ ပြန် ရေးရန် ပြန်သုံး။
+  (`operand(target)` ဖြင့် target တစ်ခုလုံး ပြန် တွက်ခြင်း ဖယ်။)
+- `tests/native/fixtures/nested_write.akk` တွင် `pick()` (print လုပ်ပြီး 0 ပြန်)
+  ဖြင့် ၂ အလွှာ၊ `+=` နှင့် ၃ အလွှာ စမ်းသပ်မှု ထည့်; `CASES` ၏ `nested_write`
+  မျှော်လင့်ချက် ၇ လိုင်းကို ၁၃ လိုင်း ဖြည့်။
+- `README.md` native အပိုင်းတွင် "Each index is evaluated once" စာကြောင်း ထည့်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၃.၇ စက္ကန့် |
+| `cargo test --test cli` / `cli_project` | **၇ / ၁၃ အောင်** | |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၇၃၄.၈ စက္ကန့် (ပထမ run တွင် ၂၉/၁ — မျှော်လင့်ချက် မဖြည့်ရသေး; ဖြည့်ပြီး ပြန် run) |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၈၁.၄ စက္ကန့် |
+
+**လက်ဖြင့် စစ်ပြီ (`akk tests/native/fixtures/nested_write.akk`, exit 0):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `p[pick()][1] က 9။` | `pick` တစ်ကြိမ်၊ `[[1, 9], [3, 4]]` |
+| `q[pick()][1] += 5;` | `pick` တစ်ကြိမ်၊ `[[1, 7], [3, 4]]` |
+| `r[pick()][0][1] က 8။` | `pick` တစ်ကြိမ်၊ `[[[1, 8]], [[3, 4]]]` |
+| Batch 4c ၏ ကျန် ၇ လိုင်း | အတူတူ (မပြောင်း) |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** `grid[row, column] = v` ကော်မာ ပုံစံ မထောက်ပံ့ခြင်း
+မပြောင်း။ Linux တွင် မ run ရသေး — Windows native suite သာ။
+
+**ကျန်သည်:** Batch 4d, `README.md` native အပိုင်း (အခြား ငြင်းဆိုမှုများ),
+`break` + `finally`။
+
+### check — Batch 4d: `{အတု <field>}` (constructor အတွင်း field အစားထိုး) (၂၀၂၆ ဒီဇင်ဘာ ၁၁)
+
+**check ရမည့် အချက်:**
+
+- ပုံသေ (class) constructor အတွင်း `"{အတု x}"` ကဲ့သို့ စာသားထဲ ထည့်လျှင်
+  ထို object ၏ field တန်ဖိုးကို ပြရမည် (int၊ float၊ str၊ bool၊ null၊ Object၊
+  စုစည်းမှု အားလုံး — value model ၏ `display` အတိုင်း)။
+- field မရှိသေးလျှင် run time တွင် value model ၏ `E059` ကို စာသားရှိသည့်
+  လိုင်းနှင့် တကွ ပစ်ရမည်; `E059 ကို ဖမ်းပါ။` က ဖမ်းနိုင်ရမည်။
+- constructor မဟုတ်သည့်နေရာတွင် `{အတု x}` ကို `E177` ဖြင့် ဆက်ငြင်းရမည်
+  (value model ၏ `E060` ကို မတုပပါ — ကန့်သတ်ချက်အဖြစ် မှတ်)။
+- field အမည် အလွတ် (`{အတု }`) ကို ဆက်ငြင်းရမည်။
+
+**ကုဒ်:**
+
+- `src/frontend/ast/expr.rs` နှင့် `parser/expr.rs`: `StrLit` တွင် စာသား၏
+  လိုင်းကို သယ်သည် (`E059` စာကြောင်း လိုင်းမှန်ရန်)။
+- `src/ir/hir.rs` + `lower.rs` + `dump.rs`: `HirExpr::SelfField` အသစ်;
+  `text_literal` က `{အတု <field>}` ကို `ToStr(SelfField)` အဖြစ် ဖျော့ချသည်।
+  `{အတု}` (field အမည် မပါ) က ကိုယ်ပိုင် hidden binding သို့ မရောက်ရန်
+  အရင် စစ်သည်။
+- `src/ir/mir.rs` + `gen.rs`: `MirInst::Field` တွင် `missing: Option<String>`
+  ထည့်; `Some` ဖြစ်လျှင် `rt_obj_get_self` ကို `r8` = စာကြောင်းနှင့် ခေါ်။
+  `gen` ၏ `dest_of`/`operands_of` တွင် `Field` နှင့် `ToStr` ကို ထည့်
+  (မပါလျှင် temp slot မရ၍ compiler panic ဖြစ်သည်)။
+- `src/runtime/object.rs`: `rt_obj_get_self` — field မရှိလျှင် `E059` ကို
+  ပစ် (`rt_obj_get` ၏ E082 အစား); `identity_059` intern။
+- `src/runtime/collections.rs`: `rt_str_dynamic` (tag/word → display text)
+  — dynamic တန်ဖိုးကို `str` လုပ်ရန် `rt_join_repr` ကို ပြန်သုံး။
+- `src/backend/x86_64/mod.rs`: `ToStr` တွင် `Dynamic` လက်ခံ; `E059` ကို
+  `raised` ထဲ ထည့် (`missing` ရှိသည့် `Field` ရှိလျှင်)။
+- `src/value/mod.rs`: `self_field_missing_err` helper — `E059` စာကြောင်းကို
+  တစ်နေရာတည်း ရေးပြီး `self_field_lookup` နှင့် lowering နှစ်ခုလုံး သုံးသည်။
+- `tests/native/fixtures/self_field_text.akk` အသစ် + `CASES` case ၁ ခု။
+- `README.md`: ငြင်းသည့် စာရင်းမှ ဖယ်၍ အပြုသဘော ဖော်ပြချက် ပြင်သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၁၁၄.၀ စက္ကန့် |
+| `cargo test --test cli` / `cli_project` | **၇ / ၁၃ အောင်** | |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၁၂၄၄.၇ စက္ကန့်; `self_field_text` opt/no-opt ပါ |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၇၅.၆ စက္ကန့် |
+
+**လက်ဖြင့် စစ်ပြီ (`akk tests/native/fixtures/self_field_text.akk`):**
+
+| ပရိုဂရမ် | ရလဒ် |
+|---|---|
+| `"အမှတ် = ({အတု x}, {အတု y})"` | `အမှတ် = (3, 4)` |
+| int/float/str/bool/list | `n=7 f=2.5 s=မြန်မာ b=True l=[1, 2]` |
+| field မရှိသေး၊ ဖမ်းသည် | `caught E059`၊ ထို့နောက် ဆက်လက် run |
+| field မရှိသေး၊ မဖမ်း | stderr `E059 လိုင်း 43 တွင် စာသား ထဲက "{အတု gone}" ၌ "gone" ဆိုသော အကွက် ကို ရှာမတွေ့ပါ။`; exit 1 |
+| constructor မ ဟုတ်သည့်နေရာ | `E177 … a \`{အတု …}\` self-field placeholder outside a constructor …` |
+| `{အတု}` (အမည် မပါ) | `E177 … a \`{အတု}\` placeholder with no field name …` |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- constructor မဟုတ်သည့်နေရာ (`E060`) နှင့် field အမည် အလွတ်တို့ကို
+  run time `E059`/`E060` အစား build အချိန် `E177` ဖြင့် ငြင်းသည်။
+  ပြင်ဆင်မီ `{အတု}` သည် hidden binding ကို ဖတ်ပြီး object repr ကို ပြသည်;
+  ယခု ငြင်းသည်။
+- constructor မဟုတ်သော class method တွင်လည်း `class_self` မရှိသဖြင့်
+  `E177` ငြင်းသည်။
+- `str` သည် ယခု dynamic တန်ဖိုးကို run time tag အလိုက် ပြသည် (ဤ feature
+  အတွက် လိုအပ်)။ ထို့ကြောင့် `{x}` သည် မိမိ kind ကို build အချိန်တွင်
+  မသိသော `x` အတွက်လည်း compile ဖြစ်သည် — `display` အတိုင်း မှန်သည်။
+- Linux တွင် မ run ရသေး — Windows native suite သာ။
+
+**ကျန်သည်:** `README.md` native အပိုင်း (အခြား ငြင်းဆိုမှုများ), `break` + `finally`။
+
+### check — `break`/`continue`/`return` နှင့် `finally` (၂၀၂၆ ဒီဇင်ဘာ ၁၂)
+
+**ရည်ရွယ်:** `finally` ကို မကျော်ဘဲ `break`, `continue`, `return` လုပ်နိုင်ရန်။
+`E176 … a break that would skip a finally` ငြင်းဆိုမှုကို ဖယ်ရန်။
+
+**စစ်မည့်အချက်:**
+
+1. `cargo test --test build` — `bytecode_loop_values_match_the_interpreter` အပါ
+   ၃၉ အောင်၊ ၀ ကျ။ ထို test သည် ယခု `assert_refused` အစား run ပြီး stdout
+   `start / 30 / body / fin / 7 / 104 / 5 / end` ကို စစ်သည်။
+2. fixture အသစ် `tests/native/fixtures/break_finally.akk` + `CASES` case ၁ ခု —
+   `break` (loop-as-value), `continue`, `return`, nested `finally` ၂ လွှာ။
+   native suite တွင် opt/no-opt ၂ ကြိမ် အောင်; stdout သည် interpreter နှင့် တူ။
+3. လက်ဖြင့်: တူညီသော ပရိုဂရမ်ကို `akk <file>` နှင့် `akk run <file>` ဖြင့်
+   run၍ stdout နှိုင်းယှဉ်။
+4. `cargo test --test cli` / `--test cli_project` / unit များ မကျ။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/ir/hir.rs`: `HirStmt`, `HirArm`, `HirBranch`, `HirExpr` တွင် `Clone`
+  ထည့် — `finally` body ကို escape လမ်းကြောင်းတစ်ခုစီအတွက် ပြန် lower ရန်။
+- `src/ir/lower.rs`: `Ctx::finally_depth: usize` ကို
+  `finallys: Vec<Vec<HirStmt>>` ဖြင့် အစားထိုး (innermost last)။
+  `leave_through(builder, ctx, target_depth, finish)` အသစ်သည် ထို chain မှ
+  `target_depth` အထိ body များကို အတွင်းမှ အပြင်သို့ အစဉ်လိုက် ပြန် lower ပြီး
+  နောက်ဆုံး `Goto` သို့မဟုတ် `Return` ဖြင့် ပိတ်သည်။ `break`/`continue`/`return`
+  သုံးခုလုံး ထို helper ကို ခေါ်သည်။ body တစ်ခု စဉ်နေစဉ် ၎င်း၏ အပြင်ဘက်
+  chain ကိုသာ ကျန်ထား၍ အတွင်းမှ ထပ်ထွက်လျှင်လည်း မကျော်စေ။
+- `README.md`: “a `break`, `continue` or `return` … is refused with `E177`”
+  ကို “runs the block first” ဖြင့် အစားထိုး။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၀.၃ စက္ကန့် |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၇၃.၇ စက္ကန့်; `bytecode_loop_values_match_the_interpreter` ယခု run ပြီး stdout စစ် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၅၄၆.၂ စက္ကန့်; `break_finally` opt/no-opt ပါ |
+| `cargo test --test cli` / `cli_project` | **၇ / ၁၃ အောင်** | ၈.၃ / ၁၃.၉ စက္ကန့် |
+| လက်ဖြင့် native vs interpreter | အောင် | stdout လုံးဝ တူ: `start body fin 7 1 cfin cfin cfin 30 inner outer 42 end` |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- `finally` body ကို ထွက်သည့် လမ်းကြောင်းတစ်ခုစီအတွက် ပြန် lower သည်။
+  ထို့ကြောင့် `finally` ကြီးတစ်ခုနှင့် ထွက်သည့် နေရာ များလျှင် code size
+  တိုးသည် (မှန်ကန်မှု မထိခိုက်)။
+- `finally` body ထဲမှ ထပ်ထွက်လျှင် အတွင်းမှ အပြင်သို့ အစဉ်လိုက် ထပ်
+  lower သည်; သို့သော် `finally` body ထဲမှ `raise` သည် ထို try ၏ dispatch သို့
+  ပြန်သွားသည် — interpreter နှင့် တူသည်ဟု သီးခြား မ စမ်းရသေး။
+- Linux တွင် မ run ရသေး — Windows native suite သာ။

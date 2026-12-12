@@ -1,0 +1,9 @@
+# A lambda reads a top-level binding: the value is copied when the lambda value
+# is made, so a write inside the body stays local to that call and the second
+# call reads the same copy again.
+n သည် 10 ဖြစ်၏။
+bump = fn() { n = n + 1; return n; };
+print(bump());
+print(bump());
+add = fn(x) { x + n };
+print(add(5));

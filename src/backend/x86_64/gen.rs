@@ -505,6 +505,11 @@ fn slots(function: &MirFn) -> Slots {
     for param in &function.params {
         used_vars.insert(*param);
     }
+    // A captured binding has a frame slot in this routine too, because the
+    // prologue copies the value it closed over into it.
+    for var in &function.captures {
+        used_vars.insert(*var);
+    }
     for block in &function.blocks {
         for instruction in &block.insts {
             if let Some(dest) = dest_of(instruction) {
@@ -590,6 +595,7 @@ fn dest_of(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Set { dest, .. }
         | MirInst::Dict { dest, .. }
         | MirInst::Index { dest, .. }
+        | MirInst::Field { dest, .. }
         | MirInst::Len { dest, .. }
         | MirInst::Items { dest, .. }
         | MirInst::LibCall { dest, .. }
@@ -616,7 +622,9 @@ fn operands_of(instruction: &MirInst) -> Vec<&Operand> {
         MirInst::Index { base, indices, .. } => {
             std::iter::once(base).chain(indices.iter()).collect()
         }
-        MirInst::Len { value, .. } | MirInst::Items { value, .. } => vec![value],
+        MirInst::Len { value, .. } | MirInst::Items { value, .. } | MirInst::ToStr { value, .. } => {
+            vec![value]
+        }
         MirInst::Destructure { value, .. } => vec![value],
         MirInst::StoreIndex {
             base,
@@ -783,27 +791,32 @@ impl Gen {
             // A function value is the routine's own address; a routine that
             // captures is a descriptor `{ code, captures... }` built here, so
             // each creation copies the values it closes over.
-            Operand::Fn(index) => {
-                let captures = self.fn_captures.get(*index).cloned().unwrap_or_default();
-                if captures.is_empty() {
-                    code.lea_label(RAX, &function_label(*index));
-                } else {
-                    code.mov_imm32(RDI, 8 * (1 + captures.len() as i32));
-                    code.call("rt_alloc");
-                    code.mov_rr(R11, RAX);
-                    code.lea_label(RAX, &function_label(*index));
-                    code.store_ptr_disp32(R11, 0, RAX);
-                    for (position, var) in captures.iter().enumerate() {
-                        if let Some(slot) = self.var_slots.get(var) {
-                            code.load(RAX, *slot);
-                            code.store_ptr_disp32(R11, 8 + 8 * position as i32, RAX);
-                        }
-                    }
-                    code.mov_rr(RAX, R11);
-                }
-            }
+            Operand::Fn(index) => self.load_fn(code, data, *index),
             Operand::Name(_) => {}
         }
+    }
+
+    /// A function value in `rax`: the routine's own address, or a descriptor
+    /// `{ code, captures... }` for a routine that closes over bindings. The
+    /// captured values are copied from this frame where the value is made.
+    fn load_fn(&self, code: &mut Code, data: &mut Data, index: usize) {
+        let captures = self.fn_captures.get(index).cloned().unwrap_or_default();
+        if captures.is_empty() {
+            code.lea_label(RAX, &function_label(index));
+            return;
+        }
+        code.mov_imm32(RDI, 8 * (1 + captures.len() as i32));
+        code.call("rt_alloc");
+        code.mov_rr(R11, RAX);
+        code.lea_label(RAX, &function_label(index));
+        code.store_ptr_disp32(R11, 0, RAX);
+        for (position, var) in captures.iter().enumerate() {
+            if let Some(slot) = self.var_slots.get(var) {
+                code.load(RAX, *slot);
+                code.store_ptr_disp32(R11, 8 + 8 * position as i32, RAX);
+            }
+        }
+        code.mov_rr(RAX, R11);
     }
 
     /// The element kind of a collection operand, when the analyzer settled
@@ -1295,6 +1308,36 @@ impl Gen {
                 code.setcc(cc);
                 self.store(code, &Operand::Temp(*dest));
             }
+            // `<value> သည် <type>`: a settled value's kind decides the answer
+            // here, and a dynamic value's tag (the first word of its pair)
+            // decides it at run time.
+            MirInst::IsType { dest, value, ty } => {
+                let expected = match ty {
+                    crate::types::Type::Int | crate::types::Type::Uint => Kind::Int,
+                    crate::types::Type::Float => Kind::Float,
+                    crate::types::Type::Bool => Kind::Bool,
+                    crate::types::Type::Str => Kind::Str,
+                    other => {
+                        return Err(unsupported(&format!(
+                            "the type test \"{}\"",
+                            other.name_en()
+                        )))
+                    }
+                };
+                match self.kind(value)? {
+                    Kind::Dynamic => {
+                        self.load(code, data, value);
+                        code.load_ptr_disp32(RAX, RAX, 0);
+                        code.cmp_imm32(RAX, expected.tag() as i32);
+                        code.setcc(CC_E);
+                    }
+                    kind => {
+                        let answer = i32::from(kind == expected);
+                        code.mov_imm32(RAX, answer);
+                    }
+                }
+                self.store(code, &Operand::Temp(*dest));
+            }
             MirInst::Not { dest, value } => {
                 self.load(code, data, value);
                 code.mov_imm32(RCX, 1);
@@ -1386,13 +1429,14 @@ impl Gen {
                 self.load(code, data, callee);
                 if shape.captures > 0 {
                     // A capturing routine's value is a descriptor: `r11` holds
-                    // it for the prologue and `[r11]` is the code.
-                    code.mov_rr(R11, RAX);
-                    code.load_ptr(R10, RAX);
+                    // it for the prologue and `[r11]` is the code. The
+                    // descriptor is saved while the arguments are evaluated,
+                    // because they may clobber `r11` themselves.
+                    self.indirect_call_with_captures(code, data, args);
                 } else {
                     code.mov_rr(R10, RAX);
+                    self.indirect_call(code, data, args);
                 }
-                self.indirect_call(code, data, args);
                 self.store(code, &Operand::Temp(*dest));
             }
             // A zero divisor: the interpreter's arithmetic code, chosen by the
@@ -1569,6 +1613,7 @@ impl Gen {
                 base,
                 field,
                 line,
+                missing,
             } => {
                 let name = data.intern(field);
                 match self.kind(base)? {
@@ -1595,7 +1640,17 @@ impl Gen {
                 }
                 code.mov_data_address(RCX, name);
                 code.mov_imm32(RDX, *line as i32);
-                code.call("rt_obj_get");
+                match missing {
+                    // `{အတု <field>}`: a field that is not set yet raises the
+                    // value model's `E059`, whose sentence was built at compile
+                    // time with the literal's line. `r8` carries it.
+                    Some(message) => {
+                        let sentence = data.intern(message);
+                        code.mov_data_address(R8, sentence);
+                        code.call("rt_obj_get_self");
+                    }
+                    None => code.call("rt_obj_get"),
+                }
                 // A field whose kind is settled is that value, not the pair it
                 // arrived as: take its word. A dynamic field keeps the pair, so
                 // its tag travels with it.
@@ -2217,16 +2272,11 @@ impl Gen {
                 line,
             } => {
                 let base_kind = self.kind(base)?;
-                // The write replaces the binding's descriptor with a copy
-                // carrying the change, which is the interpreter's value
-                // semantics: a second binding of the same collection keeps its
-                // own contents. That needs a variable to write the copy back
-                // into; the analyzer refused anything else.
-                let Operand::Var(var) = base else {
-                    return Err(unsupported(
-                        "a store into an element of a temporary (the collection has to be held in a variable)",
-                    ));
-                };
+                // The write replaces the base's descriptor with a copy carrying
+                // the change, which is the interpreter's value semantics: a
+                // second binding of the same collection keeps its own contents.
+                // The base is a variable, or the temporary that holds the inner
+                // collection of a nested write.
                 let index = indices
                     .first()
                     .ok_or_else(|| unsupported("an index with no part"))?;
@@ -2242,15 +2292,30 @@ impl Gen {
                 code.mov_imm32(RDI, value_kind.tag() as i32);
                 code.mov_imm32(R8, *line as i32);
                 code.mov_rr(RAX, R11);
+                // Text is immutable (`src/value/mod.rs` `set_index`): the
+                // statement compiles and raises the interpreter's `E139` with
+                // its own line. The sentence is built here, because the line is
+                // known at build time, and the identity is the code a clause
+                // matches. The binding is left as it was, so a caught write
+                // keeps the old text.
+                if base_kind == Kind::Str {
+                    let message = data.intern(&format!(
+                        "E139 လိုင်း {line} တွင် စာသား၏ အက္ခရာကို ပြောင်း၍မရပါ။ စာသားအသစ်တစ်ခု ဖန်တီးပါ။"
+                    ));
+                    let identity = data.intern("E139");
+                    code.mov_data_address(RAX, message);
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_raise_panic");
+                    return Ok(());
+                }
                 match base_kind {
                     Kind::List | Kind::Tuple => code.call("rt_store_seq"),
                     Kind::Set => code.call("rt_store_set"),
                     Kind::Dict => code.call("rt_store_dict"),
                     other => return Err(unsupported(&format!("a store into a {}", other.name()))),
                 }
-                // The copy is now what the name holds.
-                let slot = self.var_slots[var];
-                code.store(slot, RAX);
+                // The copy is now what the base holds.
+                self.store(code, base);
             }
             MirInst::Items { dest, value } => {
                 // What a `for` loop walks has to be a sequence `Len`/`Index`
@@ -2294,6 +2359,31 @@ impl Gen {
     }
 
     /// The argument marshalling of `call`, ending in `call r10`.
+    /// Call the routine whose descriptor is in `rax` (a capturing value): the
+    /// descriptor goes to `r11` for the prologue, and the code word to `r10`.
+    fn indirect_call_with_captures(
+        &mut self,
+        code: &mut Code,
+        data: &mut Data,
+        args: &[Operand],
+    ) {
+        let arg_area = (((args.len() as u32) * 8 + 15) / 16) * 16;
+        let area = arg_area + 16;
+        code.sub_rsp(area);
+        code.store_rsp(arg_area as u8, RAX);
+        for (position, arg) in args.iter().enumerate() {
+            self.load(code, data, arg);
+            code.store_rsp((position * 8) as u8, RAX);
+        }
+        for (position, _) in args.iter().enumerate() {
+            code.load_rsp(ARGS[position], (position * 8) as u8);
+        }
+        code.load_rsp(R11, arg_area as u8);
+        code.load_ptr(R10, R11);
+        code.add_rsp(area);
+        code.call_reg(R10);
+    }
+
     fn indirect_call(&mut self, code: &mut Code, data: &mut Data, args: &[Operand]) {
         let area = (((args.len() as u32) * 8 + 15) / 16) * 16;
         if area > 0 {
@@ -2452,10 +2542,22 @@ impl Gen {
     /// scratch area, load them into the argument registers, and call.
     fn call(&mut self, code: &mut Code, data: &mut Data, index: usize, args: &[Operand]) {
         // The scratch area is a multiple of 16 so a call made while an earlier
-        // argument is being evaluated still sees an aligned stack.
-        let area = (((args.len() as u32) * 8 + 15) / 16) * 16;
+        // argument is being evaluated still sees an aligned stack. A capturing
+        // routine also needs one more slot: the descriptor is made first and
+        // kept there while the arguments are evaluated, because that may call
+        // `rt_alloc` and clobber `r11`.
+        let capturing = self
+            .fn_captures
+            .get(index)
+            .map_or(false, |list| !list.is_empty());
+        let arg_area = (((args.len() as u32) * 8 + 15) / 16) * 16;
+        let area = arg_area + if capturing { 16 } else { 0 };
         if area > 0 {
             code.sub_rsp(area);
+        }
+        if capturing {
+            self.load_fn(code, data, index);
+            code.store_rsp(arg_area as u8, RAX);
         }
         for (position, arg) in args.iter().enumerate() {
             self.load(code, data, arg);
@@ -2463,6 +2565,9 @@ impl Gen {
         }
         for (position, _) in args.iter().enumerate() {
             code.load_rsp(ARGS[position], (position * 8) as u8);
+        }
+        if capturing {
+            code.load_rsp(R11, arg_area as u8);
         }
         if area > 0 {
             code.add_rsp(area);
@@ -2485,6 +2590,15 @@ impl Gen {
             Kind::Null => {
                 let text = data.intern("null");
                 code.mov_data_address(RAX, text);
+            }
+            // A value whose kind is only known at run time carries its tag
+            // beside its word: the runtime spells whatever that tag names,
+            // exactly as `display` does (`rt_join_repr`'s mode 0).
+            Kind::Dynamic => {
+                code.mov_rr(R11, RAX);
+                code.load_ptr_disp32(RDI, R11, 0);
+                code.load_ptr_disp32(RAX, R11, 8);
+                code.call("rt_str_dynamic");
             }
             // `str(object)` and `{object}` interpolation are the object's
             // `repr`, the same text `print` writes.
@@ -2653,6 +2767,16 @@ impl Gen {
                     .first()
                     .ok_or_else(|| unsupported("`str` with no argument"))?;
                 self.to_str(code, data, arg)?;
+            }
+            // `input(prompt)`: the prompt's descriptor in `rdi`, the answer's
+            // descriptor back in `rax`.
+            Builtin::Input => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| unsupported("`input` with no argument"))?;
+                self.load(code, data, arg);
+                code.mov_rr(RDI, RAX);
+                code.call("rt_input");
             }
             // `keys(d)`: the runtime already builds exactly that list for a
             // `for` loop over a dict, so the builtin is that call.

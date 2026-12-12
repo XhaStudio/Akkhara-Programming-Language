@@ -1984,11 +1984,24 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
     }
 
     // --- Short index assignment: `xs[i] က <value>။` ---
-    // The short declaration's `က` spelling, for a collection element.
+    // The short declaration's `က` spelling, for a collection element. A nested
+    // target (`g[0][1] က <value>။`) has one bracket group per level, so every
+    // group is walked before the particle is looked for.
     if matches!(body.first().map(|t| &t.tok), Some(Tok::Ident(_)))
         && matches!(body.get(1).map(|t| &t.tok), Some(Tok::LBracket))
     {
-        if let Ok(close) = find_close(&body, 1, line) {
+        let mut close = None;
+        let mut next = 1;
+        while matches!(body.get(next).map(|t| &t.tok), Some(Tok::LBracket)) {
+            match find_close(&body, next, line) {
+                Ok(at) => {
+                    close = Some(at);
+                    next = at + 1;
+                }
+                Err(_) => break,
+            }
+        }
+        if let Some(close) = close {
             if close + 2 < body.len() && ident_eq(&body[close + 1].tok, KW_DECL) {
                 if !end_present {
                     return Err(missing_period_err(line));

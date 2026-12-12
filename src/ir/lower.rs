@@ -12,7 +12,7 @@
 use super::builder::Builder;
 use super::hir::*;
 use super::mir::*;
-use crate::frontend::ast::{CondAtom, CondChain, Expr, ForSource, LogicalOp, Stmt};
+use crate::frontend::ast::{CondAtom, CondChain, Expr, ForSource, LogicalOp, Stmt, WaitUnit};
 use crate::scope::resolver::Resolver;
 use crate::scope::symbol::{SymbolKind, VarId};
 use crate::types::Type;
@@ -73,6 +73,20 @@ struct Lower {
     compiled_methods: std::collections::HashSet<(String, String)>,
     classes: std::collections::HashMap<String, Stmt>,
     compiled_classes: std::collections::HashSet<String>,
+    /// `<fn> အဖြစ် <alias>`: every alias a program registers, so a call to an
+    /// alias reaches the function it names. Registered before bodies are
+    /// lowered, so an alias written later still applies to an earlier call.
+    aliases: std::collections::HashMap<String, String>,
+    /// The aliases this program may use: those whose original names a
+    /// function or a class it defines. An alias of anything else stays a
+    /// refusal, as it was.
+    accepted_aliases: std::collections::HashSet<String>,
+    /// Every function name the program writes, whether or not its definition
+    /// has been lowered yet. The builtin `map`/`filter`/`reduce` bodies are
+    /// only added for a name the program does not define itself.
+    user_fns: std::collections::HashSet<String>,
+    /// The builtin higher-order bodies already added to `functions`.
+    builtin_fns: std::collections::HashSet<String>,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -89,7 +103,23 @@ impl Lower {
             compiled_methods: std::collections::HashSet::new(),
             classes: std::collections::HashMap::new(),
             compiled_classes: std::collections::HashSet::new(),
+            aliases: std::collections::HashMap::new(),
+            accepted_aliases: std::collections::HashSet::new(),
+            user_fns: std::collections::HashSet::new(),
+            builtin_fns: std::collections::HashSet::new(),
         }
+    }
+
+    /// The function an alias finally names, following a chain of aliases.
+    fn resolve_alias(&self, name: &str) -> String {
+        let mut current = name.to_string();
+        for _ in 0..8 {
+            match self.aliases.get(&current) {
+                Some(next) if next != &current => current = next.clone(),
+                _ => break,
+            }
+        }
+        current
     }
 
     fn stmts(&mut self, list: &[Stmt]) -> Vec<HirStmt> {
@@ -109,8 +139,37 @@ impl Lower {
                 }
             }
         }
+        // A function alias is accepted only when its original names a
+        // function or a class this program defines (or one a script library
+        // already lowered). An alias of a library name stays a refusal.
+        let mut defined: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for stmt in list {
+            match stmt {
+                Stmt::FuncDef { name, .. } | Stmt::ClassDef { name, .. } => {
+                    defined.insert(name.as_str());
+                    if matches!(stmt, Stmt::FuncDef { .. }) {
+                        self.user_fns.insert(name.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let known: Vec<String> = self.functions.iter().map(|f| f.name.clone()).collect();
         let mut out = Vec::with_capacity(list.len());
         for stmt in list {
+            if let Stmt::FuncAlias {
+                original, aliases, ..
+            } = stmt
+            {
+                if defined.contains(original.as_str())
+                    || known.iter().any(|name| name == original)
+                {
+                    for alias in aliases {
+                        self.aliases.insert(alias.clone(), original.clone());
+                        self.accepted_aliases.insert(alias.clone());
+                    }
+                }
+            }
             self.stmt(stmt, &mut out);
         }
         out
@@ -224,6 +283,17 @@ impl Lower {
                         ty: None,
                         op: Some(*op),
                         value: self.expr(amount),
+                        line: *line,
+                    });
+                }
+                Expr::Index(base, indices) => {
+                    let target = self.expr(base);
+                    let indices = self.exprs(indices);
+                    out.push(HirStmt::SetIndexOp {
+                        target,
+                        indices,
+                        op: *op,
+                        amount: self.expr(amount),
                         line: *line,
                     });
                 }
@@ -398,14 +468,24 @@ impl Lower {
                     line: *line,
                 });
             }
+            // The aliases themselves were registered by `stmts`, so the
+            // statement has no run-time effect -- unless the alias names
+            // something this program does not define, which stays refused.
             Stmt::FuncAlias {
                 original,
                 aliases,
                 line,
-            } => out.push(opaque(
-                &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
-                *line,
-            )),
+            } => {
+                if !aliases
+                    .iter()
+                    .all(|alias| self.accepted_aliases.contains(alias))
+                {
+                    out.push(opaque(
+                        &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
+                        *line,
+                    ));
+                }
+            }
             // Constructors are lowered only when referenced. A class used as
             // a method namespace need not have a callable constructor.
             Stmt::ClassDef { .. } => {}
@@ -464,11 +544,63 @@ impl Lower {
                 libs: libs.clone(),
                 line: *line,
             }),
-            Stmt::Wait { .. } => out.push(HirStmt::Opaque {
-                what: "wait".to_string(),
-                line: 0,
-            }),
-            Stmt::HttpSend { line, .. } => out.push(opaque("an HTTP send", *line)),
+            // `<n>[s/m/h] ကို စောင့်ပါ။` is the `အချိန်` library's `စောင့်`:
+            // the unit is folded into the amount, and the import is added so
+            // the call resolves even though the statement names no library.
+            Stmt::Wait { amount, unit, line } => {
+                let mut amount = self.expr(amount);
+                let factor = match unit {
+                    WaitUnit::Seconds => None,
+                    WaitUnit::Minutes => Some(60),
+                    WaitUnit::Hours => Some(3600),
+                };
+                if let Some(factor) = factor {
+                    amount = HirExpr::Binary(
+                        '*',
+                        Box::new(amount),
+                        Box::new(HirExpr::Int(factor)),
+                        *line,
+                    );
+                }
+                out.push(HirStmt::Import {
+                    libs: vec![("အချိန်".to_string(), None)],
+                    line: *line,
+                });
+                out.push(HirStmt::Eval {
+                    value: HirExpr::LibCall {
+                        lib: "အချိန်".to_string(),
+                        func: "စောင့်".to_string(),
+                        args: vec![amount],
+                        line: *line,
+                    },
+                    line: *line,
+                });
+            }
+            // `<var> အတွက် <lib> ၏ <url> သို့ <data> ကို ပို့ပါ။` is that
+            // library's `post`, stored in the named binding.
+            Stmt::HttpSend {
+                name,
+                lib,
+                url,
+                data,
+                line,
+            } => {
+                let var = self.declare(name, SymbolKind::Var, *line, None);
+                let url = self.expr(url);
+                let data = self.expr(data);
+                out.push(HirStmt::Store {
+                    var,
+                    ty: None,
+                    op: None,
+                    value: HirExpr::LibCall {
+                        lib: lib.clone(),
+                        func: "post".to_string(),
+                        args: vec![url, data],
+                        line: *line,
+                    },
+                    line: *line,
+                });
+            }
             Stmt::EngReturn { value, line } => match self.class_self {
                 // A `return` inside a constructor ends construction; the object
                 // is still the answer, exactly as the interpreter has it.
@@ -490,12 +622,17 @@ impl Lower {
                 }),
             },
             Stmt::EngAssign { name, value, line } => {
+                // The right side runs before the name exists, so a read of the
+                // same name is not this brand-new binding: `n = n + 1` with no
+                // `n` anywhere is a read of an unknown name, not of the slot
+                // being created.
+                let value = self.expr(value);
                 let var = self.resolver.declare_or_resolve(name, *line);
                 out.push(HirStmt::Store {
                     var,
                     ty: None,
                     op: None,
-                    value: self.expr(value),
+                    value,
                     line: *line,
                 });
             }
@@ -505,12 +642,13 @@ impl Lower {
                 amount,
                 line,
             } => {
+                let amount = self.expr(amount);
                 let var = self.resolver.declare_or_resolve(name, *line);
                 out.push(HirStmt::Store {
                     var,
                     ty: None,
                     op: Some(*op),
-                    value: self.expr(amount),
+                    value: amount,
                     line: *line,
                 });
             }
@@ -576,7 +714,42 @@ impl Lower {
                     None => out.push(opaque("a for loop whose step is not one statement", *line)),
                 }
             }
-            Stmt::EngLoopAssign { line, .. } => out.push(opaque("a loop used as a value", *line)),
+            // `<name> :<type> = loop { ... };`: the binding is seeded with its
+            // type's default, then the loop runs; its `break <value>` stores
+            // that value in the binding and leaves the loop.
+            Stmt::EngLoopAssign {
+                name,
+                type_name,
+                body,
+                line,
+                ..
+            } => {
+                let ty = type_name.as_deref().and_then(Type::named);
+                let var = match type_name {
+                    Some(_) => self.declare(name, SymbolKind::Var, *line, ty),
+                    None => self.resolver.declare_or_resolve(name, *line),
+                };
+                if type_name.is_some() {
+                    let default = match ty {
+                        Some(Type::Float) => HirExpr::Float(0.0),
+                        Some(Type::Str) => HirExpr::Str(String::new()),
+                        Some(Type::Bool) => HirExpr::Bool(false),
+                        _ => HirExpr::Int(0),
+                    };
+                    out.push(HirStmt::Store {
+                        var,
+                        ty,
+                        op: None,
+                        value: default,
+                        line: *line,
+                    });
+                }
+                out.push(HirStmt::LoopValue {
+                    var,
+                    body: self.stmts(body),
+                    line: *line,
+                });
+            }
         }
     }
 
@@ -599,7 +772,8 @@ impl Lower {
     /// The index of the function called `name`, once its definition has been
     /// lowered. A function named without calling it is a function value.
     fn function_value(&mut self, name: &str) -> Option<usize> {
-        self.ensure_class(name);
+        let name = self.resolve_alias(name);
+        self.ensure_class(&name);
         self.functions.iter().position(|f| f.name == name)
     }
 
@@ -611,8 +785,10 @@ impl Lower {
         match self.resolver.resolve(name) {
             Some(var) => HirExpr::CallValue(var, args),
             None => {
-                self.ensure_class(name);
-                HirExpr::Call(name.to_string(), args)
+                let name = self.resolve_alias(name);
+                self.ensure_builtin_fn(&name);
+                self.ensure_class(&name);
+                HirExpr::Call(name, args)
             }
         }
     }
@@ -622,7 +798,7 @@ impl Lower {
             Expr::NumLit(text) => HirExpr::BadNum(text.clone()),
             Expr::Int(value) => HirExpr::Int(*value),
             Expr::Float(value) => HirExpr::Float(*value),
-            Expr::StrLit(text) => self.text_literal(text),
+            Expr::StrLit(text, line) => self.text_literal(text, *line),
             Expr::BoolLit(value) => HirExpr::Bool(*value),
             Expr::NullLit => HirExpr::Null,
             Expr::Ident(name) => match self.resolver.resolve(name) {
@@ -702,9 +878,12 @@ impl Lower {
     /// the pieces are joined left to right with `+`, which is the same text
     /// `interpolate_text` builds: a value's display form, in source order.
     ///
-    /// Shapes the interpreter rejects at run time (`E056`/`E057`, a missing
-    /// name, a `{အတု …}` field) are refused by name instead of compiled.
-    fn text_literal(&mut self, text: &str) -> HirExpr {
+    /// Shapes the value model rejects at run time (`E056`/`E057`, a missing
+    /// name, a `{အတု …}` field with no constructor or no name) are refused by
+    /// name instead of compiled. A `{အတု <field>}` inside a constructor is
+    /// compiled: it reads that field off the object being built, and a field
+    /// that is not set yet raises `E059` on this literal's line.
+    fn text_literal(&mut self, text: &str, line: usize) -> HirExpr {
         if !text.contains('{') && !text.contains("\\}") {
             return HirExpr::Str(text.to_string());
         }
@@ -739,8 +918,35 @@ impl Lower {
             if trimmed.is_empty() {
                 return HirExpr::Opaque("a string with an empty \"{}\"".to_string());
             }
-            if trimmed.starts_with(crate::shared::SELF_PREFIX) {
-                return HirExpr::Opaque("a `{အတု …}` self-field placeholder".to_string());
+            // The self word alone would otherwise resolve to the constructor's
+            // hidden binding; the value model has no variable by that name.
+            if trimmed == crate::shared::SELF_PREFIX.trim_end() {
+                return HirExpr::Opaque("a `{အတု}` placeholder with no field name".to_string());
+            }
+            if let Some(field) = trimmed.strip_prefix(crate::shared::SELF_PREFIX) {
+                let field_name = field.trim();
+                if field_name.is_empty() {
+                    return HirExpr::Opaque("a `{အတု}` placeholder with no field name".to_string());
+                }
+                // The object under construction, or the value model's `E060`.
+                let base = match self.class_self {
+                    Some(var) => HirExpr::Var(var),
+                    None => {
+                        return HirExpr::Opaque(
+                            "a `{အတု …}` self-field placeholder outside a constructor"
+                                .to_string(),
+                        )
+                    }
+                };
+                if !literal.is_empty() {
+                    pieces.push(HirExpr::Str(std::mem::take(&mut literal)));
+                }
+                pieces.push(HirExpr::ToStr(Box::new(HirExpr::SelfField {
+                    base: Box::new(base),
+                    field: field_name.to_string(),
+                    missing: crate::value::self_field_missing_err(field_name, trimmed, line),
+                })));
+                continue;
             }
             if !literal.is_empty() {
                 pieces.push(HirExpr::Str(std::mem::take(&mut literal)));
@@ -848,6 +1054,29 @@ impl Lower {
         }
     }
 
+    /// `map`, `filter` and `reduce` are high-level helpers rather than
+    /// machine routines: the first call to one adds that body to the program,
+    /// written in Akkhara, so it compiles exactly like a function the program
+    /// wrote itself. A name the program defines stays the program's own.
+    fn ensure_builtin_fn(&mut self, name: &str) {
+        let Some(source) = builtin_fn_source(name) else {
+            return;
+        };
+        if self.user_fns.contains(name) || !self.builtin_fns.insert(name.to_string()) {
+            return;
+        }
+        let Ok(tokens) = crate::frontend::lexer::lex(&source) else {
+            return;
+        };
+        let Ok(stmts) = crate::frontend::parser::parse(&tokens) else {
+            return;
+        };
+        let mut ignored = Vec::new();
+        for stmt in &stmts {
+            self.stmt(stmt, &mut ignored);
+        }
+    }
+
     fn ensure_class(&mut self, name: &str) {
         if let Some(Stmt::ClassDef {
             params, body, line, ..
@@ -950,6 +1179,30 @@ impl Lower {
     }
 }
 
+/// The Akkhara body of one higher-order builtin, or `None` for a name that is
+/// not one. Each takes the callback as an ordinary function value, so the
+/// backend's own call-through-a-value path does the work. A Myanmar spelling
+/// names the same body, and the definition carries the spelling the call used,
+/// so the two spellings never share a function by accident.
+fn builtin_fn_source(name: &str) -> Option<String> {
+    let (params, body) = match name {
+        "map" | "ပြောင်းလဲ" => (
+            "xs, f",
+            "    out = [];\n    for x in xs {\n        push(out, f(x));\n    }\n    return out;\n",
+        ),
+        "filter" | "စစ်ထုတ်" => (
+            "xs, f",
+            "    out = [];\n    for x in xs {\n        if (!f(x)) {\n            continue;\n        }\n        push(out, x);\n    }\n    return out;\n",
+        ),
+        "reduce" | "စုစည်း" => (
+            "xs, f, init",
+            "    acc = init;\n    for x in xs {\n        acc = f(acc, x);\n    }\n    return acc;\n",
+        ),
+        _ => return None,
+    };
+    Some(format!("fn {name}({params}) {{\n{body}}}\n"))
+}
+
 fn call(name: &str, args: Vec<HirExpr>) -> HirExpr {
     HirExpr::Call(name.to_string(), args)
 }
@@ -994,7 +1247,7 @@ fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<Mir
         handlers: Vec::new(),
         escape: None,
         is_main,
-        finally_depth: 0,
+        finallys: Vec::new(),
         script_libraries: libraries.to_vec(),
     };
     // A function body's last expression is its value: `fn(x) { x * x; }`
@@ -1045,10 +1298,12 @@ struct Ctx {
     /// leave a `finally` is refused instead of skipping it).
     loops: Vec<(BlockId, BlockId, usize)>,
     /// Where a `break` leaves, innermost last, with the `finally` depth it
-    /// was entered at. A loop and a `switch` both push here (a `break` in a
-    /// switch arm stops the switch, not the loop around it), while `continue`
-    /// still reads `loops`, because it skips a switch and reaches the loop.
-    breaks: Vec<(BlockId, usize)>,
+    /// was entered at and the binding a `break <value>` assigns (only a
+    /// loop-as-value has one; a plain loop or a switch has none). A loop and
+    /// a `switch` both push here (a `break` in a switch arm stops the switch,
+    /// not the loop around it), while `continue` still reads `loops`, because
+    /// it skips a switch and reaches the loop.
+    breaks: Vec<(BlockId, usize, Option<VarId>)>,
     /// The dispatch block of every enclosing try, innermost last. A raise
     /// jumps to the innermost one; a call is followed by a check that does.
     handlers: Vec<BlockId>,
@@ -1058,8 +1313,10 @@ struct Ctx {
     /// `<main>` reports an uncaught raise; a function returns with it pending
     /// so its caller's own check deals with it.
     is_main: bool,
-    /// How many enclosing `finally` blocks have to run before control leaves.
-    finally_depth: usize,
+    /// The `finally` bodies that have to run before control leaves, innermost
+    /// last. A `break`, `continue` or `return` emits a copy of each one on its
+    /// way out, so a jump never skips a `finally`.
+    finallys: Vec<Vec<HirStmt>>,
     /// The script libraries compiled into this program: an import naming one
     /// has no loader to run, so it is accepted instead of refused.
     script_libraries: Vec<String>,
@@ -1100,6 +1357,90 @@ fn move_to_temp(builder: &mut Builder, value: Operand) -> Temp {
     dest
 }
 
+/// The base, the indices and the enclosing path of a write target. `base` is
+/// the collection being written; `parents` holds each enclosing element's
+/// collection and index, innermost first, so the new copy can be lifted back
+/// through them after the write.
+fn index_path(
+    builder: &mut Builder,
+    ctx: &mut Ctx,
+    target: &HirExpr,
+    indices: &[HirExpr],
+    line: usize,
+) -> Result<(Operand, Vec<Operand>, Vec<(Operand, Vec<Operand>)>), String> {
+    // The target's own index levels, outermost first: each entry is the
+    // collection expression of that level and its keys.
+    let mut levels = Vec::new();
+    let mut node = target;
+    while let HirExpr::Index(parent, parent_indices) = node {
+        levels.push((parent.as_ref(), parent_indices.as_slice()));
+        node = parent;
+    }
+    // Evaluate the innermost collection, then each level's keys, reading every
+    // enclosing element once. The same operands are kept for the lift back out,
+    // so a side effect in an index (a call, say) happens exactly once.
+    let mut collection = operand(builder, ctx, node, line)?;
+    let mut parents = Vec::with_capacity(levels.len());
+    for (_, level_keys) in levels.iter().rev() {
+        let keys = operands(builder, ctx, level_keys, line)?;
+        let element = builder.temp();
+        builder.emit(MirInst::Index {
+            dest: element,
+            base: collection.clone(),
+            indices: keys.clone(),
+            line,
+        });
+        // Reading the element that holds the inner collection can itself fail
+        // (`E049`/`E053`), which the interpreter's `set_index` reaches first.
+        let target_block = raise_target(builder, ctx);
+        builder.emit(MirInst::CheckError { target: target_block });
+        parents.push((collection, keys));
+        collection = Operand::Temp(element);
+    }
+    // The parents were collected outermost first; the write goes innermost
+    // first, lifting each updated copy through its parent.
+    parents.reverse();
+    let keys = operands(builder, ctx, indices, line)?;
+    Ok((collection, keys, parents))
+}
+
+/// Write `value` at `keys` into `base`, then lift the new copy through every
+/// enclosing element (`parents`, innermost first). Each descriptor is copied,
+/// never shared, which is the interpreter's value semantics: two bindings of
+/// one collection keep their own contents.
+fn write_through(
+    builder: &mut Builder,
+    ctx: &mut Ctx,
+    mut base: Operand,
+    mut keys: Vec<Operand>,
+    mut value: Operand,
+    parents: Vec<(Operand, Vec<Operand>)>,
+    line: usize,
+) -> Result<(), String> {
+    for (parent, parent_keys) in parents {
+        builder.emit(MirInst::StoreIndex {
+            base: base.clone(),
+            indices: keys,
+            value,
+            line,
+        });
+        let target_block = raise_target(builder, ctx);
+        builder.emit(MirInst::CheckError { target: target_block });
+        value = base;
+        base = parent;
+        keys = parent_keys;
+    }
+    builder.emit(MirInst::StoreIndex {
+        base,
+        indices: keys,
+        value,
+        line,
+    });
+    let target_block = raise_target(builder, ctx);
+    builder.emit(MirInst::CheckError { target: target_block });
+    Ok(())
+}
+
 fn stmts(builder: &mut Builder, ctx: &mut Ctx, list: &[HirStmt]) -> Result<(), String> {
     for stmt in list {
         statement(builder, ctx, stmt)?;
@@ -1107,8 +1448,62 @@ fn stmts(builder: &mut Builder, ctx: &mut Ctx, list: &[HirStmt]) -> Result<(), S
     Ok(())
 }
 
+/// How a jump out of a `finally` ends once the bodies have run.
+enum Leave {
+    Goto(BlockId),
+    Return(Option<Operand>),
+}
+
+/// Emit the `finally` bodies a jump has to run before it leaves, innermost
+/// first, then make the jump. `target_depth` is the `finally` depth the
+/// destination sits at: the bodies from there outwards run, and the ones
+/// inside it do not. A body is lowered again per path, so a `return` inside
+/// the try does not skip the `finally` and its side effects happen once per
+/// path that runs it.
+fn leave_through(
+    builder: &mut Builder,
+    ctx: &mut Ctx,
+    target_depth: usize,
+    finish: Leave,
+) -> Result<(), String> {
+    let chain = std::mem::take(&mut ctx.finallys);
+    let mut result = Ok(());
+    for (index, body) in chain.iter().enumerate().rev() {
+        if index < target_depth {
+            break;
+        }
+        // While this body runs, the bodies outside it are still pending: a
+        // jump out of it has to run them too.
+        ctx.finallys = chain[..index].to_vec();
+        result = stmts(builder, ctx, body);
+        if result.is_err() {
+            break;
+        }
+    }
+    ctx.finallys = chain;
+    result?;
+    builder.terminate(match finish {
+        Leave::Goto(block) => Terminator::Goto(block),
+        Leave::Return(value) => Terminator::Return(value),
+    });
+    Ok(())
+}
+
 fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(), String> {
     match stmt {
+        // `x :int = input(...)`: the runtime answers text, and the compiler
+        // does not parse a number or a bool out of it yet, so this is refused
+        // by name instead of failing later with a confusing kind clash.
+        HirStmt::Store {
+            ty: Some(Type::Int | Type::Float | Type::Bool),
+            op: None,
+            value: HirExpr::Call(name, _),
+            ..
+        } if name == "input" => {
+            return Err(crate::shared::errors::native_unsupported(
+                "console input converted to int, float or bool (declare the binding `str` and convert the text yourself)",
+            ));
+        }
         HirStmt::Store {
             var,
             op,
@@ -1129,15 +1524,51 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             value,
             line,
         } => {
-            let base = operand(builder, ctx, target, *line)?;
-            let indices = operands(builder, ctx, indices, *line)?;
             let value = operand(builder, ctx, value, *line)?;
-            builder.emit(MirInst::StoreIndex {
-                base,
-                indices,
-                value,
+            let (base, keys, parents) = index_path(builder, ctx, target, indices, *line)?;
+            write_through(builder, ctx, base, keys, value, parents, *line)?;
+        }
+        HirStmt::SetIndexOp {
+            target,
+            indices,
+            op,
+            amount,
+            line,
+        } => {
+            // Evaluate the target and the indices once, read the element, then
+            // apply the operator and write the answer back through the same
+            // index, the way one `xs[i] += n` statement does.
+            let (base, keys, parents) = index_path(builder, ctx, target, indices, *line)?;
+            let current = builder.temp();
+            builder.emit(MirInst::Index {
+                dest: current,
+                base: base.clone(),
+                indices: keys.clone(),
                 line: *line,
             });
+            // A read out of range or a missing key is the interpreter's
+            // `E049`/`E053`, raised before the write can happen.
+            let target_block = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError {
+                target: target_block,
+            });
+            let amount = operand(builder, ctx, amount, *line)?;
+            let updated = builder.temp();
+            builder.emit(MirInst::Binary {
+                dest: updated,
+                op: *op,
+                lhs: Operand::Temp(current),
+                rhs: amount,
+            });
+            write_through(
+                builder,
+                ctx,
+                base,
+                keys,
+                Operand::Temp(updated),
+                parents,
+                *line,
+            )?;
         }
         HirStmt::Destructure { names, value, line } => {
             let value = operand(builder, ctx, value, *line)?;
@@ -1256,7 +1687,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 builder.switch(bodies[index]);
                 // A `break` inside an arm stops the switch; a `continue` still
                 // belongs to the loop the switch sits in.
-                ctx.breaks.push((end, ctx.finally_depth));
+                ctx.breaks.push((end, ctx.finallys.len(), None));
                 stmts(builder, ctx, &arm.body)?;
                 ctx.breaks.pop();
                 builder.terminate(Terminator::Goto(end));
@@ -1292,8 +1723,8 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 else_block,
             });
             builder.switch(body_block);
-            ctx.loops.push((end, step_block, ctx.finally_depth));
-            ctx.breaks.push((end, ctx.finally_depth));
+            ctx.loops.push((end, step_block, ctx.finallys.len()));
+            ctx.breaks.push((end, ctx.finallys.len(), None));
             stmts(builder, ctx, body)?;
             ctx.breaks.pop();
             ctx.loops.pop();
@@ -1310,8 +1741,24 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             let end = builder.block();
             builder.terminate(Terminator::Goto(body_block));
             builder.switch(body_block);
-            ctx.loops.push((end, body_block, ctx.finally_depth));
-            ctx.breaks.push((end, ctx.finally_depth));
+            ctx.loops.push((end, body_block, ctx.finallys.len()));
+            ctx.breaks.push((end, ctx.finallys.len(), None));
+            stmts(builder, ctx, body)?;
+            ctx.breaks.pop();
+            ctx.loops.pop();
+            builder.terminate(Terminator::Goto(body_block));
+            builder.switch(end);
+        }
+        // A loop whose value is what its `break <value>` carries. The binding
+        // was seeded before the loop, so a body that never breaks leaves the
+        // default in place, exactly as a declaration's default does.
+        HirStmt::LoopValue { var, body, .. } => {
+            let body_block = builder.block();
+            let end = builder.block();
+            builder.terminate(Terminator::Goto(body_block));
+            builder.switch(body_block);
+            ctx.loops.push((end, body_block, ctx.finallys.len()));
+            ctx.breaks.push((end, ctx.finallys.len(), Some(*var)));
             stmts(builder, ctx, body)?;
             ctx.breaks.pop();
             ctx.loops.pop();
@@ -1357,8 +1804,8 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 else_block: exit,
             });
             builder.switch(body_block);
-            ctx.loops.push((exit, next, ctx.finally_depth));
-            ctx.breaks.push((exit, ctx.finally_depth));
+            ctx.loops.push((exit, next, ctx.finallys.len()));
+            ctx.breaks.push((exit, ctx.finallys.len(), None));
             stmts(builder, ctx, body)?;
             ctx.breaks.pop();
             ctx.loops.pop();
@@ -1426,8 +1873,8 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 op: None,
                 value: Operand::Temp(item),
             });
-            ctx.loops.push((exit, next, ctx.finally_depth));
-            ctx.breaks.push((exit, ctx.finally_depth));
+            ctx.loops.push((exit, next, ctx.finallys.len()));
+            ctx.breaks.push((exit, ctx.finallys.len(), None));
             stmts(builder, ctx, body)?;
             ctx.breaks.pop();
             ctx.loops.pop();
@@ -1443,32 +1890,36 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             builder.switch(exit);
         }
         HirStmt::Return { value, line } => {
-            if ctx.finally_depth > 0 {
-                return Err(unsupported(*line, "a return that would skip a finally"));
-            }
             let value = match value {
                 Some(value) => Some(operand(builder, ctx, value, *line)?),
                 None => None,
             };
-            builder.terminate(Terminator::Return(value));
+            leave_through(builder, ctx, 0, Leave::Return(value))?;
         }
-        HirStmt::Break { value, line } => {
-            if value.is_some() {
-                return Err(unsupported(*line, "a break that carries a value"));
-            }
-            match ctx.breaks.last() {
-                Some((exit, depth)) if *depth >= ctx.finally_depth => {
-                    builder.terminate(Terminator::Goto(*exit))
+        HirStmt::Break { value, line } => match ctx.breaks.last().copied() {
+            Some((exit, depth, value_var)) => {
+                // A `break <value>` in a loop-as-value stores its value in the
+                // loop's binding; in a plain loop or a switch the value is
+                // evaluated for its side effects and dropped.
+                if let Some(value) = value {
+                    let value = operand(builder, ctx, value, *line)?;
+                    if let Some(var) = value_var {
+                        builder.emit(MirInst::StoreVar {
+                            var,
+                            op: None,
+                            value,
+                        });
+                    }
                 }
-                Some(_) => return Err(unsupported(*line, "a break that would skip a finally")),
-                None => return Err(unsupported(*line, "a break outside a loop")),
+                // A loop entered outside a `finally` still has to run it.
+                leave_through(builder, ctx, depth, Leave::Goto(exit))?;
             }
-        }
+            None => return Err(unsupported(*line, "a break outside a loop")),
+        },
         HirStmt::Continue { line } => match ctx.loops.last() {
-            Some((_, next, depth)) if *depth >= ctx.finally_depth => {
-                builder.terminate(Terminator::Goto(*next))
+            Some((_, next, depth)) => {
+                leave_through(builder, ctx, *depth, Leave::Goto(*next))?
             }
-            Some(_) => return Err(unsupported(*line, "a continue that would skip a finally")),
             None => return Err(unsupported(*line, "a continue outside a loop")),
         },
         HirStmt::Raise {
@@ -1476,7 +1927,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             value,
             line,
         } => {
-            if ctx.finally_depth > 0 {
+            if ctx.finallys.len() > 0 {
                 // The finally body still runs: the handler the raise jumps to
                 // is the dispatch block, which runs it on every path.
             }
@@ -1506,12 +1957,12 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             let caught = catch_err.is_some() && catch_body.is_some();
 
             ctx.handlers.push(dispatch);
-            if finally_body.is_some() {
-                ctx.finally_depth += 1;
+            if let Some(finally) = finally_body {
+                ctx.finallys.push(finally.clone());
             }
             stmts(builder, ctx, try_body)?;
             if finally_body.is_some() {
-                ctx.finally_depth -= 1;
+                ctx.finallys.pop();
             }
             ctx.handlers.pop();
             builder.terminate(Terminator::Goto(finally_ok));
@@ -1759,10 +2210,31 @@ fn operand(
                 base,
                 field: field.clone(),
                 line: *of_line,
+                missing: None,
             });
             // A missing field is `E082` and a read off a value that is not an
             // object is `E083`: both are raised by the object layer, so the
             // read is followed by the same pending-error check a call carries.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
+            Operand::Temp(dest)
+        }
+        HirExpr::SelfField {
+            base,
+            field,
+            missing,
+        } => {
+            let base = operand(builder, ctx, base, line)?;
+            let dest = builder.temp();
+            builder.emit(MirInst::Field {
+                dest,
+                base,
+                field: field.clone(),
+                line,
+                missing: Some(missing.clone()),
+            });
+            // A field that is not set yet raises `E059`, and a read off a
+            // value that is not an object `E083`; both unwind like a raise.
             let target = raise_target(builder, ctx);
             builder.emit(MirInst::CheckError { target });
             Operand::Temp(dest)

@@ -149,6 +149,28 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
                 line
             );
         }
+        HirStmt::SetIndexOp {
+            target,
+            indices,
+            op,
+            amount,
+            line,
+        } => {
+            let _ = writeln!(
+                out,
+                "{}store {}[{}] {}= {}  (line {})",
+                pad,
+                expr(target),
+                join(indices),
+                op,
+                expr(amount),
+                line
+            );
+        }
+        HirStmt::LoopValue { var, body: list, line } => {
+            let _ = writeln!(out, "{}loop value -> {}  (line {})", pad, var, line);
+            body(out, list, depth + 2);
+        }
         HirStmt::NewObject { var, class, line } => {
             let _ = writeln!(out, "{}new {} -> {}  (line {})", pad, class, var, line);
         }
@@ -390,6 +412,9 @@ fn expr(value: &HirExpr) -> String {
         }
         HirExpr::Index(base, indices) => format!("{}[{}]", expr(base), join(indices)),
         HirExpr::Field(object, field, _) => format!("{}.{}", expr(object), field),
+        HirExpr::SelfField { base, field, .. } => {
+            format!("{{အတု {}}} of {}", field, expr(base))
+        }
         HirExpr::Call(name, args) => format!("{}({})", name, join(args)),
         HirExpr::CallValue(var, args) => format!("{}({})", var, join(args)),
         HirExpr::LibCall {

@@ -2830,7 +2830,7 @@ fn convert_value(v: &Value, target_type: &str, line: usize) -> Result<Value, Str
 /// rebind the target while the operand is evaluated.
 fn mentions(expr: &Expr, name: &str) -> bool {
     match expr {
-        Expr::StrLit(_)
+        Expr::StrLit(..)
         | Expr::Int(_)
         | Expr::Float(_)
         | Expr::BoolLit(_)
@@ -2867,16 +2867,22 @@ pub(crate) fn self_field_lookup(
             line, whole
         )
     })?;
-    fields
+        fields
         .iter()
         .find(|(k, _)| k == field_name)
         .map(|(_, v)| v.clone())
-        .ok_or_else(|| {
-            format!(
-                "E059 လိုင်း {} တွင် စာသား ထဲက \"{{{}}}\" ၌ \"{}\" ဆိုသော အကွက်ကို ရှာမတွေ့ပါ။",
-                line, whole, field_name
-            )
-        })
+        .ok_or_else(|| self_field_missing_err(field_name, whole, line))
+}
+
+/// The `E059` sentence a `{အတု <field>}` placeholder raises when the object
+/// under construction has not been given that field yet. `whole` is the
+/// placeholder's text without its braces, so the sentence quotes what the
+/// program wrote.
+pub(crate) fn self_field_missing_err(field_name: &str, whole: &str, line: usize) -> String {
+    format!(
+        "E059 လိုင်း {} တွင် စာသား ထဲက \"{{{}}}\" ၌ \"{}\" ဆိုသော အကွက် ကို ရှာမတွေ့ပါ။",
+        line, whole, field_name
+    )
 }
 
 pub(crate) fn interpolate_text(

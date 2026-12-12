@@ -43,7 +43,9 @@
 //!   `rt_obj_print_repr` writes the `repr` alone, for a nested value.
 //! * `rt_obj_class` (`rdi` object) -> `rax` its class name descriptor.
 
-use crate::backend::x86_64::{Code, Data, CC_E, CC_NE, R10, R11, RAX, RBP, RCX, RDI, RDX, RSI};
+use crate::backend::x86_64::{
+    Code, Data, CC_E, CC_NE, R10, R11, R8, RAX, RBP, RCX, RDI, RDX, RSI,
+};
 use crate::runtime::value::{
     TAG_BOOL, TAG_DICT, TAG_FALSE, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT, TAG_SET,
     TAG_STR, TAG_TRUE, TAG_TUPLE,
@@ -79,6 +81,8 @@ struct Words {
     e083_suffix: u32,
     identity_082: u32,
     identity_083: u32,
+    /// The identity of interpolation's missing self-field, `E059`.
+    identity_059: u32,
     /// Type names indexed by the tag list below.
     type_names: [u32; 11],
 }
@@ -107,6 +111,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
         e083_suffix: data.intern(" အပေါ် \"၏\" / \".\" ဖြင့် အကွက် ဖတ်၍မရပါ (Object တစ်ခု ဖြစ်ရပါမည်)။"),
         identity_082: data.intern("E082"),
         identity_083: data.intern("E083"),
+        identity_059: data.intern("E059"),
         type_names: [
             data.intern(crate::shared::errors::KIND_INT_MM),
             data.intern(crate::shared::errors::KIND_FLOAT_MM),
@@ -169,13 +174,22 @@ fn emit_class(code: &mut Code) {
 /// that spot. The tag travels in a register rather than being read from the
 /// word, because an int or a float word is not a pointer to dereference.
 fn emit_get(code: &mut Code, words: &Words) {
+    // A plain read builds its own `E082` sentence on a missing field.
     code.label("rt_obj_get");
+    code.mov_imm32_zero(R8, 0);
+    code.jmp("obj_get_common");
+    // `{အတု <field>}`: same walk, but a missing field is interpolation's
+    // `E059`, whose sentence `r8` already holds (it was built at compile
+    // time with the literal's line).
+    code.label("rt_obj_get_self");
+    code.label("obj_get_common");
     code.push(RBP);
     code.mov_rbp_rsp();
     // -8 value word, -16 value tag, -24 name, -32 line, -40 field pointer,
     // -48 saved pointer, -56 the pair, -64 the kind name, and the message
     // builder at -96 (three words: capacity, length, bytes).
     code.sub_rsp(128);
+    code.store(-72, R8);
     code.store(-8, RAX);
     code.store(-16, RSI);
     code.store(-24, RCX);
@@ -218,6 +232,10 @@ fn emit_get(code: &mut Code, words: &Words) {
 
     // `E082 လိုင်း N တွင် အရာဝတ္ထု ၌ "<name>" ဆိုသော အကွက် မရှိပါ။`
     code.label("obj_get_missing");
+    // A `{အတု <field>}` placeholder brings its own sentence.
+    code.load(RAX, -72);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_NE, "obj_get_missing_self");
     code.lea_disp8(RDI, RBP, -96);
     code.call("rt_sb_init");
     append(code, -96, words.e082_prefix);
@@ -230,6 +248,14 @@ fn emit_get(code: &mut Code, words: &Words) {
     code.lea_disp8(RDI, RBP, -96);
     code.call("rt_sb_finish");
     code.mov_data_address(RCX, words.identity_082);
+    code.call("rt_raise_panic");
+    code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
+
+    code.label("obj_get_missing_self");
+    code.load(RAX, -72);
+    code.mov_data_address(RCX, words.identity_059);
     code.call("rt_raise_panic");
     code.mov_imm32_zero(RAX, 0);
     code.leave();

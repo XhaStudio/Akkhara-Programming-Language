@@ -253,7 +253,9 @@ i သည် 0, 6 ထဲမှ တစ်ခုစီ 2 တိုးခြင်�
 | `join(xs, sep)` | စာသား/စုစည်းမှု, စာသား | စာသား |
 | `sum(xs)` | ကိန်းများ ပါသော စုစည်းမှု | ကိန်း |
 | `enumerate(xs)` | စုစည်းမှု | `(index, value)` list |
-| `map` / `filter` / `reduce` | စုစည်းမှု, callback | list / တန်ဖိုး |
+| `map` / `ပြောင်းလဲ` | စုစည်းမှု, callback | list |
+| `filter` / `စစ်ထုတ်` | စုစည်းမှု, callback | list |
+| `reduce` / `စုစည်း` | စုစည်းမှု, callback, အစ | တန်ဖိုး |
 | `keys` / `values` / `entries` | dict | list |
 | `push` / `append` / `pop` / `insert` / `remove` / `sort` | **list** သာ (ပြောင်းလဲသည်) | အရှည် / တန်ဖိုး / list |
 
@@ -268,6 +270,9 @@ print(enumerate(xs));
 print(map(xs, fn(x) { x * 2 }));
 print(filter(xs, fn(x) { x > 1 }));
 print(reduce(xs, fn(a, b) { a + b }, 0));
+print(ပြောင်းလဲ(xs, fn(x) { x * 2 }));
+print(စစ်ထုတ်(xs, fn(x) { x > 1 }));
+print(စုစည်း(xs, fn(a, b) { a + b }, 0));
 # ရလဒ်:
 # [1, 2, 3]
 # [1, 2, 3]
@@ -275,6 +280,9 @@ print(reduce(xs, fn(a, b) { a + b }, 0));
 # 1
 # [9, 2, 3]
 # [(0, 9), (1, 2), (2, 3)]
+# [18, 4, 6]
+# [9, 2, 3]
+# 14
 # [18, 4, 6]
 # [9, 2, 3]
 # 14
@@ -331,6 +339,11 @@ w[0] က "က"။
 # အမှား:
 # E139 လိုင်း 2 တွင် စာသား၏ အက္ခရာကို ပြောင်း၍မရပါ။ စာသားအသစ်တစ်ခု ဖန်တီးပါ။
 ```
+
+စုစည်းမှုထဲ စုစည်းမှု ရှိလျှင် `grid[0][1] က 9။` / `grid[0][1] = 9;` ကဲ့သို့
+အတွင်းပိုင်းကို ရေးနိုင်သည် — အတွင်းပိုင်းကို ဖတ်၊ မိတ္တူကို ပြင်၊ ပြင်ပသို့ ပြန် ရေးသည်။
+အလွှာ မည်မျှပဲ ရှိရှိ ရပြီး `+=` ဖြင့်လည်း ရသည်။ ထို မိတ္တူ ကြောင့် တူညီသော
+စုစည်းမှုကို ကိုင်ထားသော အခြား binding သည် မိမိ အတွင်းအရာများကို မပြောင်းဘဲ ကျန်သည်။
 
 ## ၁၁။ သတိထားရန်
 
@@ -455,6 +468,10 @@ enumerate လုပ်နိုင်သည်။ တွဲတစ်ခုကိ
 ```akk-build
 w မှာ "မြ" ဖြစ်၏။
 w[0] က "က"။
-# အမှား:
-# E177 native backend တွင် a write into a string ကို မထောက်ပံ့သေးပါ။ (int, float, bool, string literal, list/tuple/set/dict literal နှင့် ၎င်းတို့၏ index/len/print/iteration/store/equality, အခြေခံ တွက်ချက်မှု, နှိုင်းယှဉ်ချက်, abs/min/max/sqrt/floor/ceil/round, push/append, reverse, pop/insert/remove/sort, slice, contains, join/split, find/index_of, starts_with/ends_with, replace, enumerate, trim, upper, lower, str conversion နှင့် {…} interpolation, destructuring, print, လုပ်ဆောင်ချက် ခေါ်ခြင်း, return, ပစ်ပါ နှင့် try/catch, request ၏ get (http နှင့် ဂဏန်း IPv4 လိပ်စာ သာ) သာ ရပါသည်)
+# run time (ဖမ်းနိုင်):
+# E139 လိုင်း 2 တွင် စာသား၏ အက္ခရာကို ပြောင်း၍မရပါ။ စာသားအသစ်တစ်ခု ဖန်တီးပါ။
 ```
+
+`akk build` တွင် ဤအရေးကို ငြင်းမည့်အစား run time ၌ တူညီသော `E139` ကို ပစ်သည်။
+ကျန်အပိုင်းများတွင် ထောက်ပံ့သည်မှာ — (int, float, bool, string literal, list/tuple/set/dict literal နှင့် ၎င်းတို့၏ index/len/print/iteration/store/equality, အခြေခံ တွက်ချက်မှု, နှိုင်းယှဉ်ချက်, abs/min/max/sqrt/floor/ceil/round, push/append, reverse, pop/insert/remove/sort, slice, contains, join/split, find/index_of, starts_with/ends_with, replace, enumerate, trim, upper, lower, str conversion နှင့် {…} interpolation, destructuring, print, လုပ်ဆောင်ချက် ခေါ်ခြင်း, return, ပစ်ပါ နှင့် try/catch, request ၏ get (http နှင့် ဂဏန်း IPv4 လိပ်စာ သာ)။ ကျန် တစ်ခုကို `E177` ဖြင့် အမည်ဖြင့် ငြင်းသည်။
+

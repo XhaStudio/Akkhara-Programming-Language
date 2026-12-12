@@ -1,0 +1,16 @@
+# `<value> သည် <type>` in a condition: a settled value's kind decides the
+# answer, for text, float and bool.
+x သည် 5 ဖြစ်၏။
+အကယ်၍ (x သည် စာသား) ဖြစ်လျှင်
+    "x is str" ကို ပြပါ။
+မဟုတ်လျှင်
+    "x is not str" ကို ပြပါ။
+ပြီး။
+f = 1.5;
+အကယ်၍ (f သည် ဒဿမကိန်း) ဖြစ်လျှင်
+    "f is float" ကို ပြပါ။
+ပြီး။
+b = True;
+အကယ်၍ (b သည် မှန်/မှား) ဖြစ်လျှင်
+    "b is bool" ကို ပြပါ။
+ပြီး။

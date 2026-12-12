@@ -1980,6 +1980,30 @@ fn emit_join(code: &mut Code, data: &mut Data) {
     code.leave();
     code.ret();
 
+    // `rt_str_dynamic`: `rdi` a value's tag and `rax` its word; the answer in
+    // `rax` is the value's display text as a fresh string. That is
+    // `rt_join_repr`'s mode 0, so a string stays raw while a collection keeps
+    // its `repr` brackets. It is how `str` of a value whose kind is only known
+    // at run time is spelled.
+    code.label("rt_str_dynamic");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 tag, -16 word, and the builder at -48 (capacity), -40, -32.
+    code.sub_rsp(48);
+    code.store(-8, RDI);
+    code.store(-16, RAX);
+    code.lea_disp8(RDI, RBP, -48);
+    code.call("rt_sb_init");
+    code.lea_disp8(RDI, RBP, -48);
+    code.mov_imm32_zero(RSI, 0);
+    code.load(R11, -8);
+    code.load(RAX, -16);
+    code.call("rt_join_repr");
+    code.lea_disp8(RDI, RBP, -48);
+    code.call("rt_sb_finish");
+    code.leave();
+    code.ret();
+
     // A dict: `{key: value, ...}` with both halves in `repr` mode, the keys
     // quoted exactly as the interpreter's printed form quotes them.
     code.label("jr_dict");

@@ -48,10 +48,10 @@ eng_break_error	refuse	E176	a break outside a loop
 eng_builtin	match
 eng_catch	refuse	E177	a catch clause for `E104`
 eng_fn	refuse	E177	returning a value on one path and nothing
-eng_input	refuse	E177	a function call to "input"
+eng_input	refuse	E177	console input converted to int, float or bool
 eng_lib	match
 eng_lib_catch	refuse	E177	a library call
-eng_loop	refuse	E176	a loop used as a value
+eng_loop	match
 eng_loop_catch	refuse	E176	a break outside a loop
 eng_parse_error	refuse	E100
 eng_print	match
@@ -61,11 +61,14 @@ eng_use_error	refuse	E118
 error_catch	refuse	E176	the aliases
 file_lib	match
 functions	match
-json_lib	refuse	E177	json.parse
+json_lib	match
 json_values	match
 lambda_arg	match
-lambda_capture	refuse	E177	a lambda that closes over a binding (the interpreter shares one binding, so a copy could differ)
-lambda_return	refuse	E177	a lambda that closes over a binding (the interpreter shares one binding, so a copy could differ)
+# Capture is compiled, by value at creation. The one binding `lambda_capture`
+# leans on is a name no enclosing frame declares, which the compiler refuses
+# instead of reading an uninitialised slot.
+lambda_capture	refuse	E177	the run-time name "n"
+lambda_return	match
 lambda_stmt_error	refuse	E177	a call through a value
 lambda_value	match
 lib_alias	refuse	E176	the aliases
@@ -81,9 +84,10 @@ parse_missing_period	refuse	E002
 parse_syntax_error	refuse	E001
 raise_catch	refuse	E177	a raise whose message is
 remaining_forms	refuse	E177	used as a string and as a int
-request_not_imported	refuse	E176	an HTTP send
+request_not_imported	refuse	E177	an HTTP get through
 runtime_uncaught	refuse	E177	a function call to "nosuchfunction"
-shorthand	refuse	E177	a function call
+shorthand	match
 switch_forms	match
 server_values	match
 server_bad_status	match
+self_field_short	match

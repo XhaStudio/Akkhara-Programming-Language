@@ -635,11 +635,18 @@ fn bytecode_build_runs_lambdas_and_closures() {
     write_main(&project, LAMBDAS);
     write_manifest(&project, "", "");
 
-    // The output when the engine can run the whole program: [10, 20, 30, 40,
-    // 50] / [2, 4] / 15 / 15. The native backend compiles neither a lambda that
-    // closes over a binding nor `map`/`filter`/`reduce`, so the build states
-    // its refusal instead of writing a file that would differ.
-    assert_refused(&project, "a lambda that closes over a binding");
+    // The whole program runs: a lambda closing over `factor`, a lambda that
+    // captures `n` from `adder`, arrow lambdas, and `map`/`filter`/`reduce`.
+    let exe = assert_built(&project);
+    let out = run_exe(&exe, &project, &[]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
+    assert_eq!(
+        stdout,
+        "[10, 20, 30, 40, 50]\n[2, 4]\n15\n15\n",
+        "stdout: {stdout:?}"
+    );
+    assert!(!stdout.contains("SOURCE_ONLY_SENTINEL_3131"), "stdout: {stdout}");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1096,8 +1103,8 @@ i သည် 0 ဖြစ်၏။
     i သည် i + 1 ဖြစ်၏။
 ပြီး။
 
-n :int = input("n: ");
-(n > 10) ဖြစ်ရင်
+n :str = input("n: ");
+(n == "42") ဖြစ်ရင်
     "big" ကို ပြပါ။
 မဖြစ်ရင်
     "small" ကို ပြပါ။
@@ -1115,28 +1122,40 @@ msg ကို ဖော်ပြပါ။
 const INPUTS_STDIN: &str = "David\nfoo\nbar\n42\nZaw\n";
 
 #[test]
-fn bytecode_input_matches_the_interpreter_byte_for_byte() {
+fn built_program_reads_stdin_and_prints_each_answer() {
     let dir = temp_dir("bytecode-input");
     let project = demo(&dir);
     write_main(&project, INPUTS);
     write_manifest(&project, "", "");
 
-    // The native backend has no `input` builtin, so a program that reads stdin
-    // is refused while compiling. Output when it can run: "Name: David" /
-    // "word: foo" / "word: bar" / "n: big" / "who? Zaw!".
-    assert_refused(&project, "a function call to \"input\"");
+    let exe = assert_built(&project);
+    let out = run_exe_stdin(&exe, &project, INPUTS_STDIN);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
+    // Each prompt is written with no newline, so it shares its line with the
+    // answer that is printed next.
+    assert_eq!(
+        stdout,
+        "Name: David\nword: foo\nword: bar\nn: big\nwho? Zaw!\n",
+        "stdout: {stdout:?}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn bytecode_input_exit_code_matches_on_a_missing_line() {
+fn built_program_reads_an_empty_line_when_input_has_ended() {
     let dir = temp_dir("bytecode-input-eof");
     let project = demo(&dir);
     write_main(&project, INPUTS);
     write_manifest(&project, "", "");
 
-    assert_refused(&project, "a function call to \"input\"");
+    let exe = assert_built(&project);
+    let out = run_exe_stdin(&exe, &project, "");
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
+    assert!(stdout.contains("n: small"), "stdout: {stdout:?}");
+    assert!(stdout.ends_with("who? !\n"), "stdout: {stdout:?}");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1158,10 +1177,12 @@ fn bytecode_transcript_honours_the_transcript_flag() {
     )
     .unwrap();
 
-    // The native backend has no `input` builtin; the transcript flag only
-    // affects a program that can run, and no `.akop` is written for a refused
-    // build.
-    assert_refused(&project, "a function call to \"input\"");
+    // A compiled program is the program itself: the transcript flag cannot
+    // add a log to it, so no `.akop` is written beside the executable.
+    let exe = assert_built(&project);
+    let out = run_exe_stdin(&exe, &project, "Dara\n");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "Name: Dara\n");
     assert!(!project.join("build").join("demo.akop").exists());
 
     let _ = fs::remove_dir_all(&dir);
@@ -1298,9 +1319,15 @@ fn bytecode_loop_values_match_the_interpreter() {
     write_main(&project, program);
     write_manifest(&project, "", "");
 
-    // A loop used as a value is not in the native backend yet. Output when it
-    // can run: start / 30 / body / 7 / 104 / 5 / end.
-    assert_refused(&project, "a loop used as a value");
+    // A loop used as a value runs, and the `break` inside `try`/`finally` runs
+    // the `finally` before it leaves the loop, exactly as interpreted.
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(built.status.code(), Some(0), "stderr: {}", text(&built.stderr));
+    assert_eq!(
+        without_timing_line(text(&built.stdout)),
+        "start\n30\nbody\nfin\n7\n104\n5\nend\n"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

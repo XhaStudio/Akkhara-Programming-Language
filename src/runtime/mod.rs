@@ -18,6 +18,7 @@ pub(crate) mod file;
 pub(crate) mod float;
 pub(crate) mod heap;
 pub(crate) mod http;
+pub(crate) mod input;
 pub(crate) mod json;
 pub(crate) mod json_parse;
 pub(crate) mod net;
@@ -114,6 +115,7 @@ pub(crate) fn emit(
     };
     raise::emit(code, data, errors);
     print::emit_int(code, data);
+    input::emit(code, data, target, &platform);
     float::emit(code, str_mode);
     float::emit_sqrt_errors(code, data);
     print::emit_bool(code, data);

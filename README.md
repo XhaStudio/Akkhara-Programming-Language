@@ -306,9 +306,9 @@ error.
   same shape: `sqrt` of a negative number is `E111` and `pop` of an empty list
   is `E110`, so a clause for that code takes it and binds the code, and an
   uncaught one writes the interpreter's sentence -- without the `လိုင်း N တွင် `
-  clause a compiled call cannot carry -- and exits 1. A `break`, `continue` or `return`
-  that would leave a `finally` without running it is refused with `E177` rather
-  than skipping the block.
+  clause a compiled call cannot carry -- and exits 1. A `break`, `continue` or
+  `return` that leaves a `finally` runs the block first, the inner one first
+  when several enclose the jump, so no `finally` is skipped.
 - `akk build` holds `null` as a value of its own kind. `print(null)` and
   `str(null)` write `null`, `null == null` is `True` and a `null` is equal to
   nothing else -- `x == 0.0` stays `False` even though the two words are both
@@ -322,9 +322,8 @@ error.
   be stored, passed to a function, returned and called through the name it
   was stored in, and a body's last expression is its value, so
   `fn(x) { x * x; }` answers the product. A lambda that closes over a
-  binding is refused, because the interpreter keeps one shared binding
-  rather than a copy (`adder(5)` and `adder(9)` both read 5 afterwards) and
-  a compiled copy would answer differently.
+  binding copies its value where the lambda is made, so a write inside the
+  body stays local to that call (`adder(5)` reads 5, `adder(9)` reads 9).
 - `akk build` compiles the `ကျပန်း` (random) library. `use ကျပန်း;` or
   `ကျပန်း ကို သုံးပါ။` loads it, and the alias one names
   (`ကျပန်း အဖြစ် r`) answers to `r` from there on, exactly as when interpreted.
@@ -352,8 +351,12 @@ error.
   interpolation is that conversion joined left to right with `+`, so
   `"v = {x}"` and `"v = " + str(x)` print the same text. `\{` and `\}` are
   literal braces, and a placeholder is resolved where the literal is written.
-  A collection's `repr`, a `{အတု …}` self-field placeholder and a name that is
-  not in scope are refused with `E177` rather than printed differently.
+  `{အတု <field>}` inside a class constructor reads that field off the object
+  being built and spells it the same way, whatever kind it holds. A field
+  that is not set yet raises the interpreter's `E059` on the literal's line,
+  so a clause for `E059` catches it. Outside a constructor, an empty field
+  name and a name that is not in scope are refused with `E177` rather than
+  printed differently.
 - `akk build` supports list/tuple/set/dict literals, indexing, `len`,
   collection printing, `for` over a list, tuple or set (a dict yields its
   keys, in insertion order) or over a number (the interpreter's auto-range:
@@ -452,9 +455,15 @@ error.
   `E049`, line included.
   `+` joins two strings (the interpreter's only string arithmetic): a
   constant pair is folded, and a run-time join copies both into a new string
-  on the runtime heap. Writing into a string, and `str` or arithmetic on a
-  value whose kind varies, are still refused with `E177`; a nested write such
-  as `grid[0][1] = v` stays a parse error in the language itself. Strings
+  on the runtime heap. Writing into a string is the interpreter's `E139` --
+  text is immutable, so the store compiles and the runtime raises that
+  sentence with the statement's line, and a clause for `E139` takes it with
+  the text unchanged. `str` or arithmetic on a value whose kind varies is
+  still refused with `E177`. A nested write such as `grid[0][1] = v` (and
+  `+=`) reads the inner collection, changes a copy and writes that copy back
+  into its parent, at any depth, so another binding of the same value keeps
+  its own contents. Each index is evaluated once, so a call inside an index
+  runs once. Strings
   and collections come from a growable heap: the zeroed 256 KiB chunk
   in the image is the first one, and when it fills the runtime asks the
   operating system for more, so a program is bounded by memory rather than

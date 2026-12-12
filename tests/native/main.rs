@@ -12,7 +12,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 /// One fixture and the exact stdout it must produce.
 struct Case {
@@ -41,6 +41,19 @@ const CASES: &[Case] = &[
     Case {
         name: "branch",
         stdout: &["big", "seven", "False"],
+    },
+    // A named function inside another one reads a binding of the enclosing
+    // call; the value is copied where the inner function value is made.
+    Case {
+        name: "closure_named",
+        stdout: &["5", "10"],
+    },
+    // A lambda that closes over a top-level binding: the copy is made at
+    // creation, and a write inside the body does not change it for the next
+    // call.
+    Case {
+        name: "closure_lambda",
+        stdout: &["11", "11", "15"],
     },
     // Several literals, each printed on its own line by the runtime.
     Case {
@@ -806,6 +819,51 @@ const CASES: &[Case] = &[
             "caught E039",
         ],
     },
+    // Writing a character of text: the language keeps text immutable, so the
+    // store compiles and raises the interpreter's `E139` with its line. A
+    // clause takes it and the text is unchanged; the last write is uncaught.
+    Case {
+        name: "text_write",
+        stdout: &["မြ", "3", "caught E139", "မြန်မာ", "န်"],
+    },
+    // A nested write: the inner collection is read, a copy is changed and
+    // lifted back into its parent, so the outer collection takes the change
+    // while another binding of the same value keeps its own contents. Three
+    // levels, a dict of lists, a tuple of lists and `+=` into an element. The
+    // last three writes put a printing call in an index: `pick` appears once
+    // per level, so no index is evaluated twice.
+    Case {
+        name: "nested_write",
+        stdout: &[
+            "[[1, 9], [3, 4]]",
+            "[[[1, 2]], [[3, 8]]]",
+            "[[1, 9], [3, 4]]",
+            "[[99, 9], [3, 4]]",
+            "{\"a\": [7, 2]}",
+            "[[1, 2], [3, 9]]",
+            "([5], [2])",
+            "pick",
+            "[[1, 9], [3, 4]]",
+            "pick",
+            "[[1, 7], [3, 4]]",
+            "pick",
+            "[[[1, 8]], [[3, 4]]]",
+        ],
+    },
+    // `{အတု <field>}` in a constructor: the field is read off the object being
+    // built and displayed by its kind (int, float, text, bool, list). A field
+    // that is not set yet raises `E059` on the literal's line -- caught once,
+    // then uncaught, so the program exits 1 after the last printed line.
+    Case {
+        name: "self_field_text",
+        stdout: &[
+            "အမှတ် = (3, 4)",
+            "3",
+            "n=7 f=2.5 s=မြန်မာ b=True l=[1, 2]",
+            "7",
+            "caught E059",
+        ],
+    },
     // `sum()` over a list, a tuple, a set and a parameter (int and float
     // elements), with the interpreter's f64 accumulation and saturating int
     // answer, and `keys()` over a dict: printed, indexed and iterated.
@@ -863,6 +921,76 @@ const CASES: &[Case] = &[
             "{\"X-Probe\": \"yes\"}",
             "server-response {status: 302, အခြေအနေကုဒ်: 302, body: \"\", အကြောင်းအရာ: \"\", content_type: \"\", အမျိုးအစား: \"\", headers: {\"Location\": \"/hello\"}, ခေါင်းစီး: {\"Location\": \"/hello\"}}",
             "301",
+        ],
+    },
+    // `<fn> အဖြစ် <alias>`: a call to the alias reaches the function it
+    // names, and the alias statement itself costs nothing.
+    Case {
+        name: "alias_statement",
+        stdout: &["3", "30"],
+    },
+    // `<n> ကို စောင့်ပါ။` lowers to the `အချိန်` library's `စောင့်` with its
+    // import added, so a zero amount sleeps and the program carries on.
+    Case {
+        name: "wait_statement",
+        stdout: &["before", "after"],
+    },
+    // `xs[i] += n` and `d[k] += n`: one read, the operator, one write.
+    Case {
+        name: "compound_index",
+        stdout: &["[11, 2, 3]", "6"],
+    },
+    // `<value> သည် <type>`: a settled kind decides at build time.
+    Case {
+        name: "type_test",
+        stdout: &["x is not str", "f is float", "b is bool"],
+    },
+    // The same test on a mixed collection's element reads its run-time tag.
+    Case {
+        name: "dyn_type_test",
+        stdout: &["elem is str", "first is not str"],
+    },
+    // `x = loop { ... break <value> }`, with the default seed and a nested
+    // plain loop whose break value is dropped.
+    Case {
+        name: "loop_value",
+        stdout: &["12", "hi", "2"],
+    },
+    // `break <value>` in a plain loop evaluates the value and ends the loop.
+    Case {
+        name: "break_value",
+        stdout: &["done"],
+    },
+    // `map`/`filter`/`reduce` add their Akkhara body on first use, so the
+    // callback is an ordinary function value.
+    Case {
+        name: "hof",
+        stdout: &["[2, 4, 6, 8, 10]", "[2, 4]", "15"],
+    },
+    // A named function is a callback too, and the Myanmar spelling works.
+    Case {
+        name: "hof_named",
+        stdout: &["[2, 4, 6]", "[3, 4]", "[1, 4, 9]"],
+    },
+    // A name the program defines itself keeps its own meaning.
+    Case {
+        name: "hof_own",
+        stdout: &["mine"],
+    },
+    // The Myanmar spelling of the same three helpers, with a named callback.
+    Case {
+        name: "hof_my",
+        stdout: &["[2, 4, 6, 8, 10]", "[2, 4]", "15", "[1, 4, 9]"],
+    },
+    // A `break`, a `continue` and a `return` that leave a `try`/`finally`: each
+    // runs the `finally` (the inner one first when two enclose the jump), then
+    // goes where it was aimed. The break in the first loop stores its value
+    // before the block runs, so the loop answers 7.
+    Case {
+        name: "break_finally",
+        stdout: &[
+            "start", "body", "fin", "7", "1", "cfin", "cfin", "cfin", "30", "inner", "outer",
+            "42", "end",
         ],
     },
 ];
@@ -1192,6 +1320,75 @@ fn built_programs_match_the_interpreter() {
     assert!(
         failures.is_empty(),
         "{} native check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `input(prompt)` reads one line of standard input: the prompt is written
+/// with no newline, a `\r\n` ending is one terminator (not a second empty
+/// line), and the end of input answers an empty line.
+#[test]
+fn the_input_builtin_reads_a_line_from_stdin() {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: the native backend writes x86_64 only");
+        return;
+    }
+    let mut failures = Vec::new();
+    for (optimize, label) in [(true, "opt"), (false, "no-opt")] {
+        let dir = work_dir("input_text", label);
+        let source = dir.join("input_text.akk");
+        fs::copy(fixtures().join("input_text.akk"), &source).expect("the fixture");
+
+        let built = build(&source, optimize);
+        if !built.status.success() {
+            failures.push(format!(
+                "input_text ({label}): `akk build` failed with {}\n    stderr: {}",
+                built.status,
+                text(&built.stderr).trim()
+            ));
+            continue;
+        }
+        let program = executable_for(&source);
+
+        // Two answers, with the Windows line ending, and the empty line of an
+        // input that has ended.
+        for (stdin, want) in [
+            ("Dara\r\nignored\r\nZaw\r\n", "Name: Hello, Dara!\nask: who? yes\n"),
+            ("", "Name: Hello, !\nask: who? no\n"),
+        ] {
+            use std::io::Write;
+            let mut child = Command::new(&program)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn the built program");
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin pipe")
+                .write_all(stdin.as_bytes())
+                .expect("write stdin");
+            let native = child.wait_with_output().expect("wait for the program");
+            let stdout = text(&native.stdout);
+            if stdout != want {
+                failures.push(format!(
+                    "input_text ({label}, stdin {stdin:?}): stdout was {stdout:?}, expected {want:?}"
+                ));
+            }
+            if native.status.code() != Some(0) {
+                failures.push(format!(
+                    "input_text ({label}, stdin {stdin:?}): exit {}\n    stderr: {}",
+                    native.status,
+                    text(&native.stderr).trim()
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} input check(s) failed:\n\n{}",
         failures.len(),
         failures.join("\n\n")
     );
@@ -1753,11 +1950,6 @@ const REFUSED: &[Refused] = &[
         name: "catch_code",
         mentions: "E036",
         source: "စမ်းရန်\n    print(\"ok\");\nE036 ကို ဖမ်းပါ။\n    print(\"never\");\nပြီး။\n",
-    },
-    Refused {
-        name: "closure",
-        mentions: "closes over a binding",
-        source: "fn outer() {\n    n သည် 1 ဖြစ်၏။\n    fn inner() {\n        return n;\n    }\n    return inner();\n}\nouter() ကို ဖော်ပြပါ။\n",
     },
     // A class builds an object now, but what a field holds is only known at
     // run time, so arithmetic on a field is still refused by name.

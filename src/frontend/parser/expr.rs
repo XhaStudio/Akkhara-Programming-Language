@@ -813,7 +813,7 @@ pub(crate) fn parse_primary_at(
             Ok((Expr::Neg(Box::new(inner), op_line), next))
         }
         Tok::Num(s) => Ok((num_lit(s), pos + 1)),
-        Tok::Str(s) => Ok((Expr::StrLit(s.clone()), pos + 1)),
+        Tok::Str(s) => Ok((Expr::StrLit(s.clone(), tokens[pos].line), pos + 1)),
         Tok::Bool(b) => Ok((Expr::BoolLit(*b), pos + 1)),
         Tok::Ident(s) => match s.as_str() {
             "True" => Ok((Expr::BoolLit(true), pos + 1)),

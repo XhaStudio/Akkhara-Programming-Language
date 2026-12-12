@@ -1,0 +1,21 @@
+# `x = loop { ... break <value> }`: the binding is seeded with its type's
+# default, a plain loop's `break <value>` is evaluated and dropped, and the
+# outer loop's own break stores its value.
+total :int = loop{
+    total += 3;
+    if (total > 10){
+        break total
+    }
+}
+print(total);
+name :str = loop {
+    break "hi";
+}
+print(name);
+n :int = loop{
+    loop {
+        break 7;
+    }
+    break 2;
+}
+print(n);

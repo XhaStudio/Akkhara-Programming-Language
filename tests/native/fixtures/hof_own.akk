@@ -1,0 +1,6 @@
+# A function the program defines itself keeps its own meaning: the builtin
+# body is only added for a name the program does not define.
+fn map(xs, f) {
+    return "mine";
+}
+print(map([1], fn(x) { x }));

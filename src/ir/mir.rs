@@ -188,6 +188,9 @@ pub(crate) enum MirInst {
         /// The source line: a missing field reports the interpreter's `E082`,
         /// and a value that is not an object its `E083`, both quoting it.
         line: usize,
+        /// `{အတု <field>}`: the sentence a field that is not set yet raises
+        /// instead, the value model's `E059`. `None` is a plain field read.
+        missing: Option<String>,
     },
     /// A fresh object of `class`, made by the runtime's object layer.
     NewObject {

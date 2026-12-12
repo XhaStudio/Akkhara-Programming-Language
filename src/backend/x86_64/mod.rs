@@ -224,6 +224,8 @@ pub(crate) enum Builtin {
     /// `lower(text)` -- text with every scalar's lowercase mapping, with the
     /// `Final_Sigma` rule applied to a capital sigma.
     Lower,
+    /// `input(prompt)`: one line of console input, as text.
+    Input,
 }
 
 /// The builtin called `name`, if the slice emits it. A user function of the
@@ -261,6 +263,7 @@ pub(crate) fn builtin(name: &str) -> Option<Builtin> {
         "trim" => Some(Builtin::Trim),
         "upper" => Some(Builtin::Upper),
         "lower" => Some(Builtin::Lower),
+        "input" => Some(Builtin::Input),
         _ => None,
     }
 }
@@ -605,17 +608,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         learn_var(&mut typed.functions[index].vars, param, Kind::Object)?;
     }
     for (index, function) in program.functions.iter().enumerate() {
-        // The interpreter has one shared environment, not lexical capture: a
-        // captured name is looked up when the lambda runs, so two closures made
-        // by one function alias the same binding (`adder(5)` then `adder(9)`
-        // both read 5 afterwards) and a returned local is gone (`E030`). A
-        // compiled copy would answer differently, so capture is refused until
-        // that model is reproduced exactly.
-        if !function.captures.is_empty() {
-            return Err(unsupported(
-                "a lambda that closes over a binding (the interpreter shares one binding, so a copy could differ)",
-            ));
-        }
         if index == 0 && !function.params.is_empty() {
             return Err(unsupported("a `<main>` with parameters"));
         }
@@ -628,11 +620,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             )));
         }
         for block in &function.blocks {
-            for instruction in &block.insts {
-                if matches!(instruction, MirInst::IsType { .. }) {
-                    return Err(unsupported(name_instruction(instruction)));
-                }
-            }
             if index == 0 {
                 // The interpreter reports `E108` when the top-level program
                 // returns; compiled code would just exit. Refuse the shape
@@ -655,6 +642,23 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                 // The rules either settle or contradict each other; a loop here
                 // would mean a bug, not a program that needs more rounds.
                 return Err(unsupported("this program's value kinds do not settle"));
+            }
+            // A captured binding's kind is the kind the binding has in the
+            // frame that declares it: `VarId` is program-wide, so the enclosing
+            // function's entry is the one to read. This runs every round, so a
+            // kind learned after the capturing body was first walked reaches it.
+            for (index, function) in program.functions.iter().enumerate() {
+                for var in &function.captures {
+                    let from_outer = typed
+                        .functions
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, _)| *other != index)
+                        .find_map(|(_, typed_fn)| typed_fn.vars.get(var).copied());
+                    if let Some(kind) = from_outer {
+                        changed |= learn_var(&mut typed.functions[index].vars, *var, kind)?;
+                    }
+                }
             }
             for (index, function) in program.functions.iter().enumerate() {
                 for block in &function.blocks {
@@ -792,6 +796,37 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
         typed.functions[index].fn_shapes = shapes.into_iter().collect();
         typed.functions[index].var_fn_shapes = var_shapes.into_iter().collect();
+    }
+
+    // A write into text raises the value model's `E139` (text is immutable),
+    // so a clause may name that code. Which bases are text is settled by the
+    // fixpoint above; a list or dict store raises `E049`/`E053` instead.
+    for (index, function) in program.functions.iter().enumerate() {
+        let typed_fn = &typed.functions[index];
+        let writes_text = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .any(|instruction| match instruction {
+                MirInst::StoreIndex { base, .. } => kind_of(base, typed_fn) == Some(Kind::Str),
+                _ => false,
+            });
+        if writes_text {
+            raised.insert("E139");
+        }
+        // `{အတု <field>}` raises the value model's `E059` when the field is
+        // not set yet, so a clause may name that code.
+        let reads_self_field = program.functions[index]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .any(|instruction| match instruction {
+                MirInst::Field { missing, .. } => missing.is_some(),
+                _ => false,
+            });
+        if reads_self_field {
+            raised.insert("E059");
+        }
     }
 
     // Every parameter and every value the generated code will read has to have
@@ -1525,6 +1560,14 @@ fn learn_instruction(
                         return Err(unsupported(&format!("ordering a {} value", kind.name())));
                     }
                 }
+                // The side whose kind is not known yet takes the other side's
+                // kind, so `x > 2` tells `x` it is a number -- a lambda passed
+                // to `filter` learns its parameter from its own comparison.
+                match (left, right) {
+                    (Some(kind), None) => changed |= learn_operand(rhs, kind, typed)?,
+                    (None, Some(kind)) => changed |= learn_operand(lhs, kind, typed)?,
+                    _ => {}
+                }
             } else if let (Some(left), Some(right)) = (left, right) {
                 // `null` is equal to a `null` and to nothing else, whatever
                 // the other side holds, so it is the one kind that need not
@@ -1681,6 +1724,15 @@ fn learn_instruction(
                 // What the caller does with the result tells the callee what
                 // it returns.
                 changed |= set_callee_result(program, typed, callee, index, kind, name)?;
+            }
+            // A function value the callee returns carries the routines it may
+            // hold to the caller, so `step = make(10); step(1)` is a typed
+            // call through the binding.
+            if program.functions[callee].result == Some(Kind::Fn) {
+                let fns = program.functions[callee].result_fns.clone();
+                if !fns.is_empty() {
+                    changed |= learn_fn(&Operand::Temp(*dest), &fns, typed)?;
+                }
             }
             // A collection's element shape travels across the call in both
             // directions: a caller that passes a list of ints tells the
@@ -2246,8 +2298,11 @@ fn learn_instruction(
                 Some(
                     Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null | Kind::Object,
                 ) => {}
+                // A dynamic value carries its tag: the runtime spells whatever
+                // kind it names, as `display` does. `{အတု <field>}` relies on
+                // this, because a field's kind is not known at build time.
+                Some(Kind::Dynamic) | None => {}
                 Some(other) => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
-                None => {}
             }
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
         }
@@ -2335,13 +2390,9 @@ fn learn_instruction(
             }
             // The runtime copies the descriptor with the one element changed
             // and the copy replaces the binding -- the interpreter's value
-            // semantics. A temporary has no binding to replace, so only a
-            // variable base is in the slice.
-            if !matches!(base, Operand::Var(_)) {
-                return Err(unsupported(
-                    "a store into an element of a temporary (the collection has to be held in a variable)",
-                ));
-            }
+            // semantics. A temporary base is the inner collection of a nested
+            // write (`g[0][1] = v`): the copy lands in the temporary, and the
+            // enclosing store lifts it back into its parent.
             let index = &indices[0];
             match kind_of(base, typed) {
                 Some(Kind::List | Kind::Tuple | Kind::Set) => {
@@ -2352,7 +2403,13 @@ fn learn_instruction(
                     changed |= learn_operand(index, Kind::Str, typed)?;
                     changed |= learn_stored(base, value, const_position(index), typed)?;
                 }
-                Some(Kind::Str) => return Err(unsupported("a write into a string")),
+                // Text is immutable in the language itself: the value model's
+                // `set_index` answers `E139`. The store is in the slice, and
+                // the runtime raises that sentence with the statement's line
+                // (catchable, like any other panic); the index is still typed.
+                Some(Kind::Str) => {
+                    changed |= learn_operand(index, Kind::Int, typed)?;
+                }
                 Some(other) => {
                     return Err(unsupported(&format!("a store into a {}", other.name())))
                 }
@@ -2433,10 +2490,14 @@ fn learn_instruction(
             }
             return Ok(changed);
         }
+        // `<value> သည် <type>`: the answer is a bool. The operand's own kind
+        // is not learned -- a test works on any value, and one whose kind is
+        // known only at run time carries its tag in the pair.
+        MirInst::IsType { dest, .. } => {
+            changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+        }
         other => {
-            if matches!(other, MirInst::IsType { .. }) {
-                return Err(unsupported(name_instruction(other)));
-            }
+            let _ = other;
         }
     }
     Ok(changed)
@@ -2502,6 +2563,21 @@ fn learn_builtin(
         // scalars `char::is_whitespace` names, so the rule is the
         // interpreter's `str::trim` exactly, whatever the script.
         Builtin::Trim => {
+            if args.len() != 1 {
+                return Err(one_arg_error(name, args.len()));
+            }
+            match kind_of(&args[0], typed) {
+                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                Some(other) => Err(builtin_error(
+                    name,
+                    &format!("စာသား လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
+                )),
+                None => Ok(false),
+            }
+        }
+        // `input(prompt)` writes the prompt and answers one line of text, so
+        // its argument is text and the result is always text.
+        Builtin::Input => {
             if args.len() != 1 {
                 return Err(one_arg_error(name, args.len()));
             }
@@ -4617,7 +4693,9 @@ mod tests {
     }
 
     #[test]
-    fn a_store_into_a_string_is_refused_by_name() {
+    fn a_store_into_a_string_is_in_the_slice() {
+        // Text is immutable, but the refusal is the runtime's `E139`, not a
+        // build-time `E177`: the statement compiles and raises at run time.
         let function = function(|builder| {
             let var = VarId(0);
             builder.emit(MirInst::StoreVar {
@@ -4633,9 +4711,8 @@ mod tests {
             });
             builder.terminate(Terminator::Exit);
         });
-        let error = analyze(&program_of(vec![function])).expect_err("text is fixed");
-        assert!(error.contains("E177"), "{}", error);
-        assert!(error.contains("write into a string"), "{}", error);
+        let typed = analyze(&program_of(vec![function])).expect("a text store is in the slice");
+        assert_eq!(typed.functions[0].vars.get(&VarId(0)), Some(&Kind::Str));
     }
 
     #[test]

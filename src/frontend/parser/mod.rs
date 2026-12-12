@@ -825,7 +825,7 @@ mod tests {
         );
         assert!(branches[1].cond.is_none(), "the bare မဖြစ်ရင် is the else");
         assert!(
-            matches!(&branches[0].body[0], Stmt::VarDecl { value: Expr::StrLit(_), .. }),
+            matches!(&branches[0].body[0], Stmt::VarDecl { value: Expr::StrLit(..), .. }),
             "{:?}",
             branches[0].body
         );

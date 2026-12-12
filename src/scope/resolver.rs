@@ -14,6 +14,11 @@ use crate::types::Type;
 /// One function scope.
 #[derive(Debug)]
 pub(crate) struct Frame {
+    /// A number no other frame ever has. A frame at the same stack depth can be
+    /// entered again later (a function body followed by a top-level lambda),
+    /// so the depth alone cannot tell two frames apart: a name declared in the
+    /// first one would then look local to the second.
+    pub(crate) id: usize,
     /// The parameters, in declaration order.
     pub(crate) params: Vec<VarId>,
     /// The names from enclosing frames this function reads.
@@ -24,6 +29,8 @@ pub(crate) struct Frame {
 pub(crate) struct Resolver {
     table: SymbolTable,
     stack: Vec<Frame>,
+    /// The id the next entered frame takes.
+    next_frame: usize,
     unresolved: Vec<Unresolved>,
 }
 
@@ -32,16 +39,18 @@ impl Resolver {
         Resolver {
             table: SymbolTable::default(),
             stack: vec![Frame {
+                id: 0,
                 params: Vec::new(),
                 captures: Vec::new(),
             }],
+            next_frame: 1,
             unresolved: Vec::new(),
         }
     }
 
-    /// The frame being filled: `0` for the top-level statements.
+    /// The id of the frame being filled: `0` for the top-level statements.
     pub(crate) fn depth(&self) -> usize {
-        self.stack.len() - 1
+        self.stack.last().map_or(0, |frame| frame.id)
     }
 
     /// Declare `name` in the current frame.
@@ -54,8 +63,12 @@ impl Resolver {
     ) -> VarId {
         let frame = self.depth();
         let id = self.table.declare(name, kind, line, frame, ty);
-        if kind == SymbolKind::Param && !self.stack[frame].params.contains(&id) {
-            self.stack[frame].params.push(id);
+        if kind == SymbolKind::Param {
+            if let Some(current) = self.stack.last_mut() {
+                if !current.params.contains(&id) {
+                    current.params.push(id);
+                }
+            }
         }
         id
     }
@@ -64,11 +77,14 @@ impl Resolver {
     /// found in an enclosing function is marked captured.
     pub(crate) fn resolve(&mut self, name: &str) -> Option<VarId> {
         let current = self.depth();
-        for frame in (0..=current).rev() {
+        for position in (0..self.stack.len()).rev() {
+            let frame = self.stack[position].id;
             if let Some(id) = self.table.find_in_frame(name, frame) {
                 if frame != current {
                     self.table.get_mut(id).captured = true;
-                    capture::record(&mut self.stack[current].captures, id, frame);
+                    if let Some(owner) = self.stack.last_mut() {
+                        capture::record(&mut owner.captures, id, frame);
+                    }
                 }
                 return Some(id);
             }
@@ -100,7 +116,10 @@ impl Resolver {
     /// Enter a function (or lambda) body; its parameters are declared in the
     /// new frame.
     pub(crate) fn enter(&mut self, params: &[String], line: usize) {
+        let id = self.next_frame;
+        self.next_frame += 1;
         self.stack.push(Frame {
+            id,
             params: Vec::new(),
             captures: Vec::new(),
         });

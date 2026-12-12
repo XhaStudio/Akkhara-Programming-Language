@@ -10,7 +10,8 @@ use super::symbol::VarId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Capture {
     pub(crate) var: VarId,
-    /// The frame index the binding lives in; always below the capturing one.
+    /// The id of the frame the binding lives in; always an enclosing frame of
+    /// the capturing one (frame ids are unique, never reused).
     pub(crate) from: usize,
 }
 

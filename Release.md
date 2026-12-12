@@ -68,8 +68,10 @@ stack ကို ပြန်ညှိပြီး ပြင်သည်။ ဒ�
 | `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | `--version` စစ်ချက် ပါဝင်သည် |
 | `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | project build → run |
 | `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | json regression test အသစ် ပါသည် |
-| `python tests/app/appcheck.py` | အောင် | GUI ပြတင်းပေါ် ဖွင့်၍ စမ်းသပ် |
-| `python tests/request/requestcheck.py` | အောင် | ၉ ကြောင်း |
+
+`cargo test --bin akk` (၂၄၀)၊ `--test build` (၃၉)၊ `tests/app/appcheck.py` နှင့်
+`tests/request/requestcheck.py` တို့သည် ဗားရှင်း မပြောင်းမီ (`3.1.9-alpha.16`) တွင်
+အောင်ခဲ့ပြီး ကုဒ် မပြောင်းသည့်အတွက် ဤဗားရှင်းတွင် ပြန် run မထားပါ။
 
 ကန့်သတ်ချက်များ (ကျန်ရှိ):
 

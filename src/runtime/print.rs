@@ -15,6 +15,8 @@ use crate::runtime::Target;
 pub(crate) struct Platform {
     pub(crate) handle: Option<u32>,
     pub(crate) write: Option<u32>,
+    /// `ReadFile`, the console reader `input` uses.
+    pub(crate) read: Option<u32>,
     pub(crate) exit: Option<u32>,
     /// The heap's `VirtualAlloc`, which `heap.rs` calls when a chunk is full.
     pub(crate) virtual_alloc: Option<u32>,
@@ -47,6 +49,12 @@ pub(crate) fn declare_imports(
                 name: "WriteFile",
                 slot: write,
             });
+            let read = data.reserve_slot();
+            imports.push(Import {
+                dll: "kernel32.dll",
+                name: "ReadFile",
+                slot: read,
+            });
             let exit = data.reserve_slot();
             imports.push(Import {
                 dll: "kernel32.dll",
@@ -74,6 +82,7 @@ pub(crate) fn declare_imports(
             Platform {
                 handle: Some(handle),
                 write: Some(write),
+                read: Some(read),
                 exit: Some(exit),
                 virtual_alloc: Some(virtual_alloc),
                 sleep: Some(sleep),

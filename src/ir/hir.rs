@@ -49,7 +49,7 @@ pub(crate) struct HirParam {
     pub(crate) default: Option<HirExpr>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum HirStmt {
     /// A declaration or an assignment. `ty` is the type an eng declaration
     /// wrote, `op` the operator of a compound assignment (`+=`, `-=`, ...);
@@ -67,6 +67,16 @@ pub(crate) enum HirStmt {
         target: HirExpr,
         indices: Vec<HirExpr>,
         value: HirExpr,
+        line: usize,
+    },
+    /// `xs[i] += 1`: the element is read once, the operator is applied, and
+    /// the result is written back through the same index. The target and the
+    /// indices are evaluated once, so a side effect in either happens once.
+    SetIndexOp {
+        target: HirExpr,
+        indices: Vec<HirExpr>,
+        op: char,
+        amount: HirExpr,
         line: usize,
     },
     /// `object.field = value`.
@@ -114,6 +124,14 @@ pub(crate) enum HirStmt {
         line: usize,
     },
     Loop {
+        body: Vec<HirStmt>,
+        line: usize,
+    },
+    /// `<name> :<type> = loop { ... };` -- a loop whose value is the one its
+    /// `break <value>` carries. The binding is seeded with its type's default
+    /// before the body runs, so the body can accumulate into it.
+    LoopValue {
+        var: VarId,
         body: Vec<HirStmt>,
         line: usize,
     },
@@ -190,7 +208,7 @@ pub(crate) enum HirStmt {
     },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct HirArm {
     /// The `case` value, or `None` for `default:`.
     pub(crate) case: Option<HirExpr>,
@@ -198,7 +216,7 @@ pub(crate) struct HirArm {
     pub(crate) line: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct HirBranch {
     /// `None` for the final `မဟုတ်လျှင်` / `else` branch.
     pub(crate) cond: Option<HirExpr>,
@@ -208,7 +226,7 @@ pub(crate) struct HirBranch {
     pub(crate) line: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum HirExpr {
     Int(i64),
     Float(f64),
@@ -238,6 +256,15 @@ pub(crate) enum HirExpr {
     /// `object.field`, with the line of the `.` / `၏` so a missing field
     /// reports the interpreter's `E082`/`E083` on the same line.
     Field(Box<HirExpr>, String, usize),
+    /// `{အတု <field>}` inside a string literal: a field read off the object a
+    /// constructor is filling. It is its own node because a field that is not
+    /// set yet raises interpolation's `E059`, not `E082`; `missing` is that
+    /// sentence, built from the placeholder and its line.
+    SelfField {
+        base: Box<HirExpr>,
+        field: String,
+        missing: String,
+    },
     /// `name(args)`: the parser's one call-shaped node, so this is a class
     /// construction, a user function or a builtin -- decided at run time.
     Call(String, Vec<HirExpr>),

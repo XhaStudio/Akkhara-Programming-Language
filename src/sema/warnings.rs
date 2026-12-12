@@ -598,7 +598,7 @@ impl Collector {
             _ => return None,
         };
         match args.get(index) {
-            Some(Expr::StrLit(name)) => Some(name.clone()),
+            Some(Expr::StrLit(name, _)) => Some(name.clone()),
             _ => None,
         }
     }
@@ -610,7 +610,10 @@ impl Collector {
         // A call can also go through a variable holding a callable
         // (`f = file.read; f(path)`), so the callee counts as read too.
         self.read(name);
-        if matches!(name, "map" | "filter" | "reduce") {
+        if matches!(
+            name,
+            "map" | "filter" | "reduce" | "ပြောင်းလဲ" | "စစ်ထုတ်" | "စုစည်း"
+        ) {
             if let Some(Expr::Ident(callback)) = args.get(1) {
                 self.called.insert(callback.to_string());
             }
@@ -620,7 +623,7 @@ impl Collector {
 
     fn expr(&mut self, e: &Expr) {
         match e {
-            Expr::StrLit(s) => self.read_interpolated(s),
+            Expr::StrLit(s, _) => self.read_interpolated(s),
             Expr::NumLit(_) | Expr::Int(_) | Expr::Float(_) | Expr::BoolLit(_) | Expr::NullLit => {}
             Expr::Ident(name) => self.read(name),
             Expr::Binary(a, _, b, _)
