@@ -171,7 +171,7 @@ pub(crate) fn value_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn op_name_mm(op: char) -> &'static str {
+pub(crate) fn op_name_mm(op: char) -> &'static str {
     match op {
         '+' => "ပေါင်း",
         '-' => "နှတ်",

@@ -199,7 +199,7 @@ runs today.
 (`src/runtime/heap.rs`), the image's 256 KiB chunk plus whatever the
 operating system hands out, with size-class free lists and a documented
 `E177` when it will not grow. Only the `join` builder's scratch block is
-freed, because every other allocation is a value in its own right. A heterogeneous collection is compiled (every element keeps its own tag), but a read of one of its elements has no static kind and is refused; the collection kinds outside the slice are refused too. |
+freed, because every other allocation is a value in its own right. A heterogeneous collection is compiled and a read of one of its elements keeps its tag at run time (see the backend row); the collection kinds outside the slice are refused. A `null` is its own kind: it prints, it is equal to another `null`, and arithmetic, an order or `len` on it compiles into the value model's `E040`, `E042` or `E110` raised at run time, with the line for the first two. |
 | `sema::infer`, `sema::error` | Planned: type inference and typed diagnostics. The language is dynamically typed. |
 | `diagnostics::span`, `diagnostics::render` | Planned: spans with columns and a single renderer. Messages currently carry a line and are formatted where they are produced. |
 

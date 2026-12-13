@@ -1140,6 +1140,27 @@ impl Gen {
                         dest
                     ))
                 })?;
+                // Arithmetic on a `null`: the interpreter's `E040`, written
+                // here with the line, then the jump to the handler. The result
+                // slot is never read.
+                let left_kind = self.kind(lhs)?;
+                let right_kind = self.kind(rhs)?;
+                if left_kind == Kind::Null || right_kind == Kind::Null {
+                    let message = format!(
+                        "E040 လိုင်း {} တွင် {} နှင့် {} ကို {}၍မရပါ။",
+                        line,
+                        left_kind.mm_name(),
+                        right_kind.mm_name(),
+                        crate::value::op_name_mm(*op)
+                    );
+                    let message = data.intern(&message);
+                    code.mov_data_address(RAX, message);
+                    let identity = data.intern("E040");
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_raise_panic");
+                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    return Ok(());
+                }
                 // Arithmetic over a value read out of a mixed collection: the
                 // operator and the two tags go to the runtime, which answers
                 // a fresh pair or raises the value model's sentence.
@@ -1255,6 +1276,24 @@ impl Gen {
                 let left = self.kind(lhs)?;
                 let right = self.kind(rhs)?;
                 let ordered = !matches!(op.as_str(), "==" | "!=");
+                // Ordering a `null` has no answer: the interpreter's `E042`,
+                // then the jump to the handler.
+                if ordered && (left == Kind::Null || right == Kind::Null) {
+                    let message = format!(
+                        "E042 လိုင်း {} တွင် {} နှင့် {} ကို \"{}\" ဖြင့် နှိုင်းယှဉ်၍မရပါ။",
+                        line,
+                        left.mm_name(),
+                        right.mm_name(),
+                        op
+                    );
+                    let message = data.intern(&message);
+                    code.mov_data_address(RAX, message);
+                    let identity = data.intern("E042");
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_raise_panic");
+                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    return Ok(());
+                }
                 // A `null` is equal to a `null` and to nothing else, and its
                 // word is zero -- the word a float `0.0` keeps too -- so the
                 // answer comes from the kinds instead of a word comparison.
@@ -2893,8 +2932,18 @@ impl Gen {
                 // builds into a list descriptor -- `len` of a text that is not
                 // a known constant (a parameter, say) needs that conversion.
                 // A dynamic value carries its tag at run time, so the runtime
-                // dispatches on it.
-                if kind == Kind::Dynamic {
+                // dispatches on it, and a `null` is the interpreter's no-line
+                // `E110`, which the `CheckError` after the call unwinds.
+                if kind == Kind::Null {
+                    let message = data.intern(
+                        "E110 len() စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်",
+                    );
+                    code.mov_data_address(RAX, message);
+                    let identity = data.intern("E110");
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_raise_panic");
+                    code.mov_imm32_zero(RAX, 0);
+                } else if kind == Kind::Dynamic {
                     code.mov_rr(RDI, RAX);
                     code.call("rt_dyn_len");
                 } else {

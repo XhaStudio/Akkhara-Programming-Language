@@ -1018,6 +1018,15 @@ const CASES: &[Case] = &[
             "True", "6.5", "6", "[1.5, 2, 3]", "[\"a\", \"b\", \"c\"]", "2",
         ],
     },
+    // `null` with an operator: equality answers, and arithmetic, ordering and
+    // `len` raise the value model's sentence at the operator's line.
+    Case {
+        name: "null_ops",
+        stdout: &[
+            "False", "True", "True", "False", "E040", "E040 other side", "E042",
+            "E042 other side", "E042 two nulls", "E110 len", "done",
+        ],
+    },
     // The run-time errors those values raise: the value model's sentences, each
     // caught by a clause for its code.
     Case {
@@ -2956,20 +2965,6 @@ fn null_is_refused_where_the_language_has_no_meaning() {
     }
     let cases = [
         (
-            "null_add",
-            "x = null;
-print(x + 1);
-",
-            "arithmetic on a null value",
-        ),
-        (
-            "null_order",
-            "x = null;
-print(x < 1);
-",
-            "ordering a null value",
-        ),
-        (
             "null_condition",
             "x = null;
 if (x) {
@@ -3019,6 +3014,76 @@ print(ys[0] == null);
 
 "
         )
+    );
+}
+
+/// `null` with an operator is the value model's sentence at run time, written
+/// with the line: the build compiles it, and the program exits 1 with that
+/// text on stderr. `len(null)` is the no-line `E110`.
+#[test]
+fn null_operators_fail_at_run_time() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    let cases = [
+        (
+            "null_add",
+            "x = null;\nprint(x + 1);\n",
+            "E040 လိုင်း 2 တွင် null နှင့် ကိန်းပြည့် ကို ပေါင်း၍မရပါ။",
+        ),
+        (
+            "null_order",
+            "x = null;\nprint(x < 1);\n",
+            "E042 လိုင်း 2 တွင် null နှင့် ကိန်းပြည့် ကို \"<\" ဖြင့် နှိုင်းယှဉ်၍မရပါ။",
+        ),
+        (
+            "null_len",
+            "x = null;\nprint(len(x));\n",
+            "E110 len() စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, program, want) in cases {
+        for optimize in [true, false] {
+            let label = if optimize { "opt" } else { "no-opt" };
+            let dir = work_dir(name, label);
+            let source = dir.join(format!("{name}.akk"));
+            fs::write(&source, program).expect("the source");
+
+            let built = build(&source, optimize);
+            if !built.status.success() {
+                failures.push(format!(
+                    "{name} ({label}): `akk build` failed: {}",
+                    text(&built.stderr).trim()
+                ));
+                continue;
+            }
+            let native = execute(&executable_for(&source));
+            let stderr = text(&native.stderr);
+            if native.status.code() != Some(1) {
+                failures.push(format!(
+                    "{name} ({label}): exit {:?}, expected 1",
+                    native.status.code()
+                ));
+            }
+            if !stderr.contains(want) {
+                failures.push(format!(
+                    "{name} ({label}): stderr was {stderr:?}, expected `{want}`"
+                ));
+            }
+            if !program_output(text(&native.stdout)).is_empty() {
+                failures.push(format!(
+                    "{name} ({label}): stdout was {:?}, expected none",
+                    text(&native.stdout)
+                ));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} null run-time check(s) failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
     );
 }
 

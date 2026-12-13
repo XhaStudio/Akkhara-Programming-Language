@@ -860,7 +860,9 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                     MirInst::Binary { op, lhs, rhs, .. } => {
                         let dynamic = kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
                             || kind_of(rhs, typed_fn) == Some(Kind::Dynamic);
-                        if dynamic {
+                        let nulled = kind_of(lhs, typed_fn) == Some(Kind::Null)
+                            || kind_of(rhs, typed_fn) == Some(Kind::Null);
+                        if dynamic || nulled {
                             raised.insert("E040");
                             match op {
                                 '/' => {
@@ -875,10 +877,13 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                             }
                         }
                     }
-                    MirInst::Compare { lhs, rhs, .. } => {
-                        if kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
-                            || kind_of(rhs, typed_fn) == Some(Kind::Dynamic)
-                        {
+                    MirInst::Compare { op, lhs, rhs, .. } => {
+                        let dynamic = kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
+                            || kind_of(rhs, typed_fn) == Some(Kind::Dynamic);
+                        let nulled = (kind_of(lhs, typed_fn) == Some(Kind::Null)
+                            || kind_of(rhs, typed_fn) == Some(Kind::Null))
+                            && !matches!(op.as_str(), "==" | "!=");
+                        if dynamic || nulled {
                             raised.insert("E042");
                         }
                     }
@@ -894,6 +899,17 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         if mixed {
                             raised.insert("E110");
                         }
+                    }
+                    // `len(null)` is the interpreter's no-line `E110`.
+                    MirInst::Call { name, args, .. }
+                        if !user_functions.contains(name.as_str())
+                            && matches!(builtin(name), Some(Builtin::Len))
+                            && args
+                                .first()
+                                .map(|arg| kind_of(arg, typed_fn) == Some(Kind::Null))
+                                .unwrap_or(false) =>
+                    {
+                        raised.insert("E110");
                     }
                     _ => {}
                 }
@@ -1554,6 +1570,13 @@ fn learn_instruction(
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
                 return Ok(changed);
             }
+            // Arithmetic has no meaning for a `null`: the interpreter's `E040`
+            // is written at run time, with the line, and the emitted code
+            // jumps to the handler, so the result kind is never read.
+            if left == Some(Kind::Null) || right == Some(Kind::Null) {
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+                return Ok(changed);
+            }
             // `+` of two strings is the interpreter's one string arithmetic:
             // it concatenates. A string next to anything else is the `E040`
             // the interpreter reports, refused here by name.
@@ -1619,6 +1642,13 @@ fn learn_instruction(
                 // which the interpreter never says; refuse instead of comparing
                 // addresses that no program can see.
                 return Err(unsupported("comparing a function value"));
+            }
+            // Ordering a `null` has no answer, not even for two of them: the
+            // interpreter's `E042` is written at run time and the code jumps
+            // to the handler.
+            if ordered && (left == Some(Kind::Null) || right == Some(Kind::Null)) {
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+                return Ok(changed);
             }
             // A value read out of a mixed collection carries its tag at run
             // time, so equality is the runtime's own rule (`rt_value_eq`).
@@ -2756,6 +2786,8 @@ fn learn_builtin(
                 Some(kind) if kind.is_collection() => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(Kind::Dynamic) => learn_temp(&mut typed.temps, dest, Kind::Int),
+                // The interpreter's no-line `E110` is written at run time.
+                Some(Kind::Null) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(other) => Err(unsupported(&format!("len() of a {}", other.name()))),
                 None => Ok(false),
             }

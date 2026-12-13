@@ -80,9 +80,11 @@
 
 ယခု: `null + 1`, `null < 1`, `len(null)`, `null == 1` စသည် `E177`။
 
-- လုပ်: interpreter ၏ error code များ (`E042`/`E043`/`E110`) ကို run time တွင်
+- လုပ်: interpreter ၏ error code များ (`E040`/`E042`/`E110`) ကို run time တွင်
   ပစ်; `null == x` သည် `False` (ရှိပြီး)။
 - စစ်: fixture `null_ops.akk`။
+- **အခြေအနေ: ပြီး** — `E040`, `E042`, `E110 len` (catch ဖမ်းနိုင်); `if (null)`
+  ၏ `E043` နှင့် အခြား builtin များ၏ `E110` ကို ငြင်းဆဲ (Step.md တွင် ရေး)။
 
 ## အဆင့် ၇ — Constructor arity
 

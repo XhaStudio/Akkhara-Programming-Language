@@ -1739,3 +1739,67 @@ iterate၊ `==`/`!=`၊ `pop`/`remove`၊ arithmetic၊ ordering၊ `sum`၊ `so
 
 **မှတ်ချက်:** `dyn_arith.akk` ၏ မျှော်မှန်း stdout (`["a", "b", "c"]` စသည်) ကို
 native test က စစ်သည်; interpreter နှင့် လိုင်းတိုင်း တိုက်ခြင်း မ ဟုတ်။
+
+### check — အဆင့် ၆: `null` နှင့် အသုံးများ (၂၀၂၆ ဒီဇင်ဘာ ၁၂)
+
+**ရည်ရွယ်:** `null` ပါသော arithmetic၊ ordering နှင့် `len` ကို build အချိန်
+`E177` ဖြင့် ငြင်းမည့်အစား run time တွင် interpreter ၏ စာသားဖြင့် ပစ်ရန်။
+`null == x` သည် `False` (ရှိပြီး)။
+
+**စစ်မည့်အချက်**
+
+1. `x = null; print(x + 1);` → `E040 လိုင်း N တွင် null နှင့် ကိန်းပြည့် ကို
+   ပေါင်း၍မရပါ။`, exit 1။
+2. `print(1 + null);` → တူညီသော `E040` (အစီအစဉ် ပြောင်း)။
+3. `print(x < 1);`, `print(1 > null);`, `print(null <= null);` → `E042 လိုင်း N
+   တွင် null နှင့် ... ဖြင့် နှိုင်းယှဉ်၍မရပါ။`, exit 1။
+4. `print(null == 1);` → `False`; `print(null != 1);` → `True`;
+   `print(null == null);` → `True` (ယခင်အတိုင်း)။
+5. `print(len(null));` → `E110 len() စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊
+   null ရပါသည်`, exit 1။
+6. ထို code သုံးခုကို `စမ်းရန်`/`ဖမ်းပါ` ဖြင့် ဖမ်းနိုင်ရမည်; ဖမ်းပြီးနောက်
+   ပရိုဂရမ် ဆက်လက် လည်ပတ်ရမည်။
+7. fixture `null_ops.akk` + `CASES`။ `tests/native/main.rs` ၏
+   `null_is_refused_where_the_language_has_no_meaning` မှ `null_add` နှင့်
+   `null_order` ကို ဖယ် (အပြုသဘော fixture ဖြင့် အစားထိုး); `null_condition`
+   နှင့် `null_dynamic` ကို ဆက်ထား။
+8. `cargo test --test native`, `--test build`, `--test parity`, `--bin akk` အောင်။
+
+**ကန့်သတ်ချက် (ဤအဆင့်တွင် မ လုပ်သေး):** `if (null)` ၏ `E043` နှင့်
+`abs(null)`/`sum(null)` ကဲ့သို့ အခြား builtin များ၏ `E110` ကို ငြင်းဆဲ;
+ထို အတွက် `Branch` တွင် လိုင်း လိုသည်။
+
+#### ၆ ပြင်ဆင်ချက်
+
+- `mod.rs` `Binary`: တစ်ဖက် `Null` ဖြစ်လျှင် dest `Int` ဟု မှတ်၍ ခွင့်ပြု
+  (ကုဒ်က handler သို့ ခုန်သဖြင့် dest ကို မ ဖတ်)။
+- `mod.rs` `Compare`: ordering တွင် တစ်ဖက် `Null` ဖြစ်လျှင် dest `Bool` ဟု မှတ်။
+  `==`/`!=` ၏ null စည်းမျဉ်းကို မ ထိ။
+- `mod.rs` `Len`: `Null` အတွက် dest `Int`။
+- `raised` pass: Null ပါ arithmetic → `E040`; Null ပါ ordering → `E042`;
+  `len(null)` → `E110`။
+- `gen.rs` `Binary`/`Compare`: static `Null` ဖြစ်လျှင် စာသားကို build အချိန်
+  intern လုပ်၍ `rt_raise_panic` (identity `E040`/`E042`) ပြီး `target` သို့ ခုန်။
+- `gen.rs` `Len`: `Null` ဖြစ်လျှင် `E110` စာသား (လိုင်း မ ပါ) ဖြင့်
+  `rt_raise_panic`; နောက်က `CheckError` က ဖမ်းသည်။
+
+#### ၆ ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `x + 1` (x = null) | အောင် | `E040 လိုင်း 2 တွင် null နှင့် ကိန်းပြည့် ကို ပေါင်း၍မရပါ။`, exit 1 |
+| လက်ဖြင့်: `1 + null` | အောင် | `E040 လိုင်း 1 တွင် ကိန်းပြည့် နှင့် null ကို ...` (အစီအစဉ် မှန်) |
+| လက်ဖြင့်: `x < 1`, `1 > null` | အောင် | `E042` စာသား နှစ်မျိုး, exit 1 |
+| လက်ဖြင့်: `len(null)` | အောင် | `E110 len() စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်`, exit 1 |
+| လက်ဖြင့်: `null == 1` / `!=` / `== null` | အောင် | `False`, `True`, `True` |
+| လက်ဖြင့်: catch သုံးခု | အောင် | `E040`, `E042`, `E110` ဖမ်းပြီး `after` ဆက်လုပ်, exit 0 |
+| လက်ဖြင့်: `null_ops.akk` | အောင် | ၁၁ လိုင်း မှန် |
+| `cargo test --test native` | **၃၁ အောင်၊ ၀ ကျ** | ၇၁၅.၅ စက္ကန့်; `null_ops` နှင့် `null_operators_fail_at_run_time` ပါ |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၃၆.၉ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၄၈.၄ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၃၀.၆ စက္ကန့် |
+
+**မှတ်ချက်:** ပထမ `--bin akk` run တွင် `runtime::serve::writer_check::a_204_carries_no_length`
+ကျသည်; တစ်ခုတည်း ပြန်လုပ် (၃/၀) နှင့် တစ်ခုလုံး ပြန်လုပ် (၂၄၀/၀) တွင် အောင်။
+`null` နှင့် မသက်ဆိုင်; parallel run ၏ flake ဟု မှတ် (အကြောင်းရင်း မ စစ်ရသေး)။

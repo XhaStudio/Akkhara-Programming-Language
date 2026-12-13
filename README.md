@@ -314,9 +314,12 @@ error.
   nothing else -- `x == 0.0` stays `False` even though the two words are both
   zero, because the kinds decide it, not the bits -- and a `null` travels
   through collections, parameters and results like any other value.
-  Arithmetic, ordering, a condition, `len` or a comparison of a value read
-  out of a mixed collection with `null` is refused with `E177` rather than
-  guessed at.
+  Arithmetic, ordering and `len` on a `null` compile and raise the value
+  model's sentence at run time, with the line for the first two: `E040` for
+  arithmetic, `E042` for an order (even between two `null`s) and the no-line
+  `E110` for `len`. Each is a pending error, so a clause for the code catches
+  it. A condition that is a `null` and a comparison of a value read out of a
+  mixed collection with `null` are still refused with `E177`.
 - `akk build` has function values. A lambda (`fn(x) { x * x; }`) or a
   function named without calling it (`alias = double;`) is a value that can
   be stored, passed to a function, returned and called through the name it

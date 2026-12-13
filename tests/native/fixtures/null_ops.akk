@@ -1,0 +1,47 @@
+# null_ops.akk -- `null` is equal to a `null` and to nothing else, and every
+# other use is the value model's run-time sentence: `E040` for arithmetic,
+# `E042` for ordering and the no-line `E110` for `len`. Each one is a pending
+# error, so a clause for its code catches it and the program goes on.
+x = null;
+print(null == 1);
+print(null != 1);
+print(null == null);
+print(null != null);
+
+စမ်းရန်
+    print(x + 1);
+E040 ကို ဖမ်းပါ။
+    print("E040");
+ပြီး။
+
+စမ်းရန်
+    print(1 + x);
+E040 ကို ဖမ်းပါ။
+    print("E040 other side");
+ပြီး။
+
+စမ်းရန်
+    print(x < 1);
+E042 ကို ဖမ်းပါ။
+    print("E042");
+ပြီး။
+
+စမ်းရန်
+    print(1 > x);
+E042 ကို ဖမ်းပါ။
+    print("E042 other side");
+ပြီး။
+
+စမ်းရန်
+    print(x <= x);
+E042 ကို ဖမ်းပါ။
+    print("E042 two nulls");
+ပြီး။
+
+စမ်းရန်
+    print(len(x));
+E110 ကို ဖမ်းပါ။
+    print("E110 len");
+ပြီး။
+
+print("done");
