@@ -104,6 +104,7 @@ impl Builder {
             captures,
             blocks: self.blocks,
             temps: self.next_temp,
+            constructor: false,
         }
     }
 }

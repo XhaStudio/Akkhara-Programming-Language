@@ -47,6 +47,7 @@ pub(crate) fn hir_with_units(main: &[Stmt], units: &[(&str, &[Stmt])]) -> HirPro
         body,
         line: 0,
         captures: Vec::new(),
+        constructor: false,
     };
     let (symbols, unresolved) = lower.resolver.into_parts();
     HirProgram {
@@ -1164,6 +1165,7 @@ impl Lower {
             body,
             line,
             captures: frame.captures,
+            constructor: false,
         });
         self.functions.len() - 1
     }
@@ -1215,6 +1217,7 @@ impl Lower {
             body: stmts,
             line,
             captures: frame.captures,
+            constructor: true,
         });
     }
 }
@@ -1316,7 +1319,7 @@ fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<Mir
             Terminator::Return(None)
         });
     }
-    Ok(builder.finish(
+    let mut mir = builder.finish(
         function.name.clone(),
         function.params.iter().map(|param| param.var).collect(),
         function
@@ -1324,7 +1327,9 @@ fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<Mir
             .iter()
             .map(|capture| capture.var)
             .collect(),
-    ))
+    );
+    mir.constructor = function.constructor;
+    Ok(mir)
 }
 
 fn unsupported(line: usize, what: &str) -> String {

@@ -921,13 +921,31 @@ fn class_errors_match_in_both_backends() {
 ",
     );
     // A constructor called with the wrong number of arguments: the interpreter
-    // raised `E034` when it ran. The native backend does not check constructor
-    // arity yet, so the program builds and runs to completion with no output;
-    // that current behaviour is pinned here rather than hidden.
+    // raised `E034` when it ran. The build refuses it by name now, with the
+    // count it saw and the count the class header takes, so an executable is
+    // never written for a call that could only fail.
+    assert_refused(
+        &project,
+        "the constructor `P` with 2 argument(s) (it takes 1)",
+    );
+
+    // The right count still builds and runs: the refusal is about the count,
+    // not about the constructor.
+    write_main(
+        &project,
+        "ပုံသေ P(x) သည်
+             လုပ်ငန်း P()သည်
+        အတု a သည် x ဖြစ်၏။
+    ပြီး။
+         ပြီး။
+         p သည် P(1) ဖြစ်၏။
+         print(p ၏ a);
+",
+    );
     let exe = assert_built(&project);
     let built = run_exe(&exe, &project, &[]);
     assert_eq!(built.status.code(), Some(0));
-    assert_eq!(text(&built.stdout).trim_end(), "");
+    assert_eq!(text(&built.stdout).trim_end(), "1");
 
     let _ = fs::remove_file(&exe);
     write_main(
@@ -944,6 +962,38 @@ fn class_errors_match_in_both_backends() {
     // A field read through the dot spelling is refused while compiling; the
     // interpreter answered a field-not-on-the-object with `E082` at run time.
     assert_refused(&project, "the function value \"p.zz\"");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A plain function called with another number of arguments than it declares
+/// is refused while compiling, with the count it saw and the count the
+/// function takes. A call with the right count still builds and runs.
+#[test]
+fn function_arity_is_refused_by_the_build() {
+    let dir = temp_dir("function-arity");
+    let project = demo(&dir);
+    let define = "fn add(a, b) {\n    return a + b;\n}\n";
+
+    // The interpreter reported `E033` when it ran; the native build refuses
+    // the call instead of running a body whose `b` the caller never passed.
+    write_main(&project, &format!("{define}print(add(1));\n"));
+    assert_refused(&project, "a call to `add` with 1 argument(s) (it takes 2)");
+
+    write_main(&project, &format!("{define}print(add(1, 2, 3));\n"));
+    assert_refused(&project, "a call to `add` with 3 argument(s) (it takes 2)");
+
+    // A call with the declared count builds, and the program prints its sum.
+    write_main(&project, &format!("{define}print(add(1, 2));\n"));
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(without_timing_line(text(&built.stdout)).trim_end(), "3");
 
     let _ = fs::remove_dir_all(&dir);
 }

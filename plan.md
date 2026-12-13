@@ -14,9 +14,9 @@
 | 2 | `pin` ကို run time တွင် စစ်ခြင်း (`E104`) | အလယ် | **ပြီး** |
 | 3 | Library alias ကို သီးခြား statement အဖြစ် ရေးခြင်း | အလယ် | **ပြီး** |
 | 4 | Function value ကို `print` လုပ်ခြင်း | သေး | **ပြီး** |
-| 5 | mixed element ကို arithmetic/နှိုင်းယှဉ်/iterate/`pop`/`sort`/`sum` | ကြီး | ကျန် |
-| 6 | `null` ကို arithmetic/ordering/condition/`len`/နှိုင်းယှဉ် | အလယ် | ကျန် |
-| 7 | Constructor arity ကို build အချိန်တွင် စစ်ခြင်း | အလယ် | ကျန် |
+| 5 | mixed element ကို arithmetic/နှိုင်းယှဉ်/iterate/`pop`/`sort`/`sum` | ကြီး | **ပြီး** |
+| 6 | `null` ကို arithmetic/ordering/condition/`len`/နှိုင်းယှဉ် | အလယ် | **ပြီး** |
+| 7 | Arity ကို build အချိန်တွင် စစ်ခြင်း (constructor + function) | အလယ် | **ပြီး** |
 | 8 | Network: `https` (TLS), DNS အမည်, `serve`, dynamic route | အလွန်ကြီး | ရွှေ့ဆိုင်း |
 
 ## အဆင့် ၁ — mixed element ကို `str()`
@@ -92,8 +92,15 @@
 ကွဲပြားနိုင်)။
 
 - လုပ်: constructor ၏ parameter အရေအတွက်ကို build အချိန်တွင် စစ်;
-  မမှန်လျှင် interpreter ၏ `E100`/`E106` စာသားဖြင့် ငြင်း။
+  မမှန်လျှင် `E177` ဖြင့် ငြင်း (interpreter ၏ E034 စာသား မ ရှိတော့)။
 - စစ်: `tests/build.rs` ၏ `class_errors_match_in_both_backends` ကို တင်းကျပ်။
+- **အခြေအနေ: ပြီး** — အတိအကျ မ ကိုက်လျှင် build မ အောင်; ၂ လုံး/၀ လုံး
+  နှစ်မျိုးလုံး ငြင်း, အရေအတွက် မှန်လျှင် အောင်။
+- **၇B (ပြီး):** constructor မ ဟုတ်သော function ၏ arity ကိုလည်း စစ်;
+  `a call to `add` with N argument(s) (it takes M)` ဖြင့် `E177` ငြင်း။
+  `tests/build.rs` ၏ `function_arity_is_refused_by_the_build` က pin။
+  default parameter ကို native တွင် မ ဖြည့်သေးသဖြင့် argument နည်းခေါ်လျှင်လည်း
+  ငြင်းခံရသည် (အခြေအနေအရ ရိုးသားသော ငြင်းဆိုမှု)။
 
 ## အဆင့် ၈ — Network (ရွှေ့ဆိုင်း)
 

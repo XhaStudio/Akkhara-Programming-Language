@@ -960,7 +960,12 @@ returned nothing, `E118` bad `use` import form.
 - There is no automatic terminator: every statement needs its `;` or `။`,
   even when a line break makes the end obvious.
 - Default parameters are accepted on `fn`, lambda and `လုပ်ငန်း` headers only;
-  a class constructor takes plain parameter names.
+  a class constructor takes plain parameter names, and a call to it must pass
+  exactly that many arguments: another count is refused at build time
+  (`E177`, with both counts) and no executable is written. A call to a plain
+  function is checked the same way (`a call to `add` with N argument(s) (it
+  takes M)`). A native build does not fill a default in yet, so a call that
+  leaves an argument off is refused too.
 - Destructuring takes a list or tuple of plain names: no nested patterns and
   no dict/object destructuring.
 - `switch` is a statement, not a value. Where a value is needed, use a ternary

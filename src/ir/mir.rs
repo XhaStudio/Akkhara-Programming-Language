@@ -44,6 +44,8 @@ pub(crate) struct MirFn {
     pub(crate) blocks: Vec<BasicBlock>,
     /// How many temporaries the function uses, for the dump.
     pub(crate) temps: u32,
+    /// A class's constructor (see `HirFn::constructor`).
+    pub(crate) constructor: bool,
 }
 
 #[derive(Debug)]

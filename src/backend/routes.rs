@@ -294,6 +294,7 @@ mod table_check {
                         term: None,
                     }],
                     temps: 0,
+                    constructor: false,
                 })
                 .collect(),
             libraries: libraries

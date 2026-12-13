@@ -1803,3 +1803,98 @@ native test က စစ်သည်; interpreter နှင့် လိုင်�
 **မှတ်ချက်:** ပထမ `--bin akk` run တွင် `runtime::serve::writer_check::a_204_carries_no_length`
 ကျသည်; တစ်ခုတည်း ပြန်လုပ် (၃/၀) နှင့် တစ်ခုလုံး ပြန်လုပ် (၂၄၀/၀) တွင် အောင်။
 `null` နှင့် မသက်ဆိုင်; parallel run ၏ flake ဟု မှတ် (အကြောင်းရင်း မ စစ်ရသေး)။
+
+### check — အဆင့် ၇: constructor ၏ argument အရေအတွက် (၂၀၂၆ ဒီဇင်ဘာ ၁၂)
+
+**ရည်ရွယ်:** class constructor ကို argument အရေအတွက် မှားခေါ်လျှင် build အချိန်တွင်
+ငြင်းရန်။ ယခု `P(1, 2)` သည် build ဖြစ်ပြီး run လျှင် output မရှိဘဲ exit 0 (တိတ်တဆိတ်
+ကျော်သွား)။
+
+**သတိ:** ယခင် interpreter က run time တွင် `E034` ပစ်ခဲ့သည် (test comment)။
+ထို စာသားကို ဤ repo တွင် မ ရှိတော့သဖြင့် မ ဖန်တီးနိုင်။ `E100`/`E106` သည်
+eng declaration/call ပုံစံ အတွက် ဖြစ်သည်; plan က ခန့်မှန်း မှားခဲ့သည်။
+ထို့ကြောင့် backend ၏ ငြင်းဆိုမှု `E177` ဖြင့်၊ ဘာ မ ကိုက်သည် ကို ရှင်းစွာ
+ရေးပြီး ငြင်းမည်။
+
+**စစ်မည့်အချက်**
+
+1. `ပုံသေ P(x) သည် ... ပြီး။ p သည် P(1, 2) ဖြစ်၏။` → build မ အောင်; stderr တွင်
+   `E177` နှင့် `constructor` (အမည် `P`, ၂ လုံး vs ၁ လုံး) ပါရမည်။ exe မ ကျန်ရ။
+2. `P(1)` (အရေအတွက် မှန်) → အောင်၊ ယခင်အတိုင်း run နိုင်။
+3. `P()` (နည်း) လည်း ငြင်းခံရမည်။
+4. constructor မ ဟုတ်သော function များ၏ arity ကို ဤအဆင့်တွင် မ ပြောင်း
+   (`E177` ငြင်းဆိုမှု ယခင်အတိုင်း; run time တွင် ကျော်သွားသည်)။
+5. `tests/build.rs` ၏ `class_errors_match_in_both_backends` ကို တင်းကျပ်
+   (`assert_built` အစား `assert_refused` + စာသား စစ်)။
+6. `cargo test --test build`, `--test native`, `--test parity`, `--bin akk` အောင်။
+
+#### ၇ ပြင်ဆင်ချက်
+
+- `hir.rs` `HirFn` တွင် `constructor: bool`; `lower.rs` ၏ `class_def` က `true`,
+  အခြား နေရာ `false`။
+- `mir.rs` `MirFn` တွင် လည်း ထို flag; `builder.rs`/`routes.rs` က `false`,
+  `lower.rs` က HirFn မှ ကူးထည့်။
+- `mod.rs` `FnMeta` တွင် `constructor`; `TypedProgram` ဆောက်ရာ၌ ကူး။
+- `mod.rs` `Call`: callee သည် constructor ဖြစ်ပြီး `args.len()` မ ကိုက်လျှင်
+  `E177 a call to the constructor `P` with N arguments (it takes M)` ဖြင့် ငြင်း။
+
+#### ၇ ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `P(1, 2)` (constructor က ၁ လုံး) | အောင် | `E177 ... the constructor `P` with 2 argument(s) (it takes 1)`, exit 1 |
+| လက်ဖြင့်: `P()` | အောင် | `... with 0 argument(s) (it takes 1)`, exit 1 |
+| လက်ဖြင့်: `P(1)` | အောင် | `1` (အရေအတွက် မှန် ဆက်အလုပ်), exit 0 |
+| `cargo test --test build class_errors_match_in_both_backends` | အောင် | ယခင် "build ဖြစ်ပြီး output မရှိ" pin ကို `assert_refused` + ၀ လုံး/၂ လုံး + မှန် ၁ လုံး run စစ်ဖြင့် အစားထိုး |
+| `cargo test --test native` | **၃၁ အောင်၊ ၀ ကျ** | ၅၈၂.၀ စက္ကန့် |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၄၅.၇ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၅၃.၉ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၄၆.၉ စက္ကန့် |
+
+**ကျန်:** `p.method(...)` ခေါ်ပုံ၏ arity ကို မ စစ်ရသေး။
+
+### check — အဆင့် ၇B: function ၏ argument အရေအတွက် (၂၀၂၆ ဒီဇင်ဘာ ၁၃)
+
+**ရည်ရွယ်:** constructor မ ဟုတ်သော function ကို argument အရေအတွက် မှားခေါ်လျှင်လည်း
+build အချိန်တွင် `E177` ဖြင့် ငြင်းရန်။ ယခု `fn add(a, b)` ကို `add(1)` ဖြင့် ခေါ်လျှင်
+build ဖြစ်ပြီး run လျှင် `b` ကို ဘယ်တုန်းကမှ မ ပေးခဲ့သော တန်ဖိုးအဖြစ် ဖတ်သည်။
+
+**စစ်မည့်အချက်**
+
+1. `fn add(a, b)` နှင့် `add(1)` → build မ အောင်; stderr တွင် `E177` နှင့်
+   `a call to `add` with 1 argument(s) (it takes 2)` ပါရမည်။ exe မ ကျန်ရ။
+2. `add(1, 2, 3)` → လည်း ငြင်းခံရမည် (`with 3 argument(s) (it takes 2)`)。
+3. `add(1, 2)` → အောင်၊ run လျှင် `3` ထွက်ရမည်။
+4. constructor ၏ စာသား `the constructor `P` with …` ယခင်အတိုင်း ရှိရမည်။
+5. default parameter ပါသော function ကို argument နည်းခေါ်လျှင်လည်း ငြင်းခံရမည်
+   (native သည် default တန်ဖိုး မ ဖြည့်သေး) — `E177` ဖြင့် ရိုးသားစွာ ငြင်း။
+6. `tests/build.rs` တွင် `function_arity_is_refused_by_the_build` အသစ် ထည့်;
+   `cargo test --test build`, `--test native`, `--test parity`, `--bin akk` အောင်။
+
+#### ၇B ပြင်ဆင်ချက်
+
+- `mod.rs` `Call`: `fn_meta.arity` ကို constructor/အခြား မခွဲဘဲ စစ်။
+  constructor ဆိုလျှင် `the constructor `P``, အခြားဆိုလျှင် `a call to `add``
+  ဖြင့် `E177` ငြင်း။
+- `tests/build.rs` တွင် `function_arity_is_refused_by_the_build` ထည့် (1/3/2 လုံး)။
+- `tests/parity/expectations.txt` ၏ `defaults` ငြင်းဆိုမှုကို `a call to `greet``
+  သို့ ပြင်။ ယခင် `the run-time name "seen"` မတိုင်မီ `greet("A")` က အရင်
+  ငြင်းခံရသည်။ fixture သည် ငြင်းခံရဆဲ (`E177`) ဖြစ်ပြီး dynamic-scope pin ကို
+  `lambda_capture` (`the run-time name "n"`) က ဆက်ထိန်းထားသည်။
+
+#### ၇B ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `fn add(a, b)` + `add(1)` | ငြင်း | `E177 ... a call to `add` with 1 argument(s) (it takes 2)`, exit 1 |
+| လက်ဖြင့်: `greet("A")` (default param) | ငြင်း | `a call to `greet` with 1 argument(s) (it takes 2)` — default မ ဖြည့်သေး |
+| `cargo test --test build function_arity_is_refused_by_the_build` | အောင် | ၁/၃ လုံး ငြင်း၊ ၂ လုံးဖြင့် `3` run |
+| `cargo test --test build` | **၄၀ အောင်၊ ၀ ကျ** | ၇၀.၇ စက္ကန့် |
+| `cargo test --test native` | **၃၁ အောင်၊ ၀ ကျ** | ၇၄၈.၈ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၈၇.၂ စက္ကန့် (ပထမ run တွင် `defaults` ကျ; expectation ပြင်ပြီး အောင်) |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၁.၅ စက္ကန့် |
+
+**ကျန်:** `p.method(...)` ခေါ်ပုံ၏ arity ကို မ စစ်ရသေး; default parameter
+တန်ဖိုးကို native တွင် မ ဖြည့်ရသေး။

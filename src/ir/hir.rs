@@ -39,6 +39,10 @@ pub(crate) struct HirFn {
     /// Names from enclosing functions this body reads (captured by value when
     /// the function value is created, exactly as `interp` does).
     pub(crate) captures: Vec<Capture>,
+    /// A class's constructor: the function a `P(...)` call runs. Its argument
+    /// count is the class header's, so a call with a different count is a
+    /// broken program the backend refuses by name.
+    pub(crate) constructor: bool,
 }
 
 #[derive(Debug)]

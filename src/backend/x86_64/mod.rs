@@ -365,6 +365,9 @@ pub(crate) struct TypedProgram {
 pub(crate) struct FnMeta {
     pub(crate) arity: usize,
     pub(crate) captures: usize,
+    /// A class's constructor: a call with a different argument count is a
+    /// broken program, refused by name.
+    pub(crate) constructor: bool,
 }
 
 /// A function value's calling convention, resolved once the results have
@@ -589,6 +592,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         .map(|function| FnMeta {
             arity: function.params.len(),
             captures: function.captures.len(),
+            constructor: function.constructor,
         })
         .collect();
     let mut typed = TypedProgram {
@@ -1827,9 +1831,27 @@ fn learn_instruction(
                     MAX_ARGS
                 )));
             }
-            // A call with the wrong number of arguments cannot run at all (the
-            // interpreter reports E033), so it is left to the oracle instead of
-            // inventing a different diagnostic here.
+            // A routine takes exactly its parameter list: a constructor's
+            // header, or a function's parameters. A call with another count
+            // would read arguments the caller never passed, so it is a broken
+            // program and is refused here rather than run. A constructor is
+            // named as such; a function keeps its plain call spelling.
+            {
+                let meta = program.fn_meta.get(callee).copied().unwrap_or_default();
+                if args.len() != meta.arity {
+                    let what = if meta.constructor {
+                        format!("the constructor `{}`", name)
+                    } else {
+                        format!("a call to `{}`", name)
+                    };
+                    return Err(unsupported(&format!(
+                        "{} with {} argument(s) (it takes {})",
+                        what,
+                        args.len(),
+                        meta.arity
+                    )));
+                }
+            }
             let arity = callee_params(program, typed, callee, index);
             for (position, arg) in args.iter().enumerate() {
                 if position >= arity {
