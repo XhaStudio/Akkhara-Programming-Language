@@ -964,8 +964,9 @@ returned nothing, `E118` bad `use` import form.
   exactly that many arguments: another count is refused at build time
   (`E177`, with both counts) and no executable is written. A call to a plain
   function is checked the same way (`a call to `add` with N argument(s) (it
-  takes M)`). A native build does not fill a default in yet, so a call that
-  leaves an argument off is refused too.
+  takes M)`). A native build fills a default at a named call (`greet("Su")`),
+  but a call through a function value must still pass every argument: the
+  value's arity is fixed when it is called.
 - Destructuring takes a list or tuple of plain names: no nested patterns and
   no dict/object destructuring.
 - `switch` is a statement, not a value. Where a value is needed, use a ternary

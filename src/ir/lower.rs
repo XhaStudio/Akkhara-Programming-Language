@@ -1139,13 +1139,14 @@ impl Lower {
         body: &[Stmt],
         line: usize,
     ) -> usize {
-        // Defaults are expressions of the enclosing scope: they are written in
-        // the caller's world, not the callee's.
+        self.resolver.enter(params, line);
+        // A default is evaluated in the call's own frame, so it can read the
+        // parameters before it (`fn f(a, b = a + 1)`). It is resolved after
+        // the frame is entered for exactly that reason.
         let defaults: Vec<Option<HirExpr>> = defaults
             .iter()
             .map(|default| default.as_ref().map(|value| self.expr(value)))
             .collect();
-        self.resolver.enter(params, line);
         let body = self.stmts(body);
         let frame = self.resolver.leave();
         let params = frame
@@ -1259,12 +1260,98 @@ fn opaque(what: &str, line: usize) -> HirStmt {
 
 // --- HIR -> MIR ------------------------------------------------------------
 
+/// How a call fills the trailing parameters a default gives a function.
+#[derive(Debug, Clone)]
+struct DefaultInfo {
+    /// The parameters without a default: the fewest a call may supply. A call
+    /// below that keeps its own count, so the analyzer refuses it.
+    required: usize,
+    /// The full parameter count.
+    total: usize,
+    /// For each parameter, the helper that computes its default, if it has
+    /// one. A helper takes the parameters before it and returns the value.
+    helpers: Vec<Option<String>>,
+}
+
+/// The name of the helper that computes `function`'s parameter `position`.
+/// `#` cannot appear in a name a program writes, so it cannot collide.
+fn default_helper_name(function: &str, position: usize) -> String {
+    format!("{}#default#{}", function, position)
+}
+
 /// Lower every HIR function to basic blocks, top-level statements first.
 pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
-    let mut functions = Vec::with_capacity(program.functions.len() + 1);
-    functions.push(lower_fn(&program.main, true, &program.script_libraries)?);
+    // The functions whose trailing parameters carry a default. A call that
+    // leaves one off computes it with a helper first, so the call itself
+    // still passes every argument and the defaults run in the callee's own
+    // frame, where they can read the parameters before them.
+    let mut defaults: std::collections::HashMap<String, DefaultInfo> =
+        std::collections::HashMap::new();
     for function in &program.functions {
-        functions.push(lower_fn(function, false, &program.script_libraries)?);
+        if function.constructor {
+            continue;
+        }
+        let required = function
+            .params
+            .iter()
+            .filter(|param| param.default.is_none())
+            .count();
+        if required < function.params.len() {
+            defaults.insert(
+                function.name.clone(),
+                DefaultInfo {
+                    required,
+                    total: function.params.len(),
+                    helpers: (0..function.params.len())
+                        .map(|position| {
+                            function.params[position]
+                                .default
+                                .as_ref()
+                                .map(|_| default_helper_name(&function.name, position))
+                        })
+                        .collect(),
+                },
+            );
+        }
+    }
+    let mut functions = Vec::with_capacity(program.functions.len() + 1);
+    let mut needed = Vec::new();
+    let (main, more) = lower_fn(&program.main, true, &program.script_libraries, &defaults)?;
+    functions.push(main);
+    needed.extend(more);
+    for function in &program.functions {
+        let (lowered, more) = lower_fn(function, false, &program.script_libraries, &defaults)?;
+        functions.push(lowered);
+        needed.extend(more);
+    }
+    // Each helper is a plain function: its parameters are the ones before the
+    // defaulted one, and its body returns the default. Only the helpers a
+    // call actually needs are built, so an unused default costs nothing.
+    let mut made = std::collections::HashSet::new();
+    while let Some((name, position)) = needed.pop() {
+        if !made.insert((name.clone(), position)) {
+            continue;
+        }
+        let Some(function) = program.functions.iter().find(|f| f.name == name) else {
+            continue;
+        };
+        let Some(default) = function.params[position].default.clone() else {
+            continue;
+        };
+        let helper = HirFn {
+            name: default_helper_name(&name, position),
+            params: function.params[..position].to_vec(),
+            body: vec![HirStmt::Return {
+                value: Some(default),
+                line: function.line,
+            }],
+            line: function.line,
+            captures: function.captures.clone(),
+            constructor: false,
+        };
+        let (lowered, more) = lower_fn(&helper, false, &program.script_libraries, &defaults)?;
+        functions.push(lowered);
+        needed.extend(more);
     }
     // The libraries this program may call, in written order. The statements
     // themselves lower to nothing: a compiled library is pure computation
@@ -1282,7 +1369,14 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
     })
 }
 
-fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<MirFn, String> {
+/// Lower one function. It also reports the default helpers its calls need, so
+/// `mir` can build them after the program's own functions.
+fn lower_fn(
+    function: &HirFn,
+    is_main: bool,
+    libraries: &[String],
+    defaults: &std::collections::HashMap<String, DefaultInfo>,
+) -> Result<(MirFn, Vec<(String, usize)>), String> {
     let mut builder = Builder::new();
     let mut ctx = Ctx {
         loops: Vec::new(),
@@ -1292,6 +1386,8 @@ fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<Mir
         is_main,
         finallys: Vec::new(),
         script_libraries: libraries.to_vec(),
+        defaults: defaults.clone(),
+        needed: Vec::new(),
     };
     // A function body's last expression is its value: `fn(x) { x * x; }`
     // returns the product, which is what the interpreter's bodies do. The
@@ -1329,7 +1425,12 @@ fn lower_fn(function: &HirFn, is_main: bool, libraries: &[String]) -> Result<Mir
             .collect(),
     );
     mir.constructor = function.constructor;
-    Ok(mir)
+    mir.required = function
+        .params
+        .iter()
+        .filter(|param| param.default.is_none())
+        .count();
+    Ok((mir, ctx.needed))
 }
 
 fn unsupported(line: usize, what: &str) -> String {
@@ -1365,6 +1466,12 @@ struct Ctx {
     /// The script libraries compiled into this program: an import naming one
     /// has no loader to run, so it is accepted instead of refused.
     script_libraries: Vec<String>,
+    /// How a call fills the trailing parameters a default gives a function
+    /// (see `mir`).
+    defaults: std::collections::HashMap<String, DefaultInfo>,
+    /// The default helpers this function's calls need, as `(function,
+    /// parameter)`. `mir` builds each one after the program's own functions.
+    needed: Vec<(String, usize)>,
 }
 
 /// Where a raise (or a call that may raise) goes when no try in this function
@@ -2324,7 +2431,31 @@ fn operand(
             Operand::Temp(dest)
         }
         HirExpr::Call(name, args) => {
-            let args = operands(builder, ctx, args, line)?;
+            let mut args = operands(builder, ctx, args, line)?;
+            // A call that leaves a default off computes it first, in order, so
+            // one default can read an earlier one; the call then passes every
+            // argument, exactly as the interpreter's frame does.
+            if let Some(info) = ctx.defaults.get(name).cloned() {
+                if args.len() >= info.required && args.len() < info.total {
+                    for position in args.len()..info.total {
+                        let Some(helper) = info.helpers[position].clone() else {
+                            break;
+                        };
+                        if !ctx.needed.contains(&(name.clone(), position)) {
+                            ctx.needed.push((name.clone(), position));
+                        }
+                        let dest = builder.temp();
+                        builder.emit(MirInst::Call {
+                            dest,
+                            name: helper,
+                            args: args.clone(),
+                        });
+                        let target = raise_target(builder, ctx);
+                        builder.emit(MirInst::CheckError { target });
+                        args.push(Operand::Temp(dest));
+                    }
+                }
+            }
             let dest = builder.temp();
             builder.emit(MirInst::Call {
                 dest,

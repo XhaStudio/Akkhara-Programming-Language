@@ -39,6 +39,9 @@ pub(crate) struct MirProgram {
 pub(crate) struct MirFn {
     pub(crate) name: String,
     pub(crate) params: Vec<VarId>,
+    /// How many of those parameters have no default: the fewest a call may
+    /// supply. Equal to `params.len()` when none has a default.
+    pub(crate) required: usize,
     /// Names read from enclosing functions.
     pub(crate) captures: Vec<VarId>,
     pub(crate) blocks: Vec<BasicBlock>,

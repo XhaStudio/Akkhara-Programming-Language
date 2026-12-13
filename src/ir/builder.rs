@@ -101,6 +101,7 @@ impl Builder {
         MirFn {
             name,
             params,
+            required: 0,
             captures,
             blocks: self.blocks,
             temps: self.next_temp,

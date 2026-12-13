@@ -287,6 +287,7 @@ mod table_check {
                 .map(|(name, insts)| MirFn {
                     name: name.to_string(),
                     params: Vec::new(),
+                    required: 0,
                     captures: Vec::new(),
                     blocks: vec![BasicBlock {
                         id: 0,

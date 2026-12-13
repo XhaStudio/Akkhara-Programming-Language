@@ -1898,3 +1898,60 @@ build ဖြစ်ပြီး run လျှင် `b` ကို ဘယ်တု
 
 **ကျန်:** `p.method(...)` ခေါ်ပုံ၏ arity ကို မ စစ်ရသေး; default parameter
 တန်ဖိုးကို native တွင် မ ဖြည့်ရသေး။
+
+### check — အဆင့် ၇C: default parameter တန်ဖိုး ဖြည့်ခြင်း (၂၀၂၆ ဒီဇင်ဘာ ၁၃)
+
+**ရည်ရွယ်:** `fn greet(name, punct = "!")` ကို `greet("A")` ဖြင့် ခေါ်လျှင်
+native build သည် `punct` ကို `"!"` ဖြင့် ဖြည့်ရမည်။ default expression သည်
+call ၏ frame ထဲတွင် အလုပ်လုပ်ပြီး ရှေ့ parameter များကို ဖတ်နိုင်ရမည်
+(`fn f(a, b = a + 1, c = b * 2)`)。
+
+**စစ်မည့်အချက်**
+
+1. `fn greet(name, punct = "!")` + `greet("A")` → အောင်၊ `A!` ထွက်။
+   `greet("B", "?")` → `B?` ထွက်။
+2. `fn f(a, b = a + 1, c = b * 2) { return [a, b, c]; }`:
+   `f(1)` → `[1, 2, 4]`၊ `f(1, 5)` → `[1, 5, 10]`၊ `f(1, 5, 9)` → `[1, 5, 9]`။
+3. default ကို နောက်ထပ် function call ဖြင့် ဖြည့်လျှင်လည်း အောင်။
+4. required count အောက် ခေါ်လျှင် ငြင်းခံရဆဲ — `E177`၊ `with 0 argument(s)`
+   နှင့် `at least 1, at most 2` ပါရမည်။ full count ကျော်လျှင်လည်း ငြင်း။
+5. function value ဖြင့် ခေါ်လျှင် (`f = greet; f("A")`) ယခင်အတိုင်း ငြင်း
+   (run time တွင် ဘယ် function ဖြစ်သည်ကို မ သိနိုင်)။
+6. `tests/build.rs` တွင် default case ထည့်; `tests/native/fixtures/defaults.akk`
+   နှင့် `tests/native/main.rs` Case ထည့်။ `tests/parity/expectations.txt` ၏
+   `defaults` pin ကို ကျန် ငြင်းဆိုမှု (`the run-time name "seen"`) သို့ ပြင်။
+7. `cargo test --test build`, `--test native`, `--test parity`, `--bin akk` အောင်။
+
+#### ၇C ပြင်ဆင်ချက်
+
+- default expression ကို HIR တွင် callee frame ထဲ ဖြစ်စေ (ယခင် enclosing
+  scope မှာ ဖြစ်ခဲ့သဖြင့် `b = a + 1` က `a` ကို dynamic name အဖြစ် ဖတ်ခဲ့သည်)။
+- argument နည်းခေါ်လျှင် call site သည် parameter တစ်ခုစီအတွက် helper
+  `name#default#i` ကို ခေါ်၍ တန်ဖိုး ဖြည့်သည်။ helper ၏ parameter များသည်
+  ရှေ့ parameter များ ဖြစ်သောကြောင့် default သည် သူ့ရှေ့ တန်ဖိုးများကို ဖတ်နိုင်။
+  ထို့နောက် call သည် argument အားလုံး ပေးသဖြင့် function ၏ parameter များ
+  type သိနိုင်သည်။ လိုအပ်သော helper များကိုသာ ဆောက်သည်။
+- `MirFn.required` နှင့် `FnMeta.required` ထည့်; `FnMeta` စာသားတွင် default
+  ရှိလျှင် `at least R, at most N` ဟု ပြသည်။
+- `sema/warnings.rs`: default နှင့် body ကို frame တစ်ခုတည်းတွင် စစ်;
+  default ထဲတွင်သာ ဖတ်သော parameter ကို W004 မ ပေးတော့ပါ။
+- `tests/native/fixtures/defaults.akk` + Case၊ `tests/build.rs` default case၊
+  `tests/parity/expectations.txt` `defaults` pin = `the run-time name` (fixture
+  သည် dynamic scope `seen` ကြောင့် ငြင်းခံရဆဲ)။
+
+#### ၇C ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `tests/native/fixtures/defaults.akk` | အောင် | `A!`, `B?`, `[1, 2, 4]`, `[1, 5, 10]`, `[1, 5, 9]`, `10`, exit 0 |
+| လက်ဖြင့်: `greet()` (required ၁ လုံး) | ငြင်း | `E177 ... with 0 argument(s) (it takes at least 1, at most 2)`, exit 1 |
+| လက်ဖြင့်: default ထဲ call + capture (`g(a)`, `x`) | အောင် | `7`, `5`, `6` |
+| လက်ဖြင့်: `tests/fixtures/defaults.akk` | ငြင်း | `E177 ... the run-time name "seen"` (ယခင်အတိုင်း) |
+| `cargo test --test build` | **၄၀ အောင်၊ ၀ ကျ** | ၃၀.၁ စက္ကန့် |
+| `cargo test --test native` | **၃၁ အောင်၊ ၀ ကျ** | ၅၂၀.၆ စက္ကန့် (defaults Case အသစ် အပါ) |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၅၂.၈ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၂၈.၂ စက္ကန့် |
+
+**ကျန်:** `p.method(...)` ၏ arity ကို မ စစ်ရသေး; function value ဖြင့်
+ခေါ်လျှင် default ကို မ ဖြည့်သေး (full count လိုသည်)။

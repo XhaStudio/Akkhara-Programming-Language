@@ -344,10 +344,10 @@ impl Collector {
                 for default in defaults.iter().flatten() {
                     self.expr(default);
                 }
-                self.frames.pop();
-                self.frames.push(HashSet::new());
                 // A function body ends with its value when its last statement
-                // is a bare expression -- see `block_with_tail`.
+                // is a bare expression -- see `block_with_tail`. The defaults
+                // share the body's frame, so a parameter read only there is
+                // still a use.
                 self.block_with_tail(body, true);
                 let used = self.frames.pop().unwrap_or_default();
                 for p in params {

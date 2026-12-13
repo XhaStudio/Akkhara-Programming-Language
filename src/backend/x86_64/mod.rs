@@ -364,6 +364,9 @@ pub(crate) struct TypedProgram {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FnMeta {
     pub(crate) arity: usize,
+    /// The parameters without a default: the fewest a call may supply. Equal
+    /// to `arity` when the function has no default parameters.
+    pub(crate) required: usize,
     pub(crate) captures: usize,
     /// A class's constructor: a call with a different argument count is a
     /// broken program, refused by name.
@@ -591,6 +594,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         .iter()
         .map(|function| FnMeta {
             arity: function.params.len(),
+            required: function.required,
             captures: function.captures.len(),
             constructor: function.constructor,
         })
@@ -1844,11 +1848,19 @@ fn learn_instruction(
                     } else {
                         format!("a call to `{}`", name)
                     };
+                    // A function with default parameters names the range a
+                    // call may use; the copies that fill a default keep the
+                    // call inside it, so a call outside it is a broken one.
+                    let takes = if meta.required == meta.arity {
+                        format!("{}", meta.arity)
+                    } else {
+                        format!("at least {}, at most {}", meta.required, meta.arity)
+                    };
                     return Err(unsupported(&format!(
                         "{} with {} argument(s) (it takes {})",
                         what,
                         args.len(),
-                        meta.arity
+                        takes
                     )));
                 }
             }

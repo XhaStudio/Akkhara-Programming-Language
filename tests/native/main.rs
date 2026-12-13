@@ -1047,6 +1047,15 @@ const CASES: &[Case] = &[
         name: "dyn_str",
         stdout: &["1", "a", "2.5", "True", "2.5", "1"],
     },
+    // A trailing parameter with a default is filled in the call's own frame:
+    // `greet("A")` prints `A!`, and `f`'s defaults read the parameters before
+    // them (`f(1)` is `[1, 2, 4]`).
+    Case {
+        name: "defaults",
+        stdout: &[
+            "A!", "B?", "[1, 2, 4]", "[1, 5, 10]", "[1, 5, 9]", "10",
+        ],
+    },
     Case {
         name: "break_finally",
         stdout: &[

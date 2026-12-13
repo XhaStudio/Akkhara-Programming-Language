@@ -45,7 +45,7 @@ pub(crate) struct HirFn {
     pub(crate) constructor: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct HirParam {
     pub(crate) var: VarId,
     pub(crate) name: String,

@@ -99,8 +99,13 @@
 - **၇B (ပြီး):** constructor မ ဟုတ်သော function ၏ arity ကိုလည်း စစ်;
   `a call to `add` with N argument(s) (it takes M)` ဖြင့် `E177` ငြင်း။
   `tests/build.rs` ၏ `function_arity_is_refused_by_the_build` က pin။
-  default parameter ကို native တွင် မ ဖြည့်သေးသဖြင့် argument နည်းခေါ်လျှင်လည်း
+  default parameter ကို native တွင် မ ဖြည့်သေးသဖြင့် argument နည်းခေါ်လှင်လည်း
   ငြင်းခံရသည် (အခြေအနေအရ ရိုးသားသော ငြင်းဆိုမှု)။
+- **၇C (ပြီး):** default parameter တန်ဖိုးကို native တွင် ဖြည့်။ argument
+  အရေအတွက် တစ်မျိုးစီအတွက် function ၏ ကော်ပီ တစ်ခု ဆောက်၍ body အစတွင်
+  default ကို ဖြည့်သည်; default သည် ရှေ့ parameter များကို ဖတ်နိုင်။
+  function value ဖြင့် ခေါ်လျှင်မူ full count လိုအပ်ဆဲ။
+- **ကျန်:** `p.method(...)` ၏ arity ကို မ စစ်ရသေး။
 
 ## အဆင့် ၈ — Network (ရွှေ့ဆိုင်း)
 

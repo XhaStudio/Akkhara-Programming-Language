@@ -983,6 +983,18 @@ fn function_arity_is_refused_by_the_build() {
     write_main(&project, &format!("{define}print(add(1, 2, 3));\n"));
     assert_refused(&project, "a call to `add` with 3 argument(s) (it takes 2)");
 
+    // A call below the parameters without a default is still refused, and the
+    // message names the range a call may use.
+    write_main(
+        &project,
+        "fn greet(name, punct = \"!\") {\n    print(name + punct);\n}\n\
+         greet();\n",
+    );
+    assert_refused(
+        &project,
+        "a call to `greet` with 0 argument(s) (it takes at least 1, at most 2)",
+    );
+
     // A call with the declared count builds, and the program prints its sum.
     write_main(&project, &format!("{define}print(add(1, 2));\n"));
     let exe = assert_built(&project);
@@ -994,6 +1006,30 @@ fn function_arity_is_refused_by_the_build() {
         text(&built.stderr)
     );
     assert_eq!(without_timing_line(text(&built.stdout)).trim_end(), "3");
+
+    // A trailing parameter with a default may be left off: the build fills it
+    // where the call runs, and a default can read the parameters before it.
+    write_main(
+        &project,
+        "fn greet(name, punct = \"!\") {\n    print(name + punct);\n}\n\
+         greet(\"A\");\n\
+         greet(\"B\", \"?\");\n\
+         fn f(a, b = a + 1, c = b * 2) {\n    return [a, b, c];\n}\n\
+         print(f(1));\n\
+         print(f(1, 5));\n",
+    );
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(
+        without_timing_line(text(&built.stdout)),
+        "A!\nB?\n[1, 2, 4]\n[1, 5, 10]\n"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

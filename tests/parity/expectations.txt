@@ -38,7 +38,7 @@ app_not_imported	refuse	E177	a library call
 app_run_closed	match
 collections	refuse	E177	used as a float and as a string
 control_flow	match
-defaults	refuse	E177	a call to `greet`
+defaults	refuse	E177	the run-time name
 destructure_forms	match
 div_zero	match
 eng_break_error	refuse	E176	a break outside a loop
