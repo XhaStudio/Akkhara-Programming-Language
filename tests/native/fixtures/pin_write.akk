@@ -1,0 +1,19 @@
+# pin_write.akk -- a write to a `pin` binding is the interpreter's `E104`,
+# raised where the write is: a clause for that code catches it, and the value
+# keeps what it was declared with.
+pin N :int = 1;
+print(N);
+
+စမ်းရန်
+    N = 2;
+E104 ကို ဖမ်းပါ။
+    print("caught E104");
+ပြီး။
+print(N);
+
+စမ်းရန်
+    N += 5;
+E104 ကို ဖမ်းပါ။
+    print("caught compound");
+ပြီး။
+print(N);

@@ -836,6 +836,7 @@ condition ငြင်းခြင်းသည် interpreter ၏ `E108`/`E043` 
 |---|---|---|
 | `cargo build --bin akk` | အောင် | error ၀ |
 | `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၄၃.၀ စက္ကန့် |
 | `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | |
 | `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | ၇၂၈.၂ စက္ကန့် (fixture အသစ် ၃ ခု အပါ; ပထမ run ၄၂၇.၈ စက္ကန့်လည်း အောင်) |
 
@@ -1415,3 +1416,326 @@ alias statement ကို `E176` ဟု ရေးသည်။ အခြား �
 | စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
 |---|---|---|
 | probe ၁၁ ခု (`akk <file>`) | ဇယားအတိုင်း | ကုဒ် မပြောင်း; README တစ်ကြောင်းသာ ပြင် |
+
+## Step — မထောက်ပံ့သေးသည့် အပိုင်းများ: အစီအစဉ်နှင့် အဆင့် ၁ (၂၀၂၆ ဒီဇင်ဘာ ၁၂)
+
+`plan.md` အသစ်တွင် native backend က `E177`/`E176` ဖြင့် ငြင်းနေသည့်
+အပိုင်းများကို အဆင့် ၈ ခုအဖြစ် ခွဲပြီ။ အတိုင်းအတာ အသေးမှ အလွန်ကြီး အထိ
+မှတ်ထား; network အဆင့် (TLS, DNS, `serve`) ကို ရွှေ့ဆိုင်းပြီး အကြောင်း
+ရေးထား။
+
+### check — အဆင့် ၁: mixed element ကို `str()`
+
+**စစ်မည့်အချက်:**
+
+1. `xs = [1, "a", 2.5, True]; print(str(xs[0]));` သည် ယခင်
+   `E177 a \`str\` of a dynamic` အစား run ပြီး `1` ထုတ်။
+2. ထို element လေးမျိုးလုံး (`int`, `str`, `float`, `bool`) နှင့် binding
+   တစ်ခုမှတဆင့် ရယူသည်လည်း ကိုက်။ `len(str(xs[0]))` သည် `1`။
+3. fixture `tests/native/fixtures/dyn_str.akk` + `CASES` case ၁ ခု၊
+   opt/no-opt နှစ်မျိုး အောင်။
+4. arithmetic, iterate, `sum` စသည်တို့ သည် ယခင်အတိုင်း `E177` (ငြင်းဆိုမှု
+   မ ဖယ်)။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/backend/x86_64/mod.rs` analyzer ၏ `Builtin::Str` arm တွင်
+  `Kind::Dynamic` ကို လက်ခံ။ codegen (`gen.rs::to_str`) နှင့်
+  `MirInst::ToStr` type pass က Dynamic ကို ရှိပြီးသား လက်ခံထားသည်။
+  runtime တွင် `rt_str_dynamic` က tag အလိုက် ရေးပြီးသား။
+- `tests/native/fixtures/dyn_str.akk` အသစ် + `CASES` case ၁ ခု။
+- `README.md`: `str` ကို ငြင်းသည့် စာကြောင်း ၂ ခုကို ပြင် (ယခု ရသည်;
+  arithmetic သာ ငြင်း)။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `str` dynamic ၄ မျိုး | အောင် | `1 / a / 2.5 / True`, binding မှတဆင့်လည်း, `len(str(...))` = 1 |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၈၁.၅ စက္ကန့် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၈၈၁.၇ စက္ကန့်; `dyn_str` နှင့် `pin_write` ပါ |
+
+### check — အဆင့် ၂: `pin` (`E104`)
+
+**စစ်မည့်အချက်:**
+
+1. `pin N :int = 1; print(N); N = 2; print("after");` သည် `1` ထုတ်ပြီး
+   `E104` ဖြင့် exit 1; `after` မ ထွက်။
+2. `N += 5` ကလည်း `E104`။
+3. `E104 ကို ဖမ်းပါ။` ဖြင့် ဖမ်းနိုင်; ဖမ်းပြီးနောက် `N` သည် မူလ
+   တန်ဖိုးအတိုင်း (`1`)။
+4. `tests/build.rs` ၏ `bytecode_pin_and_type_errors_match_the_interpreter`
+   သည် ယခု exit 1 / `1` / stderr `E104` ကို စစ် (ယခင် “native မ စစ်”
+   ဟု pin ထားသည့် gap ကို ဖယ်)။
+5. fixture `pin_write.akk` + `CASES`; native suite အောင်။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/ir/hir.rs`: `HirStmt::PinWrite { message, line }` အသစ် — စာကြောင်းကို
+  HIR အချိန်တွင် တစ်ကြိမ် ရေးပြီး သိမ်း။
+- `src/ir/lower.rs`: `Lower` တွင် `pinned: HashSet<VarId>`; `Stmt::EngDecl` ၏
+  `is_const` ဖြင့် မှတ်။ `EngAssign`/`EngMathAssign` တွင် တူညီသော `VarId`
+  ဖြစ်လျှင် RHS ကို side effect အတွက် `Eval` လုပ်ပြီး `PinWrite` ထည့်။
+  `PinWrite` ကို MIR `Panic` (identity `E104`) + `raise_target` သို့ Goto ဖြင့်
+  lower။
+- `src/ir/mir.rs`: `MirInst::Panic { identity, message }` အသစ် — runtime routine
+  များ ပစ်သည့် ပုံစံအတိုင်း `rt_raise_panic` (RAX = message, RCX = identity)။
+  `opt/const_fold.rs`, `opt/dce.rs`, `dump.rs` တွင် arm ထည့်။
+- `src/backend/x86_64/gen.rs`: `Panic` arm — စာကြောင်းနှစ်ခုကို intern လုပ်ပြီး
+  `rt_raise_panic` ခေါ်။
+- `src/backend/x86_64/mod.rs`: `Panic` identity ကို `raised` စာရင်းထဲ ထည့်
+  (မပါလျှင် `E104 ကို ဖမ်းပါ။` ကို “program မ ထုတ်သည့် code” ဟု ငြင်းမည်);
+  type pass တွင် arm ထည့်။
+- `tests/build.rs`: ထို test ကို run စစ်သို့ ပြန်; `tests/native/main.rs` တွင်
+  fixture case ထည့်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: မ ဖမ်း | အောင် | stdout `1`; stderr `E104 လိုင်း 3 …`; exit 1 |
+| လက်ဖြင့်: `E104 ကို ဖမ်းပါ။` | အောင် | `caught`, `1`; exit 0 |
+| လက်ဖြင့်: `N += 5` | အောင် | `E104 လိုင်း 2`; exit 1 |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၈၁.၅ စက္ကန့် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၈၈၁.၇ စက္ကန့်; `dyn_str` နှင့် `pin_write` ပါ |
+
+**ကန့်သတ်ချက်:** `pin` ၏ ဒုတိယ ကြေညာမှု (`E105`) ကို မ စစ်သေး —
+parser/resolver အဆင့်တွင် ရှိပြီးဖြစ်နိုင်သဖြင့် သီးခြား စစ်ရမည်။
+
+### check — အဆင့် ၃: library alias ကို သီးခြား statement အဖြစ် ရေးခြင်း
+
+**ရည်ရွယ်:** `ကျပန်း အဖြစ် r2။` (library ကို alias ပေးသည့် သီးခြား
+statement) ကို ယခင် `E176 the aliases r2 of "ကျပန်း"` အစား လက်ခံရန်။
+`use` လိုင်း မ ပါဘဲ ထို statement တစ်ခုတည်းဖြင့်လည်း alias ကို သုံးနိုင်ရမည်။
+
+**စစ်မည့်အချက်:**
+
+1. `ကျပန်း အဖြစ် r2။` ပြီး `r2 ၏ ကိန်း(1, 3)` သည် build ဖြစ်ပြီး run သည်;
+   ရလဒ်သည် `1..2` အတွင်း။
+2. `use` လိုင်း မ ပါဘဲ alias statement တစ်ခုတည်းဖြင့်လည်း အလုပ်ဖြစ်သည်။
+3. alias နှစ်ခု (`ကျပန်း အဖြစ် r2, r3။`) လည်း ရသည်; `r3 ၏ ကိန်း` ရသည်။
+4. function alias (`fn double ... အဖြစ် dbl`) နှင့် မတူသည့် အပြုအမူ မ ပျက် —
+   `alias_statement` fixture ယခင်အတိုင်း အောင်။
+5. fixture အသစ် `lib_alias_stmt.akk` + `CASES` case; native suite (opt/no-opt)
+   အောင်။ ထို `E176` ကို pin ထားသည့် စာကြောင်း ရှိလျှင် ဖယ်။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/ir/lower.rs` ၏ `Stmt::FuncAlias` arm: `original` သည် native library
+  (သို့မဟုတ် script library) ဖြစ်လျှင် alias တစ်ခုစီအတွက်
+  `HirStmt::Import { libs: [(original, Some(alias))] }` ကို ထုတ်၍ Opaque မ ထုတ်။
+  ထို import ကို `MirProgram::libraries` က ဖတ်သဖြင့်
+  `resolve_library` က alias ကို ရှာနိုင်သည်။ `use` လိုင်း မ ပါလည်း
+  ထို import က library ကို မှတ်သဖြင့် ရသည်။
+- fixture အသစ် `tests/native/fixtures/lib_alias_stmt.akk` + `CASES` case ၁ ခု။
+- `tests/parity/expectations.txt`: `lib_alias` ကို `refuse E176` မှ `match`
+  သို့ ပြောင်း (golden `lib_alias.out` ရှိပြီးသား)။ `eng_catch` ၏ ငြင်းဆိုမှုသည်
+  ယခု `E104` မ ဟုတ်တော့ဘဲ `E103` (native က E104 ကို ယခု ထုတ်သည်)။
+- `README.md`: alias statement ကို ငြင်းသည့် စာကြောင်း ဖယ်၍ ရသည်ဟု ရေး။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `use` မ ပါဘဲ alias | အောင် | `True`, `True` |
+| လက်ဖြင့်: alias ၂ ခု (`r2, r3`) | အောင် | `5` |
+| လက်ဖြင့်: `use` + alias statement | အောင် | `True` |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၆၇.၃ စက္ကန့်; `lib_alias` ယခု match |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၃၂.၂ စက္ကန့် |
+| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၄၃.၀ စက္ကန့် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၅၄៩.၆ စက္ကန့်; `lib_alias_stmt` opt/no-opt ပါ |
+
+### check — အဆင့် ၄: function value ကို `print` / `str`
+
+**ရည်ရွယ်:** `print(double);` နှင့် `str(double)` ကို ယခင်
+`E177 printing a function value` အစား ရေးနိုင်ရန်။
+
+**အခြေခံ ဆုံးဖြတ်ချက် (ရိုးသားစွာ):** interpreter ကို ဖျက်ပြီးဖြစ်သဖြင့်
+function value ၏ မူလ display စာသားကို ပြန်မရှာနိုင်ပါ။ value model
+(`src/value/mod.rs`) တွင် `Callable` ၏ စာသားသည် `label()` ဖြစ်သည်။
+ထို့ကြောင့် label ကို ဤသို့ သတ်မှတ်သည် — အမည်ရှိ function လျှင် ၎င်း၏
+အမည် (`double`), lambda လျှင် `<fn>`။
+
+**သက်သေ ရှိမရှိ (စစ်ပြီး):**
+
+| အချက် | တွေ့ရှိချက် | အဓိပ္ပာယ် |
+|---|---|---|
+| `src/value/mod.rs:215` (`display_into`) | `Value::Callable(kind) => out.push_str(&kind.label())` | callable ကို label ဖြင့် ရေး — အမည်ရှိ function က ၎င်း အမည် ရေး ဆိုမှု ကုဒ်တွင် အခြေခံ ရှိ |
+| `src/value/mod.rs:108-111` (comment) | label = "the function's name, or `fn(x, y)` for a lambda" | lambda အတွက် value model က `fn(x, y)` ဟု ဆို; ကျွန်ုပ်တို့ ရွေးသည့် `<fn>` နှင့် မ တူ |
+| `src/ir/hir.rs:33`, `src/ir/lower.rs:900` | lambda နာမည် = `"<lambda>"` | compiled lambda တွင် `fn(x, y)` ကဲ့သို့ ရေးထားသည့် စာသား မ ရှိ |
+| `Callable::Compiled` ဖန်တီးမှု | source တွင် တစ်နေရာမှ မ ရှိ | native build တွင် `Value::Callable` တန်ဖိုး မ ဖြစ်၊ ထို label လမ်းကြောင်းကို run လုပ်၍ မ မြင်ရ |
+| interpreter / parity / golden | interpreter ဖျက်ပြီး; `tests/parity` တွင် function value `print` မပါ | နှိုင်းယှဉ်၍ သက်သေ မ ရ |
+
+**ကောက်ချက်:** အမည်ရှိ function က ၎င်း အမည် ရေးမှုသာ value model
+ကုဒ်နှင့် ကိုက်ညီသည်။ lambda ၏ `<fn>` သည် **ကျွန်ုပ်တို့ ရွေးချယ်သည့်
+စာသား** ဖြစ်သည်; interpreter ၏ မူလ စာသား မ ဟုတ်၊ သက်သေ မ ရှိ။
+
+**စစ်မည့်အချက်:**
+
+1. `fn double(x) { return x * 2; } print(double);` → `double`။
+2. `f = double; print(f);` → `double` (binding မှတဆင့်)။
+3. `print(str(double));` → `double`; `print(len(str(double)));` → `6`။
+4. lambda: `g = fn(x) { x + 1; }; print(g);` → `<fn>`။
+5. routine တစ်ခုတည်း မ သေချာလျှင် (parameter မှတဆင့် lambda ၂ ခု) သည်
+   ယခင်အတိုင်း `E177` (မှားမည့် အမည် မ ပြ)။
+6. fixture အသစ် `print_fn.akk` + `CASES`; native suite (opt/no-opt) အောင်။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/backend/x86_64/mod.rs`: `Typed` တွင် `fn_labels`/`var_fn_labels` ထည့်;
+  `Print`/`ToStr` တွင် `Kind::Fn` ဖြစ်လျှင် `fn_set` က routine တစ်ခုတည်း
+  ဖြစ်မှ စာသား မှတ် (`<lambda>` → `<fn>`); မဟုတ်လျှင် `E177`။
+- `src/backend/x86_64/gen.rs`: `Gen` တွင် `names`, `fn_labels`, `var_fn_labels`
+  ထည့်; `Print`/`to_str` ၏ `Kind::Fn` arm သည် မှတ်ထားသည့် စာသားကို
+  `data.intern` လုပ်ပြီး `rt_print_str` ဖြင့် ရေး။
+- fixture နှင့် CASES; README ပြင်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `print(double)`, `f = double`, `str(double)`, `len(str)` | အောင် | `double`, `double`, `double`, `6` |
+| လက်ဖြင့်: lambda | အောင် | `<fn>` (`print` နှင့် `str` နှစ်မျိုး) |
+| လက်ဖြင့်: routine ၂ ခု ဖြစ်နိုင် | အောင် | `E177 printing a function value whose routine is not known at build time` |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၃၇.၃ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၆၅.၂ စက္ကန့် |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၄၈၆.၄ စက္ကန့်; `print_fn` opt/no-opt ပါ |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | |
+
+**ကန့်သတ်ချက်:** `{double}` (interpolation ထဲ function value) သည် ယခင်အတိုင်း
+`E177 the run-time name "double"`; interpolation က function value ကို မ ဖြေရှင်း။
+function value ကို collection ထဲ ထည့်ခြင်းလည်း ငြင်းဆဲ။
+
+**မှတ်ချက်:** `double` နှင့် `<fn>` စာသား နှစ်ခုလုံးကို native fixture
+`print_fn.akk` နှင့် `tests/native/main.rs` က စစ်သည်။ သို့သော် ထို စစ်သည်
+ကျွန်ုပ်တို့ သတ်မှတ်ထားသည့် စာသားကို စစ်ခြင်းသာ ဖြစ်သည်; interpreter
+နှင့် တူညီမှုကို စစ်ခြင်း မ ဟုတ်။
+
+### check — အဆင့် ၅: mixed element များအပေါ် အသုံးများ (၂၀၂၆ ဒီဇင်ဘာ ၁၂)
+
+**ရည်ရွယ်:** `[1, "a"]` ကဲ့သို့ element အမျိုးမျိုး ပါသော collection ကို
+iterate၊ `==`/`!=`၊ `pop`/`remove`၊ arithmetic၊ ordering၊ `sum`၊ `sort`
+လုပ်နိုင်ရန်။ ယခု ဤအသုံး တိုင်းသည် `E177`။
+
+**ခွဲစိတ်မှု:**
+
+- **5A** — error စာသား အသစ် မ လိုသော အလုပ်များ: iterate, `==`/`!=`,
+  `pop`/`remove`။
+- **5B** — run time တွင် စာသား ဆောက်ရသော error လိုသည့် အလုပ်များ:
+  arithmetic (`E040`), ordering (`E042`), `sum` (`E110`), `sort` (`E110`)။
+
+#### 5A စစ်မည့်အချက်
+
+1. `xs = [1, "a"]; for x in xs { print(x); }` → `1`, `a`။
+2. တူညီသော loop တွင် `print(str(x));` → `1`, `a` (dynamic `str`)။
+3. `xs[0] == 1` → `True`; `xs[1] == "a"` → `True`; `xs[0] == "1"` → `False`;
+   `xs[1] != 1` → `True`။
+4. `ys = [1, "a"]; v = pop(ys);` → `v` သည် `a`၊ `ys` သည် `[1]`။
+5. `zs = [1, "a", 2]; w = remove(zs, 1);` → `w` သည် `a`၊ `zs` သည် `[1, 2]`။
+6. fixture `dyn_iter.akk` + `CASES`; `REFUSED` မှ `dynamic_iteration` နှင့်
+   `dynamic_pop` ကို ဖယ် (အပြုသဘော fixture ဖြင့် အစားထိုး)။
+7. `cargo test --test native` (opt/no-opt) အောင်။
+
+#### 5A ပြင်ဆင်ချက်
+
+- `mod.rs` `Items`: mixed ကို ငြင်းစရာ မ လို — `Shape::Seq(kind, Mixed)` ကို
+  ခွင့်ပြု; loop ၏ read သည် `Dynamic` ဖြစ်လာ။
+- `mod.rs` `Compare`: `==`/`!=` တွင် တစ်ဖက် `Dynamic` ဖြစ်လျှင် ခွင့်ပြု (dest
+  `Bool`)။ ordering ကို 5B အထိ ငြင်းဆဲ။
+- `mod.rs` `learn_builtin`: blanket guard မှ `Pop`/`Remove` ဖယ်; element
+  mixed ဖြစ်လျှင် dest `Dynamic`။
+- `gen.rs` `Compare`: dynamic equality ကို `rt_value_eq` (tag/word နှစ်ခု) ဖြင့်
+  ရေး။
+- `gen.rs` `Pop`/`Remove`: dest `Dynamic` ဖြစ်လျှင် word+tag မှ `{tag, word}`
+  pair ဖန်တီး (`rt_pair_make`)။ `builtin_call` သည် dest ၏ kind ကို ပါ လက်ခံ
+  (`elem_kind(base)` က var ၏ shape ကို မ မီသဖြင့် မလုံလောက်)။
+- `collections.rs`: `rt_pop_seq`/`rt_remove_seq` က ဖယ်လိုက်သည့် element ၏ tag ကို
+  `rcx` တွင်လည်း ပြန်ပေး (ယခင် caller များ မ ထိခိုက်)။
+- `runtime/dynamic.rs` အသစ်: `rt_pair_make`။
+
+#### 5A ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `dyn_iter.akk` | အောင် | ၁၂ လိုင်း မှန် (`1`, `a`, `True`, `[1]`, `[1, 2]` စသည်) |
+| လက်ဖြင့်: homogeneous `pop`/`remove` | အောင် | `2`, `[1]`, `a`, `["b"]` (ယခင်အတိုင်း) |
+| လက်ဖြင့်: `[1, null]` တွင် `== null` | ငြင်းသည် | `E177 comparing a value read out of a mixed collection with null` |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၁၁၄၂.၀ စက္ကန့်; `dyn_iter` opt/no-opt ပါ |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၉၅.၄ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၈၁.၇ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၄.၅ စက္ကန့် |
+
+**ပထမ run:** `null_is_refused_where_the_language_has_no_meaning` ကျသည် —
+`Dynamic == null` ကို ခွင့်ပြုမိသဖြင့် ငြင်းဆိုချက် ပျောက်ခဲ့သည်။ `Compare`
+တွင် null တစ်ဖက် ဖြစ်လျှင် ယခင်အတိုင်း ငြင်းပြန်သည်; ဒုတိယ run အောင်။
+
+#### 5B စစ်မည့်အချက်
+
+1. `xs = [1, "a", 2.5];` တွင် `print(xs[0] + 1);` → `2`; `print(xs[0] * 2);` → `2`;
+   `print(xs[0] / 2);` → `0.5`။
+2. `print(xs[2] + 1);` → `3.5` (float)။
+3. `print(xs[1] + "b");` → `ab` (စာသား)။
+4. `print(xs[0] < xs[2]);` → `True`; `print(xs[1] < "b");` → `True`;
+   `print(xs[0] >= 1);` → `True`။
+5. `print(sum([1, 2.5, 3]));` → `6.5`; `print(sum([1, 2, 3]));` → `6`။
+6. `ys = [3, 1.5, 2]; sort(ys); print(ys);` → `[1.5, 2, 3]`။
+7. မ ကိုက်သော အသုံး: `xs[1] + 1` → `E040` စာသား (စာသား နှင့် ကိန်းပြည့်);
+   `xs[1] < 1` → `E042` စာသား; `sum([1, "a"])` → `E110` စာသား;
+   `sort` ထဲ ကိန်းနှင့် စာသား → `E110` စာသား။ ထို code များကို `catch` ဖြင့်
+   ဖမ်းနိုင်ရမည်။
+8. fixture `dyn_arith.akk` (အထက်ကောင်း အားလုံး) နှင့် `dyn_errors.akk`
+   (catch လုပ်သော အမှား လေးခု) + `CASES`။
+9. `REFUSED` မှ `dynamic_arithmetic` နှင့် `class_field_arithmetic` ကို ဖယ်၍
+   အပြုသဘော fixture ဖြင့် အစားထိုး။
+10. `cargo test --test native`, `--test build`, `--test parity`, `--bin akk` အောင်။
+
+#### 5B ပြင်ဆင်ချက်
+
+- `mir.rs`: `Binary`/`Compare` တွင် `line` နှင့် `target` ထည့် (E040/E042 ၏ လိုင်း
+  နှင့် ဖမ်းမည့် block အတွက်)။ `lower.rs`, `dump.rs`, `dce.rs` (target ကို
+  reachable ထဲ ထည့်) နှင့် test များ လိုက်ပြင်သည်။
+- `runtime/dynamic.rs`: `rt_dyn_arith`, `rt_dyn_cmp`, `rt_dyn_sum`, `rt_dyn_sort`
+  နှင့် စာသား ဆောက်သည့် `rt_dyn_e040`/`rt_dyn_e042`/`rt_dyn_zero`/
+  `rt_dyn_e110_*`/`rt_dyn_kind_name`။
+- `mod.rs`: `Binary`/`Compare` တွင် နှစ်ဖက် dynamic ဖြစ်လျှင် ခွင့်ပြု (arithmetic
+  dest `Dynamic`, ordering dest `Bool`); `Sum`/`Sort` ၏ blanket guard ဖယ်; mixed
+  အတွက် `Sum` dest `Dynamic`, `Sort` ကို ခွင့်ပြု။ run time code များ (E040,
+  E036-E039, E042, E110) ကို `raised` ထဲ ထည့်ရန် post-fixpoint pass။
+- `gen.rs`: dynamic arithmetic/comparison ကို runtime helper များသို့ လွှဲ;
+  mixed `sum`/`sort` ကို `rt_dyn_sum`/`rt_dyn_sort` သို့ လွှဲ။
+- fixture နှစ်ခု + `CASES`; `REFUSED` မှ ၂ ခု ဖယ်; README/ARCHITECTURE ပြင်။
+
+#### 5B ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `dyn_arith.akk` | အောင် | ၁၉ လိုင်း မှန် (`2`, `0.5`, `3.5`, `ab`, `5.0`, `True`, `6.5`, `[1.5, 2, 3]`, `["a", "b", "c"]`, `2`) |
+| လက်ဖြင့်: `dyn_errors.akk` | အောင် | `E040`, `2`, `E036`, `E038`, `E042`, `E110 sum`, `E110 sort`, `done`, exit 0 |
+| လက်ဖြင့်: မ ကိုက်သော `xs[1] + 1` | အောင် | `E040 လိုင်း 2 တွင် စာသား နှင့် ကိန်းပြည့် ကို ပေါင်း၍မရပါ။`, exit 1 |
+| လက်ဖြင့်: မ ကိုက်သော `xs[1] < 1` | အောင် | `E042 လိုင်း 2 တွင် ... "<" ဖြင့် နှိုင်းယှဉ်၍မရပါ။`, exit 1 |
+| လက်ဖြင့်: `xs[0] / 0`, `xs[0] % 0` | အောင် | `E037` (float) နှင့် `E038`, exit 1 |
+| လက်ဖြင့်: `sort([3, "b", 2])` | အောင် | `E110 sort() can only compare ...`, exit 1 |
+| လက်ဖြင့်: `[1, null]` တွင် `== null` | ငြင်းသည် | 5A အတိုင်း `E177` |
+| လက်ဖြင့်: `t = 0; t += xs[0];` | ငြင်းသည် | `E177 ... as a dynamic and as a int` (`REFUSED` တွင် `dynamic_arithmetic_into_int`) |
+| `cargo test --test native` | **၃၀ အောင်၊ ၀ ကျ** | ၄၆၇.၁ စက္ကန့်; `dyn_arith`/`dyn_errors` opt/no-opt ပါ |
+| `cargo test --test build` | **၃၉ အောင်၊ ၀ ကျ** | ၅၇.၃ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၈၉.၆ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၅၁.၃ စက္ကန့် |
+
+**လမ်းတွင် တွေ့သည့် bug နှင့် ပြင်ဆင်ချက်:**
+
+1. `elem_kind` သည် mixed ကို `None` ပြန်သဖြင့် `Sum`/`Sort` ၏ dynamic လမ်းကို
+   မ ရောက်ခဲ့။ ယခု mixed အတွက် `Some(Kind::Dynamic)`။
+2. `Sort` က `element.is_unknown()` အရင် စစ်သဖြင့် mixed ကို ငြင်းခဲ့။ ယခု
+   `is_mixed()` ကို အရင် ခွဲ။
+3. runtime helper ပြီးနောက် pending error ကို မ စစ်သဖြင့် `xs[1] + 1` သည်
+   segfault၊ `xs[1] < 1` သည် `False` ပြခဲ့။ ယခု `Binary`/`Compare` တွင် `target`
+   ပါပြီး `gen` က error slot ကို `r11` ဖြင့် ဖတ်၍ မည်သည့် block သို့ ခုန်မည်
+   ကို သိ။
+4. `dce` က `target` ကို reachable မထည့်သဖြင့် handler block ပျောက်ပြီး
+   `internal: label ... never defined` ဖြစ်ခဲ့။ ယခု `CheckError`/`GuardZero`
+   အတိုင်း ထည့်ပြီး။
+5. `rt_dyn_e110_sum`/`sort` ၏ frame သည် string builder အတွက် သေးခဲ့ (64)။ 96 သို့
+   ချဲ့ပြီး။
+
+**မှတ်ချက်:** `dyn_arith.akk` ၏ မျှော်မှန်း stdout (`["a", "b", "c"]` စသည်) ကို
+native test က စစ်သည်; interpreter နှင့် လိုင်းတိုင်း တိုက်ခြင်း မ ဟုတ်။

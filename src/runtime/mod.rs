@@ -14,6 +14,7 @@ pub(crate) mod alloc;
 pub(crate) mod app;
 pub(crate) mod case;
 pub(crate) mod collections;
+pub(crate) mod dynamic;
 pub(crate) mod file;
 pub(crate) mod float;
 pub(crate) mod heap;
@@ -132,6 +133,7 @@ pub(crate) fn emit(
     // The allocator first: every collection routine below calls `rt_alloc`.
     heap::emit(code, data, target, &platform, heap);
     collections::emit(code, data);
+    dynamic::emit(code, data);
     random::emit(code, data);
     time::emit(code, data, platform.sleep, platform.now);
     json::emit(code, data);

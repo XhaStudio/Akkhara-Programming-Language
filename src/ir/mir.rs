@@ -109,6 +109,13 @@ pub(crate) enum MirInst {
         op: char,
         lhs: Operand,
         rhs: Operand,
+        /// The source line of the operator, so a type error that only the run
+        /// time can see (a value read out of a mixed collection) quotes the
+        /// same line the value model's sentence does.
+        line: usize,
+        /// Where to go when the runtime raises that error: the innermost
+        /// handler, or the function's escape block, exactly as a raise does.
+        target: BlockId,
     },
     /// A zero divisor is an error before the operation runs: the interpreter
     /// reports `E036`/`E037` for `/` and `E038`/`E039` for `%`, choosing an
@@ -134,6 +141,8 @@ pub(crate) enum MirInst {
         /// The source line, so ordering a collection reports the
         /// interpreter's `E042` with the same line.
         line: usize,
+        /// Where to go when ordering two tags with no order raises `E042`.
+        target: BlockId,
     },
     Not {
         dest: Temp,
@@ -279,6 +288,14 @@ pub(crate) enum MirInst {
     },
     Print(Operand),
     Eval(Operand),
+    /// A run-time panic whose sentence is written where the program is: the
+    /// pending error becomes `identity` with `message`, exactly as a runtime
+    /// routine's failure leaves it, so a catch clause takes it and an uncaught
+    /// one reports it. `pin`'s `E104` is the first user.
+    Panic {
+        identity: String,
+        message: String,
+    },
     /// `set_error <identity> <prefix>`: remember the raise that is on its way
     /// to a handler. `prefix` is the whole `E178 လိုင်း N တွင် [name] ` text,
     /// built once here, so reporting an uncaught raise writes it unchanged.

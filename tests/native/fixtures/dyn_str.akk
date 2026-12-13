@@ -1,0 +1,12 @@
+# dyn_str.akk -- `str()` of an element read out of a mixed collection: the
+# element keeps the tag the descriptor stored, so the runtime spells whatever
+# kind it names. Also `len` of the text that comes back.
+xs မှာ [1, "a", 2.5, True] ဖြစ်၏။
+print(str(xs[0]));
+print(str(xs[1]));
+print(str(xs[2]));
+print(str(xs[3]));
+
+y မှာ xs[2] ဖြစ်၏။
+print(str(y));
+print(len(str(xs[0])));

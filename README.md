@@ -324,6 +324,15 @@ error.
   `fn(x) { x * x; }` answers the product. A lambda that closes over a
   binding copies its value where the lambda is made, so a write inside the
   body stays local to that call (`adder(5)` reads 5, `adder(9)` reads 9).
+  `print` and `str` of a function value are settled at build time: a named
+  function writes its name, and a lambda writes `<fn>`. This spelling is this
+  backend's own choice; it is not copied from the interpreter, which is gone,
+  so its text cannot be recovered. The value model (`src/value/mod.rs`)
+  writes a callable by its label, and that label is the function's name for a
+  named function, so the name has a basis in code. Its comment gives
+  `fn(x, y)` for a lambda, but a compiled lambda has no written form here, so
+  `<fn>` stands for it. A value that may hold two routines has no single
+  name, so it is refused with `E177`.
 - `akk build` compiles the `ကျပန်း` (random) library. `use ကျပန်း;` or
   `ကျပန်း ကို သုံးပါ။` loads it, and the alias one names
   (`ကျပန်း အဖြစ် r`) answers to `r` from there on, exactly as when interpreted.
@@ -334,10 +343,11 @@ error.
   counter. An empty range raises the interpreter's `E064` and an empty
   collection its `E091`, so `E064 ကို ဖမ်းပါ။` catches them; the sentence is
   built at run time because the interpreter puts the range's two ends in it.
-  `ဒဿမ(min, max)` answers a float in `[min, max)`. The backend compiles
-  `ကျပန်း`, `အချိန်`, `json`, `file`, `server`'s response values, `request` and
-  `App`; a `use` that names any other library is refused with `E177`, and the
-  alias written as its own statement (`ကျပန်း အဖြစ် r2။`) with `E176`.
+  `ဒဿမ(min, max)` answers a float in `[min, max)`. The alias can also be its
+  own statement, with no `use` line: `ကျပန်း အဖြစ် r2, r3။` names the library
+  and both aliases. The backend compiles `ကျပန်း`, `အချိန်`, `json`, `file`,
+  `server`'s response values, `request` and `App`; a `use` that names any other
+  library is refused with `E177`.
 - `akk build` supports `switch` in both spellings. The subject is evaluated
   once, then the case expressions in written order until one is equal to it,
   so a later case is never evaluated and its side effects never happen; the
@@ -428,15 +438,24 @@ error.
   call sites pass and from what its body does with it, and a returned
   collection's shape reaches the caller, so indexing a call's result works.
   A collection whose elements are not all one kind (`[1, "two", 3.5, True]`)
-  is compiled: every element keeps its own tag, so printing, `len`, equality,
-  copying, an element store and `push` all work, and a store of another kind
+  is compiled: every element keeps its own tag, so printing, `len`, `==`/`!=`
+  against any value, copying, an element store, `push`, iterating it with
+  `for`, and `pop`/`remove` all work. `pop` and `remove` answer a value that
+  keeps the tag its element was stored with, so it prints and compares like a
+  direct read. A store of another kind
   widens the collection instead of being refused (a list of int lists takes a
   list of strings). A set built from a run-time member and a dict built from a
   run-time key are deduplicated by the runtime, in the interpreter's order.
   A *read* of such an element keeps the tag the descriptor stored, so printing
   it (top level, through a binding, a parameter or a new literal) dispatches at
-  run time; a use that needs one static kind -- `str`, arithmetic, iterating
-  the collection, `pop`/`remove`/`sort`/`sum` -- is refused with `E177`.
+  run time, and `str` of one spells whatever tag it carries. Arithmetic,
+  ordering, `sort` and `sum` over one dispatch at run time too: the two tags
+  decide the answer, and a pair with no answer raises the value model's
+  sentence at that line -- `E040` for arithmetic, `E042` for an order, `E110`
+  for `sum` and `sort` -- which a clause for the code catches. The one use
+  still refused is a write of that value into a binding the analysis settled
+  as one kind (`t = 0; t += xs[0];`), because the binding's slot has that
+  kind.
   Destructuring (`[a, b] = value` / `(a, b) = value`) is compiled: a list
   gives every name its element kind and a tuple gives each name its own
   position's kind, so `[n, s] = (1, "x")` types both; a name that already
@@ -460,8 +479,8 @@ error.
   on the runtime heap. Writing into a string is the interpreter's `E139` --
   text is immutable, so the store compiles and the runtime raises that
   sentence with the statement's line, and a clause for `E139` takes it with
-  the text unchanged. `str` or arithmetic on a value whose kind varies is
-  still refused with `E177`. A nested write such as `grid[0][1] = v` (and
+  the text unchanged. `str` of a value whose kind varies spells the run-time
+  tag; arithmetic on one is still refused with `E177`. A nested write such as `grid[0][1] = v` (and
   `+=`) reads the inner collection, changes a copy and writes that copy back
   into its parent, at any depth, so another binding of the same value keeps
   its own contents. Each index is evaluated once, so a call inside an index

@@ -354,6 +354,9 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
             }
             let _ = writeln!(out, "{}}}", pad);
         }
+        HirStmt::PinWrite { message, line } => {
+            let _ = writeln!(out, "{}pin_write {:?}  (line {})", pad, message, line);
+        }
         HirStmt::Opaque { what, line } => {
             let _ = writeln!(out, "{}todo {}  (line {})", pad, what, line);
         }
@@ -508,7 +511,9 @@ fn functions(out: &mut String, program: &MirProgram) {
 
 fn inst_text(inst: &MirInst) -> String {
     match inst {
-        MirInst::Binary { dest, op, lhs, rhs } => format!("t{} = {} {} {}", dest, lhs, op, rhs),
+        MirInst::Binary { dest, op, lhs, rhs, .. } => {
+            format!("t{} = {} {} {}", dest, lhs, op, rhs)
+        }
         MirInst::Compare {
             dest, op, lhs, rhs, ..
         } => format!("t{} = ({} {} {})", dest, lhs, op, rhs),
@@ -580,6 +585,7 @@ fn inst_text(inst: &MirInst) -> String {
         }
         MirInst::Print(value) => format!("print {}", value),
         MirInst::Eval(value) => format!("eval {}", value),
+        MirInst::Panic { identity, .. } => format!("panic [{}]", identity),
         MirInst::SetError {
             identity, value, ..
         } => format!("set_error [{}] {}", identity, value),

@@ -87,6 +87,9 @@ struct Lower {
     user_fns: std::collections::HashSet<String>,
     /// The builtin higher-order bodies already added to `functions`.
     builtin_fns: std::collections::HashSet<String>,
+    /// The bindings a `pin` declaration made: a write to one is the
+    /// interpreter's `E104`, raised where the write is.
+    pinned: std::collections::HashSet<VarId>,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -107,6 +110,7 @@ impl Lower {
             accepted_aliases: std::collections::HashSet::new(),
             user_fns: std::collections::HashSet::new(),
             builtin_fns: std::collections::HashSet::new(),
+            pinned: std::collections::HashSet::new(),
         }
     }
 
@@ -195,12 +199,15 @@ impl Lower {
                 type_name,
                 value,
                 line,
-                ..
+                is_const,
             } => {
-                // `pin` constness is a run-time rule today, so the IR records
-                // the declared type and nothing about constness.
                 let ty = Type::named(type_name);
                 let var = self.declare(name, SymbolKind::Var, *line, ty);
+                // A `pin` binding stays immutable: a later write raises the
+                // interpreter's `E104` where it is written.
+                if *is_const {
+                    self.pinned.insert(var);
+                }
                 out.push(HirStmt::Store {
                     var,
                     ty,
@@ -480,10 +487,25 @@ impl Lower {
                     .iter()
                     .all(|alias| self.accepted_aliases.contains(alias))
                 {
-                    out.push(opaque(
-                        &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
-                        *line,
-                    ));
+                    // A library named here: its alias is an import alias, so a
+                    // call through it resolves exactly as the `use` line's
+                    // would. The import it lowers to carries no run-time
+                    // effect, like any other import of a compiled library.
+                    if crate::stdlib::native_library(original).is_some()
+                        || self.script_libraries.contains(original)
+                    {
+                        for alias in aliases {
+                            out.push(HirStmt::Import {
+                                libs: vec![(original.clone(), Some(alias.clone()))],
+                                line: *line,
+                            });
+                        }
+                    } else {
+                        out.push(opaque(
+                            &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
+                            *line,
+                        ));
+                    }
                 }
             }
             // Constructors are lowered only when referenced. A class used as
@@ -628,13 +650,23 @@ impl Lower {
                 // being created.
                 let value = self.expr(value);
                 let var = self.resolver.declare_or_resolve(name, *line);
-                out.push(HirStmt::Store {
-                    var,
-                    ty: None,
-                    op: None,
-                    value,
-                    line: *line,
-                });
+                if self.pinned.contains(&var) {
+                    // The value still runs for its side effects, then the write
+                    // raises `E104` exactly where the interpreter does.
+                    out.push(HirStmt::Eval {
+                        value,
+                        line: *line,
+                    });
+                    out.push(pin_write(name, *line));
+                } else {
+                    out.push(HirStmt::Store {
+                        var,
+                        ty: None,
+                        op: None,
+                        value,
+                        line: *line,
+                    });
+                }
             }
             Stmt::EngMathAssign {
                 name,
@@ -644,13 +676,21 @@ impl Lower {
             } => {
                 let amount = self.expr(amount);
                 let var = self.resolver.declare_or_resolve(name, *line);
-                out.push(HirStmt::Store {
-                    var,
-                    ty: None,
-                    op: Some(*op),
-                    value: amount,
-                    line: *line,
-                });
+                if self.pinned.contains(&var) {
+                    out.push(HirStmt::Eval {
+                        value: amount,
+                        line: *line,
+                    });
+                    out.push(pin_write(name, *line));
+                } else {
+                    out.push(HirStmt::Store {
+                        var,
+                        ty: None,
+                        op: Some(*op),
+                        value: amount,
+                        line: *line,
+                    });
+                }
             }
             Stmt::EngBreak { value, line } => out.push(HirStmt::Break {
                 value: value.as_ref().map(|value| self.expr(value)),
@@ -1441,6 +1481,15 @@ fn write_through(
     Ok(())
 }
 
+/// The statement a write to a `pin` binding lowers to: the interpreter's
+/// `E104` sentence, raised where the write is.
+fn pin_write(name: &str, line: usize) -> HirStmt {
+    HirStmt::PinWrite {
+        message: crate::value::eng_const_reassign_err(name, line),
+        line,
+    }
+}
+
 fn stmts(builder: &mut Builder, ctx: &mut Ctx, list: &[HirStmt]) -> Result<(), String> {
     for stmt in list {
         statement(builder, ctx, stmt)?;
@@ -1554,11 +1603,14 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             });
             let amount = operand(builder, ctx, amount, *line)?;
             let updated = builder.temp();
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Binary {
                 dest: updated,
                 op: *op,
                 lhs: Operand::Temp(current),
                 rhs: amount,
+                line: *line,
+                target,
             });
             write_through(
                 builder,
@@ -1664,12 +1716,14 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 let Some(case) = &arm.case else { continue };
                 let case = operand(builder, ctx, case, arm.line)?;
                 let matched = builder.temp();
+                let target = raise_target(builder, ctx);
                 builder.emit(MirInst::Compare {
                     dest: matched,
                     op: "==".to_string(),
                     lhs: Operand::Temp(subject),
                     rhs: case,
                     line: arm.line,
+                    target,
                 });
                 let next = builder.block();
                 builder.terminate(Terminator::Branch {
@@ -1791,12 +1845,14 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             builder.switch(head);
             let dest = builder.temp();
             let comparison = if matches!(op, '+' | '*') { "<" } else { ">" };
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Compare {
                 dest,
                 op: comparison.to_string(),
                 lhs: Operand::Var(*var),
                 rhs: end,
                 line: *line,
+                target,
             });
             builder.terminate(Terminator::Branch {
                 cond: Operand::Temp(dest),
@@ -1848,12 +1904,14 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 value: Operand::Temp(items),
             });
             let dest = builder.temp();
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Compare {
                 dest,
                 op: "<".to_string(),
                 lhs: Operand::Temp(index),
                 rhs: Operand::Temp(length),
                 line: *line,
+                target,
             });
             builder.terminate(Terminator::Branch {
                 cond: Operand::Temp(dest),
@@ -1880,11 +1938,16 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             ctx.loops.pop();
             builder.terminate(Terminator::Goto(next));
             builder.switch(next);
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Binary {
                 dest: index,
                 op: '+',
                 lhs: Operand::Temp(index),
                 rhs: Operand::Const(Const::Int(1)),
+                // A loop counter is always an int, so this never fails; the
+                // line and the target are only what an error would quote.
+                line: 0,
+                target,
             });
             builder.terminate(Terminator::Goto(head));
             builder.switch(exit);
@@ -2040,6 +2103,17 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 }
             }
         }
+        // A write to a `pin` binding: the sentence is already written, and the
+        // runtime raises it so a clause for `E104` catches it like any other
+        // run-time error.
+        HirStmt::PinWrite { message, line } => {
+            builder.emit(MirInst::Panic {
+                identity: "E104".to_string(),
+                message: message.clone(),
+            });
+            let target = raise_target(builder, ctx);
+            builder.terminate(Terminator::Goto(target));
+        }
         HirStmt::Opaque { what, line } => return Err(unsupported(*line, what)),
     }
     Ok(())
@@ -2097,11 +2171,14 @@ fn operand(
                 });
             }
             let dest = builder.temp();
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Binary {
                 dest,
                 op: *op,
                 lhs,
                 rhs,
+                line: *op_line,
+                target,
             });
             Operand::Temp(dest)
         }
@@ -2109,12 +2186,14 @@ fn operand(
             let lhs = operand(builder, ctx, left, line)?;
             let rhs = operand(builder, ctx, right, line)?;
             let dest = builder.temp();
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Compare {
                 dest,
                 op: op.clone(),
                 lhs,
                 rhs,
                 line,
+                target,
             });
             Operand::Temp(dest)
         }

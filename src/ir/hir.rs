@@ -200,6 +200,14 @@ pub(crate) enum HirStmt {
         value: HirExpr,
         line: usize,
     },
+    /// A write to a name declared with `pin`: the interpreter raises `E104`
+    /// there, with the sentence `message` already written. MIR emits it as a
+    /// run-time panic, so a clause for `E104` catches it and an uncaught one
+    /// exits 1 exactly as interpreted.
+    PinWrite {
+        message: String,
+        line: usize,
+    },
     /// A statement the IR does not model yet, kept so nothing disappears
     /// silently. MIR refuses it with `E176`.
     Opaque {

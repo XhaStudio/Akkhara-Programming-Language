@@ -78,9 +78,10 @@ fn reachable(function: &MirFn) -> HashSet<usize> {
         // though the block's terminator does not name them.
         for instruction in &block.insts {
             match instruction {
-                MirInst::CheckError { target } | MirInst::GuardZero { target, .. } => {
-                    pending.push(*target as usize)
-                }
+                MirInst::CheckError { target }
+                | MirInst::GuardZero { target, .. }
+                | MirInst::Binary { target, .. }
+                | MirInst::Compare { target, .. } => pending.push(*target as usize),
                 _ => {}
             }
         }
@@ -119,7 +120,10 @@ fn prune(function: &mut MirFn, reachable: &HashSet<usize>) {
         block.term = block.term.map(|term| remap(term, &numbers));
         for instruction in &mut block.insts {
             match instruction {
-                MirInst::CheckError { target } | MirInst::GuardZero { target, .. } => {
+                MirInst::CheckError { target }
+                | MirInst::GuardZero { target, .. }
+                | MirInst::Binary { target, .. }
+                | MirInst::Compare { target, .. } => {
                     *target = numbers.get(target).copied().unwrap_or(*target);
                 }
                 _ => {}
@@ -201,7 +205,8 @@ fn operands(instruction: &MirInst) -> Vec<&Operand> {
         MirInst::Destructure { value, .. } => vec![value],
         MirInst::Print(value) | MirInst::Eval(value) => vec![value],
         MirInst::GuardZero { lhs, rhs, .. } => vec![lhs, rhs],
-        MirInst::ErrorMatches { .. }
+        MirInst::Panic { .. }
+        | MirInst::ErrorMatches { .. }
         | MirInst::BindError { .. }
         | MirInst::ClearError
         | MirInst::CheckError { .. } => Vec::new(),
@@ -273,6 +278,7 @@ fn dest(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Destructure { .. }
         | MirInst::Print(_)
         | MirInst::Eval(_)
+        | MirInst::Panic { .. }
         | MirInst::SetError { .. }
         | MirInst::GuardZero { .. }
         | MirInst::BindError { .. }

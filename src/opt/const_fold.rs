@@ -226,6 +226,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Destructure { .. }
         | MirInst::Print(_)
         | MirInst::Eval(_)
+        | MirInst::Panic { .. }
         | MirInst::SetError { .. }
         | MirInst::BindError { .. }
         | MirInst::ClearError

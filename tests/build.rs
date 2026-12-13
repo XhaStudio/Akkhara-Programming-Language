@@ -1268,13 +1268,18 @@ fn bytecode_pin_and_type_errors_match_the_interpreter() {
     write_main(&project, program);
     write_manifest(&project, "", "");
 
-    // The `pin` declaration itself compiles; the interpreter failed the
-    // reassignment with `E104` at run time, while the native backend does not
-    // enforce `pin` yet and runs to the end. Pinned so the gap is not hidden.
+    // The reassignment raises the interpreter's `E104` where it is written:
+    // `1` is printed, then the run ends with exit 1 and `print("unreachable")`
+    // never runs.
     let exe = assert_built(&project);
     let built = run_exe(&exe, &project, &[]);
-    assert_eq!(built.status.code(), Some(0), "stderr: {}", text(&built.stderr));
-    assert_eq!(without_timing_line(text(&built.stdout)), "1\nunreachable\n");
+    assert_eq!(built.status.code(), Some(1), "stderr: {}", text(&built.stderr));
+    assert_eq!(without_timing_line(text(&built.stdout)), "1\n");
+    assert!(
+        text(&built.stderr).contains("E104"),
+        "stderr: {}",
+        text(&built.stderr)
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

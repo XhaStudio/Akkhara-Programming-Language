@@ -986,6 +986,58 @@ const CASES: &[Case] = &[
     // runs the `finally` (the inner one first when two enclose the jump), then
     // goes where it was aimed. The break in the first loop stores its value
     // before the block runs, so the loop answers 7.
+    // `str()` of an element read out of a mixed collection: the tag travels
+    // with the value, so the runtime spells it (int, text, float, bool) and
+    // `len` counts the text that comes back.
+    // A write to a `pin` binding raises `E104` where it is written, so a
+    // clause for that code catches it and the value stays what it was.
+    // A library alias written as its own statement (with no `use` line) names
+    // the library, so a call through the alias resolves and runs.
+    // A function value's text: a named function prints its name and a lambda
+    // prints `<fn>`, at the top level and through `str`.
+    Case {
+        name: "print_fn",
+        stdout: &["double", "double", "double", "6", "<fn>", "<fn>"],
+    },
+    // A mixed collection is iterated, compared and edited: each element keeps
+    // its own tag, so `for`, `==`/`!=`, `pop` and `remove` answer from the
+    // values themselves.
+    Case {
+        name: "dyn_iter",
+        stdout: &[
+            "1", "a", "1", "a", "True", "True", "False", "True", "a", "[1]", "a", "[1, 2]",
+        ],
+    },
+    // Arithmetic, ordering, `sum` and `sort` over a value read out of a mixed
+    // collection: each tag decides at run time, and the answer is the pair the
+    // two values produce.
+    Case {
+        name: "dyn_arith",
+        stdout: &[
+            "2", "2", "0.5", "3.5", "ab", "0", "5.0", "1", "True", "True", "True", "False",
+            "True", "6.5", "6", "[1.5, 2, 3]", "[\"a\", \"b\", \"c\"]", "2",
+        ],
+    },
+    // The run-time errors those values raise: the value model's sentences, each
+    // caught by a clause for its code.
+    Case {
+        name: "dyn_errors",
+        stdout: &[
+            "E040", "2", "E036", "E038", "E042", "E110 sum", "E110 sort", "done",
+        ],
+    },
+    Case {
+        name: "lib_alias_stmt",
+        stdout: &["True", "True", "True", "True"],
+    },
+    Case {
+        name: "pin_write",
+        stdout: &["1", "caught E104", "1", "caught compound", "1"],
+    },
+    Case {
+        name: "dyn_str",
+        stdout: &["1", "a", "2.5", "True", "2.5", "1"],
+    },
     Case {
         name: "break_finally",
         stdout: &[
@@ -1860,35 +1912,11 @@ struct Refused {
 }
 
 const REFUSED: &[Refused] = &[
-    // A read out of a heterogeneous collection carries its tag, so printing
-    // it dispatches at run time; a use that needs one static kind -- `str`,
-    // arithmetic -- is refused by name instead of guessing.
-    Refused {
-        name: "dynamic_str",
-        mentions: "`str` of a dynamic",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(str(xs[0]));\n",
-    },
-    Refused {
-        name: "dynamic_arithmetic",
-        mentions: "arithmetic on a dynamic",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(xs[0] + 1);\n",
-    },
-    // Iterating one needs the same static element kind a read does.
-    Refused {
-        name: "dynamic_iteration",
-        mentions: "more than one kind",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nfor x in xs {\n    print(x);\n}\n",
-    },
     // A text is enumerated and indexed by grapheme cluster once the cluster
     // table is compiled in, so those constructs are cases now (see
     // `clusters.akk`), not refusals.
-    // A builtin that answers one element (or orders them all) needs one static
-    // element kind, so a heterogeneous collection is refused by name.
-    Refused {
-        name: "dynamic_pop",
-        mentions: "more than one kind",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(pop(xs));\n",
-    },
+    // `sort` and `sum` over a heterogeneous collection now work (see
+    // `dyn_arith.akk`); the comments below are about the remaining refusals.
     // `contains` compares a value with an element through the runtime's
     // equality, which needs each side's tag. A value that only carries a tag
     // at run time cannot be told apart as text from a collection, and a text
@@ -1951,12 +1979,13 @@ const REFUSED: &[Refused] = &[
         mentions: "E036",
         source: "စမ်းရန်\n    print(\"ok\");\nE036 ကို ဖမ်းပါ။\n    print(\"never\");\nပြီး။\n",
     },
-    // A class builds an object now, but what a field holds is only known at
-    // run time, so arithmetic on a field is still refused by name.
+    // A heterogeneous collection cannot be totaled into one static kind when
+    // the total feeds a binding declared with one: the binding is what the
+    // analyzer refuses, by name.
     Refused {
-        name: "class_field_arithmetic",
-        mentions: "arithmetic on a dynamic value",
-        source: "ပုံသေ Point(x) သည်\n    အလုပ် Point သည်\n        အတု x သည် x ဖြစ်၏။\n    ပြီး။\nပြီး။\np သည် Point(1) ဖြစ်၏။\nprint(p ၏ x + 1);\n",
+        name: "dynamic_arithmetic_into_int",
+        mentions: "as a dynamic and as a",
+        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nt သည် 0 ဖြစ်၏။\nt += xs[0];\nprint(t);\n",
     },
     // `sum` totals numbers only, and `keys` reads a dict only: the interpreter
 ];

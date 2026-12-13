@@ -239,6 +239,9 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
             var_elems: typed_fn.var_elems.clone(),
             fn_shapes: typed_fn.fn_shapes.clone(),
             var_fn_shapes: typed_fn.var_fn_shapes.clone(),
+            names: typed.names.clone(),
+            fn_labels: typed_fn.fn_labels.clone(),
+            var_fn_labels: typed_fn.var_fn_labels.clone(),
             fn_captures: fn_captures.clone(),
             libraries: libraries.clone(),
             slots: slots.temps,
@@ -733,6 +736,13 @@ struct Gen {
     /// Each function value's calling convention (see [`super::FnShape`]).
     fn_shapes: HashMap<Temp, super::FnShape>,
     var_fn_shapes: HashMap<VarId, super::FnShape>,
+    /// The name of each routine, by index, so a function value's `print` text
+    /// can be interned at build time.
+    names: Vec<String>,
+    /// The text `print`/`str` writes for a function value, once `analyze` has
+    /// settled which routine it may hold.
+    fn_labels: HashMap<Temp, String>,
+    var_fn_labels: HashMap<VarId, String>,
     /// The bindings each routine closes over, by function index.
     fn_captures: Vec<Vec<VarId>>,
     /// The libraries the program imported, with their aliases, so a library
@@ -828,7 +838,11 @@ impl Gen {
             _ => None,
         }?;
         let element = shape.element();
-        if element.is_unknown() {
+        if element.is_mixed() {
+            // More than one kind: the answer is the element's own pair, so the
+            // builtin has to dispatch on its tag at run time.
+            Some(Kind::Dynamic)
+        } else if element.is_unknown() {
             None
         } else {
             Some(element.kind())
@@ -1113,7 +1127,12 @@ impl Gen {
                 self.store(code, &Operand::Temp(*dest));
             }
             MirInst::Binary {
-                dest, op, lhs, rhs, ..
+                dest,
+                op,
+                lhs,
+                rhs,
+                line,
+                target,
             } => {
                 let result = self.kinds.get(dest).copied().ok_or_else(|| {
                     unsupported(&format!(
@@ -1121,6 +1140,46 @@ impl Gen {
                         dest
                     ))
                 })?;
+                // Arithmetic over a value read out of a mixed collection: the
+                // operator and the two tags go to the runtime, which answers
+                // a fresh pair or raises the value model's sentence.
+                if result == Kind::Dynamic {
+                    let op_code = match op {
+                        '+' => 0,
+                        '-' => 1,
+                        '*' => 2,
+                        '/' => 3,
+                        '%' => 4,
+                        other => {
+                            return Err(unsupported(&format!("the operator '{}'", other)))
+                        }
+                    };
+                    self.load_tagged(code, data, lhs)?;
+                    code.push(RDI);
+                    code.push(RDX);
+                    self.load_tagged(code, data, rhs)?;
+                    code.mov_rr(R8, RDX);
+                    code.mov_rr(RCX, RDI);
+                    code.pop(RDX);
+                    code.pop(RSI);
+                    code.mov_imm32(RDI, op_code);
+                    code.mov_imm32(R9, *line as i32);
+                    code.call("rt_dyn_arith");
+                    // The helper leaves a pending error when the two tags have
+                    // no such arithmetic, so the value is only stored on the
+                    // path that did not raise.
+                    let raised = format!("dyn_arith_ok_{}", self.next_site());
+                    // `rax` holds the answer, so the pending error is read
+                    // into a scratch register that no helper touches.
+                    code.mov_data_address(RCX, self.error_identity);
+                    code.load_ptr(R11, RCX);
+                    code.test_rr(R11, R11);
+                    code.jcc(CC_E, &raised);
+                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    code.label(&raised);
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
+                }
                 // Two strings join with `+`: the runtime copies both byte
                 // ranges into a fresh arena string. Constant pairs are folded
                 // when the optimiser runs, so this is the `--no-opt` path too,
@@ -1189,6 +1248,7 @@ impl Gen {
                 lhs,
                 rhs,
                 line,
+                target,
             } => {
                 let cc = compare_cc(op)
                     .ok_or_else(|| unsupported(&format!("the comparison \"{}\"", op)))?;
@@ -1202,6 +1262,45 @@ impl Gen {
                 if nulls > 0 {
                     let answer = if nulls == 2 { op == "==" } else { op == "!=" };
                     code.mov_imm32_zero(RAX, u32::from(answer));
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
+                }
+                // A value read out of a mixed collection carries its tag, so
+                // equality compares the two values through the runtime's own
+                // rule. Ordering is refused by `analyze`, which cannot promise
+                // one comparison for a kind only the run time knows.
+                if left == Kind::Dynamic || right == Kind::Dynamic {
+                    let op_code = match op.as_str() {
+                        "==" => 0,
+                        "!=" => 1,
+                        "<" => 2,
+                        "<=" => 3,
+                        ">" => 4,
+                        ">=" => 5,
+                        other => {
+                            return Err(unsupported(&format!("the comparison \"{}\"", other)))
+                        }
+                    };
+                    self.load_tagged(code, data, lhs)?;
+                    code.push(RDI);
+                    code.push(RDX);
+                    self.load_tagged(code, data, rhs)?;
+                    code.mov_rr(R8, RDX);
+                    code.mov_rr(RCX, RDI);
+                    code.pop(RDX);
+                    code.pop(RSI);
+                    code.mov_imm32(RDI, op_code);
+                    code.mov_imm32(R9, *line as i32);
+                    code.call("rt_dyn_cmp");
+                    // An order with no answer raises `E042` in the helper; the
+                    // answer is only stored when no error is pending.
+                    let raised = format!("dyn_cmp_ok_{}", self.next_site());
+                    code.mov_data_address(RCX, self.error_identity);
+                    code.load_ptr(R11, RCX);
+                    code.test_rr(R11, R11);
+                    code.jcc(CC_E, &raised);
+                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    code.label(&raised);
                     self.store(code, &Operand::Temp(*dest));
                     return Ok(());
                 }
@@ -1415,7 +1514,8 @@ impl Gen {
                 if let Some(callee) = self.callees.get(name).copied() {
                     self.call(code, data, callee, args);
                 } else if let Some(builtin) = builtin(name) {
-                    self.builtin_call(code, data, builtin, name, args)?;
+                    let dest_kind = self.kinds.get(dest).copied();
+                    self.builtin_call(code, data, builtin, name, args, dest_kind)?;
                 } else {
                     return Err(unsupported(&format!("a function call to \"{}\"", name)));
                 }
@@ -1514,6 +1614,16 @@ impl Gen {
                 code.mov_data_address(RAX, identity);
                 self.store_error(code, self.error_identity);
             }
+            // A panic whose sentence the build wrote: the pending error is
+            // `identity` with `message`, the shape a runtime routine leaves, so
+            // a clause for that code takes it.
+            MirInst::Panic { identity, message } => {
+                let message = data.intern(message);
+                code.mov_data_address(RAX, message);
+                let identity = data.intern(identity);
+                code.mov_data_address(RCX, identity);
+                code.call("rt_raise_panic");
+            }
             // A catch filter: `E178` takes every raise, any other name only
             // the raise whose identity is exactly that text. The identities
             // are interned, so equal text is the same pointer.
@@ -1574,9 +1684,17 @@ impl Gen {
                     Kind::Float => code.call("rt_print_float"),
                     Kind::Bool => code.call("rt_print_bool"),
                     Kind::Str => code.call("rt_print_str"),
-                    // A function value is a code address: nothing a program
-                    // can print, so `analyze` refuses it before this runs.
-                    Kind::Fn => return Err(unsupported("printing a function value")),
+                    // A function value prints the label `analyze` settled: a
+                    // named function's name, or `<fn>` for a lambda. A value
+                    // that may hold two routines never reaches here.
+                    Kind::Fn => {
+                        let label = self
+                            .fn_label(value)
+                            .ok_or_else(|| unsupported("printing a function value"))?;
+                        let text = data.intern(&label);
+                        code.mov_data_address(RAX, text);
+                        code.call("rt_print_str");
+                    }
                     // A `null` has no payload to write; its sentence is the
                     // interned text `str` already answers for it.
                     Kind::Null => {
@@ -2600,6 +2718,14 @@ impl Gen {
                 code.load_ptr_disp32(RAX, R11, 8);
                 code.call("rt_str_dynamic");
             }
+            // A function value's text is the label `analyze` settled.
+            Kind::Fn => {
+                let label = self
+                    .fn_label(value)
+                    .ok_or_else(|| unsupported("a `str` of a function value"))?;
+                let text = data.intern(&label);
+                code.mov_data_address(RAX, text);
+            }
             // `str(object)` and `{object}` interpolation are the object's
             // `repr`, the same text `print` writes.
             Kind::Object => {
@@ -2609,6 +2735,21 @@ impl Gen {
             other => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
         }
         Ok(())
+    }
+
+    /// The text `print`/`str` writes for a function value. A value whose
+    /// routine is in the operand itself names it by index; one read through a
+    /// temporary or a binding uses the label `analyze` recorded.
+    fn fn_label(&self, value: &Operand) -> Option<String> {
+        match value {
+            Operand::Fn(index) => match self.names.get(*index) {
+                Some(name) if name != "<lambda>" => Some(name.clone()),
+                _ => Some("<fn>".to_string()),
+            },
+            Operand::Temp(temp) => self.fn_labels.get(temp).cloned(),
+            Operand::Var(var) => self.var_fn_labels.get(var).cloned(),
+            _ => None,
+        }
     }
 
     /// Convert the double in `xmm0` to its saturating `as i64`: NaN is 0,
@@ -2661,6 +2802,7 @@ impl Gen {
         builtin: Builtin,
         name: &str,
         args: &[Operand],
+        dest_kind: Option<Kind>,
     ) -> Result<(), String> {
         match builtin {
             Builtin::Abs => {
@@ -2813,6 +2955,15 @@ impl Gen {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported("`sum` with no argument"))?;
+                // A heterogeneous collection totals at run time: each tag
+                // decides whether it is a number, and a non-number raises the
+                // value model's `E110`.
+                if self.elem_kind(arg) == Some(Kind::Dynamic) {
+                    self.load(code, data, arg);
+                    code.mov_rr(RDI, RAX);
+                    code.call("rt_dyn_sum");
+                    return Ok(());
+                }
                 let Some(shape) = self.elem_kind(arg) else {
                     // An empty collection: the interpreter's answer is the int 0.
                     code.mov_imm32_zero(RAX, 0);
@@ -3127,7 +3278,16 @@ impl Gen {
                 code.call("rt_pop_seq");
                 let slot = self.var_slots[var];
                 code.store(slot, RAX);
-                code.mov_rr(RAX, RDX);
+                if dest_kind == Some(Kind::Dynamic) {
+                    // A heterogeneous list keeps the dropped element's tag:
+                    // the runtime leaves it in `rcx`, so the answer is a
+                    // fresh `{ tag, word }` pair like any other dynamic read.
+                    code.mov_rr(RAX, RDX);
+                    code.mov_rr(RDI, RCX);
+                    code.call("rt_pair_make");
+                } else {
+                    code.mov_rr(RAX, RDX);
+                }
             }
             // `insert`: the runtime copies the list with `at` shifted by one
             // and the value written into the gap; the binding takes the copy
@@ -3180,7 +3340,15 @@ impl Gen {
                 code.call("rt_remove_seq");
                 let slot = self.var_slots[var];
                 code.store(slot, RAX);
-                code.mov_rr(RAX, RDX);
+                if dest_kind == Some(Kind::Dynamic) {
+                    // The removed element's tag arrives in `rcx`, so the answer
+                    // keeps it, exactly as `pop` does.
+                    code.mov_rr(RAX, RDX);
+                    code.mov_rr(RDI, RCX);
+                    code.call("rt_pair_make");
+                } else {
+                    code.mov_rr(RAX, RDX);
+                }
             }
             // `sort`: a stable insertion sort in the runtime, over a copy.
             // The selector tells it which comparison to use: an int, a float
@@ -3192,6 +3360,15 @@ impl Gen {
                 let Operand::Var(var) = base else {
                     return Err(unsupported("a sort whose list is not a variable"));
                 };
+                // A heterogeneous list is sorted at run time, by each pair's
+                // tags; a pair with no order raises the value model's `E110`.
+                if self.elem_kind(base) == Some(Kind::Dynamic) {
+                    self.load(code, data, base);
+                    code.call("rt_dyn_sort");
+                    let slot = self.var_slots[var];
+                    code.store(slot, RAX);
+                    return Ok(());
+                }
                 let selector = match self.elem_kind(base) {
                     Some(Kind::Int) => 0,
                     Some(Kind::Float) => 1,

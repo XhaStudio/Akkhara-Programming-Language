@@ -928,12 +928,15 @@ fn emit_pop(code: &mut Code, data: &mut Data, pop_empty: u32) {
     code.jmp("pop_copy");
     code.label("pop_copied");
     // The dropped word is element `newlen` of the source: 24 + 16 * newlen.
+    // Its tag sits just before that word, so a heterogeneous list can hand
+    // the caller both and the answer stays a `{ tag, word }` pair.
     code.load(RAX, -8);
     code.load(RCX, -16);
     code.shl_imm(RCX, 4);
     code.add_imm8(RCX, 24);
     code.add_rr(RCX, RAX);
     code.load_ptr(RDX, RCX);
+    code.load_ptr_disp32(RCX, RCX, -8);
     code.load(RAX, -24);
     code.leave();
     code.ret();
@@ -1092,13 +1095,15 @@ fn emit_remove(code: &mut Code) {
     code.store(-48, RCX);
     code.jmp("remove_copy");
     code.label("remove_copied");
-    // The removed word is the source element at the position.
+    // The removed word is the source element at the position; its tag sits
+    // just before it, so a heterogeneous list keeps the kind it stored.
     code.load(RAX, -8);
     code.load(RCX, -16);
     code.shl_imm(RCX, 4);
     code.add_imm8(RCX, 24);
     code.add_rr(RCX, RAX);
     code.load_ptr(RDX, RCX);
+    code.load_ptr_disp32(RCX, RCX, -8);
     code.load(RAX, -40);
     code.leave();
     code.ret();

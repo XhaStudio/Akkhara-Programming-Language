@@ -318,6 +318,12 @@ pub(crate) struct Typed {
     /// Resolved once the fixpoint has settled, for the code generator.
     pub(crate) fn_shapes: HashMap<Temp, FnShape>,
     pub(crate) var_fn_shapes: HashMap<VarId, FnShape>,
+    /// The text `print`/`str` writes for a function value whose routine is the
+    /// only one it can hold: a named function's name, or `<fn>` for a lambda.
+    /// A value that may hold two routines has no single name, so it stays
+    /// refused instead of printing one of them.
+    pub(crate) fn_labels: HashMap<Temp, String>,
+    pub(crate) var_fn_labels: HashMap<VarId, String>,
     /// What callers have told each parameter, while the fixpoint runs.
     learned: Vec<Option<Kind>>,
     /// The element shape callers have told each parameter, while the fixpoint
@@ -407,6 +413,7 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
         | MirInst::StoreVar { .. }
         | MirInst::Eval(_)
         | MirInst::Print(_)
+        | MirInst::Panic { .. }
         | MirInst::SetError { .. }
         | MirInst::ErrorMatches { .. }
         | MirInst::BindError { .. }
@@ -444,7 +451,9 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.insts)
         .filter_map(|instruction| match instruction {
-            MirInst::SetError { identity, .. } => Some(identity.as_str()),
+            MirInst::SetError { identity, .. } | MirInst::Panic { identity, .. } => {
+                Some(identity.as_str())
+            }
             _ => None,
         })
         .collect();
@@ -769,6 +778,20 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         }
                     }
                 }
+                // `print`/`str` of a function value: its text is the routine's
+                // label, which is only known when the value can hold exactly
+                // one routine. A value that may hold two has no single name.
+                if let MirInst::Print(value) | MirInst::ToStr { value, .. } = instruction {
+                    if kind_of(value, &typed.functions[index]) == Some(Kind::Fn) {
+                        // The label is known from this function's own fixed
+                        // point; take the function out so the program's names
+                        // can be read beside it.
+                        let mut typed_fn = std::mem::take(&mut typed.functions[index]);
+                        let label = remember_fn_label(value, &mut typed_fn, &typed);
+                        typed.functions[index] = typed_fn;
+                        label?;
+                    }
+                }
             }
         }
     }
@@ -826,6 +849,55 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             });
         if reads_self_field {
             raised.insert("E059");
+        }
+        // Arithmetic and ordering over a value read out of a mixed collection
+        // are settled at run time, and the sentence is the value model's: its
+        // code counts as raised, so a catch clause may name it. A sum or a
+        // sort over such a collection raises `E110` the same way.
+        for block in &function.blocks {
+            for instruction in &block.insts {
+                match instruction {
+                    MirInst::Binary { op, lhs, rhs, .. } => {
+                        let dynamic = kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
+                            || kind_of(rhs, typed_fn) == Some(Kind::Dynamic);
+                        if dynamic {
+                            raised.insert("E040");
+                            match op {
+                                '/' => {
+                                    raised.insert("E036");
+                                    raised.insert("E037");
+                                }
+                                '%' => {
+                                    raised.insert("E038");
+                                    raised.insert("E039");
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    MirInst::Compare { lhs, rhs, .. } => {
+                        if kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
+                            || kind_of(rhs, typed_fn) == Some(Kind::Dynamic)
+                        {
+                            raised.insert("E042");
+                        }
+                    }
+                    MirInst::Call { name, args, .. }
+                        if !user_functions.contains(name.as_str())
+                            && matches!(builtin(name), Some(Builtin::Sum) | Some(Builtin::Sort)) =>
+                    {
+                        let mixed = args
+                            .first()
+                            .and_then(|arg| elems_of(arg, typed_fn))
+                            .map(|shape| shape.element().is_mixed())
+                            .unwrap_or(false);
+                        if mixed {
+                            raised.insert("E110");
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -1271,8 +1343,9 @@ fn default_numbers(program: &MirProgram, typed: &mut TypedProgram) -> bool {
             for instruction in &block.insts {
                 match instruction {
                     // `/` and `%` settle themselves even from nothing.
-                    MirInst::Binary { dest, op, lhs, rhs }
-                        if !matches!(op, '/' | '%')
+                    MirInst::Binary {
+                        dest, op, lhs, rhs, ..
+                    } if !matches!(op, '/' | '%')
                             && !typed.functions[index].temps.contains_key(dest) =>
                     {
                         // A string (or any other non-number) operand settles
@@ -1465,12 +1538,22 @@ fn learn_instruction(
                 }
             }
         }
-        MirInst::Binary { dest, op, lhs, rhs } => {
+        MirInst::Binary {
+            dest, op, lhs, rhs, ..
+        } => {
             if !matches!(op, '+' | '-' | '*' | '%' | '/') {
                 return Err(unsupported("that arithmetic operator"));
             }
             let left = kind_of(lhs, typed);
             let right = kind_of(rhs, typed);
+            // Arithmetic on a value read out of a mixed collection is settled
+            // by the run time, one tag at a time: the answer is a dynamic
+            // value, and a pair that cannot be used together raises the value
+            // model's `E040` there.
+            if left == Some(Kind::Dynamic) || right == Some(Kind::Dynamic) {
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                return Ok(changed);
+            }
             // `+` of two strings is the interpreter's one string arithmetic:
             // it concatenates. A string next to anything else is the `E040`
             // the interpreter reports, refused here by name.
@@ -1536,6 +1619,23 @@ fn learn_instruction(
                 // which the interpreter never says; refuse instead of comparing
                 // addresses that no program can see.
                 return Err(unsupported("comparing a function value"));
+            }
+            // A value read out of a mixed collection carries its tag at run
+            // time, so equality is the runtime's own rule (`rt_value_eq`).
+            // Ordering needs one comparison for both sides, which a value whose
+            // kind is only known then cannot promise: that is still refused.
+            if left == Some(Kind::Dynamic) || right == Some(Kind::Dynamic) {
+                // Equality and ordering alike are settled by the run time: the
+                // tags decide, and a pair with no order raises `E042` there.
+                // A value read out of a mixed collection may itself be `null`,
+                // which only the run time could tell: that stays refused.
+                if (left == Some(Kind::Null)) != (right == Some(Kind::Null)) {
+                    return Err(unsupported(
+                        "comparing a value read out of a mixed collection with null",
+                    ));
+                }
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+                return Ok(changed);
             }
             if left.into_iter().chain(right).any(Kind::is_collection) {
                 // `==`/`!=` compare the printed forms, which the runtime does
@@ -1779,6 +1879,7 @@ fn learn_instruction(
         MirInst::BindError { var } => {
             changed |= learn_var(&mut typed.vars, *var, Kind::Str)?;
         }
+        MirInst::Panic { .. } => {}
         MirInst::ClearError | MirInst::GuardZero { .. } | MirInst::CheckError { .. } => {}
         // A discarded value is computed and thrown away; nothing to learn.
         MirInst::Eval(_) => {}
@@ -2302,6 +2403,9 @@ fn learn_instruction(
                 // kind it names, as `display` does. `{အတု <field>}` relies on
                 // this, because a field's kind is not known at build time.
                 Some(Kind::Dynamic) | None => {}
+                // A function value's text is the label the instruction walk
+                // settles once its routine is known.
+                Some(Kind::Fn) => {}
                 Some(other) => return Err(unsupported(&format!("a `str` of a {}", other.name()))),
             }
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
@@ -2424,10 +2528,16 @@ fn learn_instruction(
                 let elements = elems_of(value, typed)
                     .map(|shape| shape.element())
                     .unwrap_or(Shape::Unsettled);
+                // Elements of more than one kind keep the tag each one was
+                // stored with, so the loop walks the descriptor and every read
+                // of the bound name is `Dynamic` -- exactly a direct read.
                 if elements.is_mixed() {
-                    return Err(unsupported(
-                        "iteration over a collection whose elements have more than one kind",
-                    ));
+                    changed |= learn_collection(
+                        *dest,
+                        Shape::Seq(kind, Box::new(Shape::Mixed)),
+                        typed,
+                    )?;
+                    return Ok(changed);
                 }
                 changed |= learn_collection(*dest, Shape::Seq(kind, Box::new(elements)), typed)?;
             }
@@ -2511,22 +2621,6 @@ fn learn_builtin(
     dest: Temp,
     typed: &mut Typed,
 ) -> Result<bool, String> {
-    // A collection whose elements have more than one kind has no static
-    // element kind, so a builtin that answers one element (or orders them all)
-    // is refused by name: the interpreter's answer would depend on the values.
-    if matches!(
-        builtin,
-        Builtin::Pop | Builtin::Remove | Builtin::Sort | Builtin::Sum
-    ) && args
-        .first()
-        .and_then(|arg| elems_of(arg, typed))
-        .map(|shape| shape.element().is_mixed())
-        .unwrap_or(false)
-    {
-        return Err(unsupported(
-            "a builtin over a collection whose elements have more than one kind",
-        ));
-    }
     match builtin {
         Builtin::Abs => {
             if args.len() != 1 {
@@ -2638,6 +2732,12 @@ fn learn_builtin(
                 Some(
                     Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null | Kind::Object,
                 ) => {}
+                // A value read out of a mixed collection carries its tag at
+                // run time, and `to_str` spells whatever kind it names.
+                Some(Kind::Dynamic) => {}
+                // A function value's text is its label, which the instruction
+                // walk settles once the routine is known.
+                Some(Kind::Fn) => {}
                 Some(other) => {
                     return Err(unsupported(&format!("a `{}` of a {}", name, other.name())))
                 }
@@ -2735,6 +2835,12 @@ fn learn_builtin(
                 Some(kind) if kind.is_collection() => {
                     let element = elems_of(&args[0], typed).map(|shape| shape.element());
                     match element {
+                        // A heterogeneous collection totals at run time: each
+                        // tag decides whether it is a number, so the answer is
+                        // a dynamic value and a non-number raises `E110`.
+                        Some(element) if element.is_mixed() => {
+                            learn_temp(&mut typed.temps, dest, Kind::Dynamic)
+                        }
                         Some(element) if !element.is_unknown() => match element.kind() {
                             Kind::Int => learn_temp(&mut typed.temps, dest, Kind::Int),
                             Kind::Float => learn_temp(&mut typed.temps, dest, Kind::Float),
@@ -3075,6 +3181,11 @@ fn learn_builtin(
                 return Err(builtin_error(name, LIST_ONLY_NEEDED));
             }
             match elems_of(base, typed).map(|shape| shape.element()) {
+                // A heterogeneous list answers the element's own pair: its tag
+                // travels with it, so the answer is a dynamic value.
+                Some(element) if element.is_mixed() => {
+                    learn_temp(&mut typed.temps, dest, Kind::Dynamic)
+                }
                 Some(element) if !element.is_unknown() => {
                     let mut changed = learn_temp(&mut typed.temps, dest, element.kind())?;
                     if element.holds_elements() {
@@ -3136,7 +3247,9 @@ fn learn_builtin(
             }
             let mut changed = learn_operand(&args[1], Kind::Int, typed)?;
             if let Some(element) = elems_of(base, typed).map(|shape| shape.element()) {
-                if !element.is_unknown() {
+                if element.is_mixed() {
+                    changed |= learn_temp(&mut typed.temps, dest, Kind::Dynamic)?;
+                } else if !element.is_unknown() {
                     changed |= learn_temp(&mut typed.temps, dest, element.kind())?;
                 }
             }
@@ -3166,6 +3279,10 @@ fn learn_builtin(
             let Some(element) = elems_of(base, typed).map(|shape| shape.element()) else {
                 return Err(unsupported("sort of a list whose element kind is unknown"));
             };
+            // A heterogeneous list is sorted by the run time, tag by tag.
+            if element.is_mixed() {
+                return learn_collection(dest, Shape::list(element), typed);
+            }
             if element.is_unknown() {
                 return Err(unsupported("sort of a list whose element kind is unknown"));
             }
@@ -3173,6 +3290,9 @@ fn learn_builtin(
                 Kind::Int | Kind::Float | Kind::Str => {
                     learn_collection(dest, Shape::list(element), typed)
                 }
+                // A heterogeneous list is sorted by the run time, tag by tag;
+                // two kinds with no order raise `E110` there.
+                Kind::Dynamic => learn_collection(dest, Shape::list(element), typed),
                 other => Err(unsupported(&format!("sort of a list of {}", other.name()))),
             }
         }
@@ -3990,6 +4110,42 @@ fn learn<K: std::hash::Hash + Eq + Copy>(
 }
 
 /// Which routines a value may be, when it is a function value at all.
+/// Record the text `print`/`str` writes for a function value: the routine's
+/// name, or `<fn>` for a lambda. A value that may hold two routines has no
+/// single name, so it is refused instead of printing one of them.
+fn remember_fn_label(
+    operand: &Operand,
+    typed_fn: &mut Typed,
+    program: &TypedProgram,
+) -> Result<(), String> {
+    let label = match fn_set(operand, typed_fn) {
+        Some(set) if set.len() == 1 => {
+            let index = *set.iter().next().expect("one routine");
+            match program.names.get(index) {
+                Some(name) if name != "<lambda>" => name.clone(),
+                _ => "<fn>".to_string(),
+            }
+        }
+        _ => {
+            return Err(unsupported(
+                "printing a function value whose routine is not known at build time",
+            ))
+        }
+    };
+    match operand {
+        Operand::Temp(temp) => {
+            typed_fn.fn_labels.insert(*temp, label);
+        }
+        Operand::Var(var) => {
+            typed_fn.var_fn_labels.insert(*var, label);
+        }
+        // `Operand::Fn(index)` carries its routine in the operand, so the code
+        // generator reads the name from the program's own list.
+        _ => {}
+    }
+    Ok(())
+}
+
 fn fn_set(operand: &Operand, typed: &Typed) -> Option<std::collections::BTreeSet<usize>> {
     match operand {
         Operand::Fn(index) => Some(std::iter::once(*index).collect()),
@@ -4174,6 +4330,8 @@ mod tests {
                 op: '/',
                 lhs: Operand::Const(Const::Int(7)),
                 rhs: Operand::Const(Const::Int(2)),
+            line: 1,
+            target: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4199,6 +4357,8 @@ mod tests {
                 op: '%',
                 lhs: Operand::Const(Const::Float(5.5)),
                 rhs: Operand::Const(Const::Int(2)),
+            line: 1,
+            target: 0,
             });
             let dest = builder.temp();
             ints = Some(dest);
@@ -4207,6 +4367,8 @@ mod tests {
                 op: '%',
                 lhs: Operand::Const(Const::Int(7)),
                 rhs: Operand::Const(Const::Int(2)),
+            line: 1,
+            target: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4236,6 +4398,7 @@ mod tests {
                 lhs: Operand::Const(Const::Str("a".to_string())),
                 rhs: Operand::Const(Const::Str("b".to_string())),
                 line: 1,
+            target: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4373,6 +4536,8 @@ mod tests {
             op: '+',
             lhs: Operand::Var(param),
             rhs: Operand::Const(Const::Int(1)),
+        line: 1,
+        target: 0,
         });
         callee.emit(MirInst::Move {
             dest: x,
@@ -4416,6 +4581,8 @@ mod tests {
                 op: '+',
                 lhs: Operand::Temp(dest),
                 rhs: Operand::Const(Const::Int(1)),
+            line: 1,
+            target: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4579,6 +4746,8 @@ mod tests {
                 op: '+',
                 lhs: Operand::Const(Const::Str("မြ".to_string())),
                 rhs: Operand::Const(Const::Str("န်မာ".to_string())),
+            line: 1,
+            target: 0,
             });
             builder.emit(MirInst::Print(Operand::Temp(dest)));
             builder.terminate(Terminator::Exit);
@@ -4604,6 +4773,8 @@ mod tests {
                 op: '+',
                 lhs: Operand::Const(Const::Str("a".to_string())),
                 rhs: Operand::Const(Const::Int(1)),
+            line: 1,
+            target: 0,
             });
             builder.emit(MirInst::Print(Operand::Temp(dest)));
             builder.terminate(Terminator::Exit);
@@ -4771,6 +4942,7 @@ mod tests {
                 lhs: Operand::Temp(left),
                 rhs: Operand::Temp(right),
                 line: 3,
+            target: 0,
             });
             builder.emit(MirInst::Print(Operand::Temp(flag)));
             builder.terminate(Terminator::Exit);
@@ -4803,6 +4975,7 @@ mod tests {
                 lhs: Operand::Temp(left),
                 rhs: Operand::Temp(right),
                 line: 3,
+            target: 0,
             });
             builder.emit(MirInst::Print(Operand::Temp(flag)));
             builder.terminate(Terminator::Exit);
