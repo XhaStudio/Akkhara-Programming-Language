@@ -105,7 +105,12 @@
   အရေအတွက် တစ်မျိုးစီအတွက် function ၏ ကော်ပီ တစ်ခု ဆောက်၍ body အစတွင်
   default ကို ဖြည့်သည်; default သည် ရှေ့ parameter များကို ဖတ်နိုင်။
   function value ဖြင့် ခေါ်လျှင်မူ full count လိုအပ်ဆဲ။
-- **ကျန်:** `p.method(...)` ၏ arity ကို မ စစ်ရသေး။
+- **၇D (ပြီး):** method ခေါ်ပုံ နှစ်မျိုး၏ argument အရေအတွက်ကို build
+  အချိန်တွင် စစ် — class အမည်ဖြင့် `Point.twice(p)` နှင့် object ဖြင့်
+  `p.twice()` (object သည် method ၏ `self` parameter ကို ဖြည့်သည်)။
+  မမှန်လျှင် `E177` ဖြင့် count နှစ်ခုလုံး ပြသည်။ receiver ၏ class ကို
+  build အချိန်တွင် မသိလျှင် (parameter၊ function ရလဒ်) အမည်ဖြင့်
+  `E177` ငြင်းဆဲ။
 
 ## အဆင့် ၈ — Network (ရွှေ့ဆိုင်း)
 

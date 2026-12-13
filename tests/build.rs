@@ -1034,6 +1034,79 @@ fn function_arity_is_refused_by_the_build() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A class method called with another number of arguments than it declares
+/// is refused while compiling, with both counts, whether it is called through
+/// its class name or through an object the build saw a constructor make. The
+/// right count still builds and runs. An object whose class the build cannot
+/// see is refused by name, because the method it will run is not known.
+#[test]
+fn method_arity_is_refused_by_the_build() {
+    let dir = temp_dir("method-arity");
+    let project = demo(&dir);
+    let class = "ပုံသေ Point(x) သည်\n             အလုပ် Point သည်\n        အတု x သည် x ဖြစ်၏။\n    ပြီး။\n             အလုပ် twice(self) သည်\n        return self ၏ x * 2;\n    ပြီး။\n         ပြီး။\n";
+    let make = format!("{}p သည် Point(3) ဖြစ်၏။\n", class);
+
+    // Through the class name: the receiver fills the method's `self`, so a
+    // call that passes it and one more argument is one argument too many.
+    write_main(&project, &format!("{make}print(Point.twice(p, 9));\n"));
+    assert_refused(
+        &project,
+        "a call to `Point.twice` with 2 argument(s) (it takes 1)",
+    );
+
+    write_main(&project, &format!("{make}print(Point.twice());\n"));
+    assert_refused(
+        &project,
+        "a call to `Point.twice` with 0 argument(s) (it takes 1)",
+    );
+
+    // Through the object: the object itself is the `self` argument, so the
+    // count a call must match is the same one.
+    write_main(&project, &format!("{make}print(p.twice(9));\n"));
+    assert_refused(
+        &project,
+        "a call to `Point.twice` with 2 argument(s) (it takes 1)",
+    );
+
+    // An object from a function has no class the build can see.
+    write_main(
+        &project,
+        &format!(
+            "{class}fn make() {{\n    return Point(4);\n}}\n\
+             q သည် make() ဖြစ်၏။\n\
+             print(q.twice());\n"
+        ),
+    );
+    assert_refused(
+        &project,
+        "a method call `q.twice` with 0 argument(s) (the class of `q` is not known at build time",
+    );
+
+    // A method the class does not declare is named too.
+    write_main(&project, &format!("{make}print(p.area());\n"));
+    assert_refused(
+        &project,
+        "a method call `p.area` with 0 argument(s) (the class `Point` has no method `area`)",
+    );
+
+    // The declared count builds and runs, in both spellings.
+    write_main(
+        &project,
+        &format!("{make}print(Point.twice(p));\nprint(p.twice());\n"),
+    );
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(without_timing_line(text(&built.stdout)), "6\n6\n");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_dependency_library_is_compiled_into_the_native_build() {
     let dir = temp_dir("native-dep-lib");

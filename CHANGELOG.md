@@ -1,5 +1,38 @@
 # Changelog
 
+## 3.1.11
+
+### Added
+
+- The native backend compiles the constructs `plan.md` listed as refused:
+  `str` of a value read out of a mixed collection; `pin` reassignment as the
+  run-time `E104`; a library alias statement (`ကျပန်း အဖြစ် r2။`) with no
+  `use` line; `print`/`str` of a function value (a named function writes its
+  name, a lambda `<fn>`); iterating a mixed collection, `==`/`!=` on its
+  elements and `pop`/`remove` from it; arithmetic, ordering, `sum` and `sort`
+  over mixed elements with the value model's `E040`/`E042`/`E110` at run
+  time; `null` in arithmetic, ordering and `len` as run-time `E040`/`E042`/
+  `E110`.
+- More statements and expressions compile: `wait`, function aliases, the HTTP
+  POST statement, `xs[i] += n`, `(x သည် <type>)`, a loop used as a value and
+  `break <value>`, `map`/`filter`/`reduce` (also `ပြောင်းလဲ`/`စစ်ထုတ်`/
+  `စုစည်း`), `input`/`မေးပါ။`, lambdas that capture a binding (by copy),
+  nested writes (`g[0][1] = v`) with each index evaluated once,
+  `{အတု <field>}` in a constructor, and `break`/`continue`/`return` that run
+  the enclosing `finally` blocks first.
+- Default parameter values are filled at a named call in a native build, and
+  each default is evaluated in the call's frame, so it can read the
+  parameters before it.
+- A wrong argument count is refused at build time with `E177` for a
+  constructor, a plain function, a class method (`Point.twice(p)`) and a
+  method call through an object (`p.twice()`). The message gives both counts;
+  a function with defaults says `at least R, at most N`.
+- Native fixtures and build tests for every case above.
+
+### Changed
+
+- `akk --version` reports `3.1.11`.
+
 ## 3.1.10
 
 ### Changed

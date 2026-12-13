@@ -1056,6 +1056,12 @@ const CASES: &[Case] = &[
             "A!", "B?", "[1, 2, 4]", "[1, 5, 10]", "[1, 5, 9]", "10",
         ],
     },
+    // A class method reached through its class name and through an object:
+    // the object fills the method's `self` parameter.
+    Case {
+        name: "methods",
+        stdout: &["6", "6", "10", "7", "6"],
+    },
     Case {
         name: "break_finally",
         stdout: &[

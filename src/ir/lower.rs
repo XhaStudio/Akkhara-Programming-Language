@@ -91,6 +91,10 @@ struct Lower {
     /// The bindings a `pin` declaration made: a write to one is the
     /// interpreter's `E104`, raised where the write is.
     pinned: std::collections::HashSet<VarId>,
+    /// The class each variable was built from (`p = Point(3)`), so a later
+    /// `p.method(...)` can name the method and check its argument count at
+    /// build time. A binding with no entry holds something else.
+    var_class: std::collections::HashMap<VarId, String>,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -112,6 +116,7 @@ impl Lower {
             user_fns: std::collections::HashSet::new(),
             builtin_fns: std::collections::HashSet::new(),
             pinned: std::collections::HashSet::new(),
+            var_class: std::collections::HashMap::new(),
         }
     }
 
@@ -187,6 +192,7 @@ impl Lower {
         match stmt {
             Stmt::VarDecl { name, value, line } => {
                 let var = self.declare(name, SymbolKind::Var, *line, None);
+                self.note_class(var, value);
                 out.push(HirStmt::Store {
                     var,
                     ty: None,
@@ -204,6 +210,7 @@ impl Lower {
             } => {
                 let ty = Type::named(type_name);
                 let var = self.declare(name, SymbolKind::Var, *line, ty);
+                self.note_class(var, value);
                 // A `pin` binding stays immutable: a later write raises the
                 // interpreter's `E104` where it is written.
                 if *is_const {
@@ -286,6 +293,8 @@ impl Lower {
             } => match target {
                 Expr::Ident(name) => {
                     let var = self.resolver.declare_or_resolve(name, *line);
+                    // The value is a number now, not the object it held.
+                    self.var_class.remove(&var);
                     out.push(HirStmt::Store {
                         var,
                         ty: None,
@@ -1062,37 +1071,94 @@ impl Lower {
 
     fn member_call(&mut self, lib: &str, func: &str, args: &[Expr], line: usize) -> HirExpr {
         let args = self.exprs(args);
-        let key = (lib.to_string(), func.to_string());
-        if let Some(Stmt::FuncDef {
+        if self.compile_class_method(lib, func) {
+            return call(&format!("{lib}.{func}"), args);
+        }
+        // `p.method(...)`: a receiver whose class the build knows (it was
+        // built by a constructor here) reaches that class's method, with the
+        // object filling the method's `self` parameter. The call then has the
+        // method's own name, so the analyzer checks its argument count and a
+        // wrong one is refused with both counts.
+        if let Some(var) = self.resolver.resolve(lib) {
+            let class = self.var_class.get(&var).cloned();
+            if let Some(class) = class {
+                if self.compile_class_method(&class, func) {
+                    let mut call_args = args;
+                    if self.method_takes_receiver(&class, func) {
+                        call_args.insert(0, HirExpr::Var(var));
+                    }
+                    return call(&format!("{class}.{func}"), call_args);
+                }
+                return HirExpr::Opaque(format!(
+                    "a method call `{lib}.{func}` with {} argument(s) (the class `{class}` has no method `{func}`)",
+                    args.len()
+                ));
+            }
+            // The object may hold any class: the build cannot name the method
+            // it will run, nor the count that method takes.
+            return HirExpr::Opaque(format!(
+                "a method call `{lib}.{func}` with {} argument(s) (the class of `{lib}` is not known at build time; call the method through its class name)",
+                args.len()
+            ));
+        }
+        if self.script_libraries.contains(lib)
+            && !self.functions.iter().any(|function| function.name == func)
+        {
+            self.ensure_class(func);
+        }
+        HirExpr::LibCall {
+            lib: lib.to_string(),
+            func: func.to_string(),
+            args,
+            line,
+        }
+    }
+
+    /// Remember the class a variable was built from, so a later `p.method(...)`
+    /// can name the method. A value that is not a constructor call clears it.
+    fn note_class(&mut self, var: VarId, value: &Expr) {
+        match value {
+            Expr::NewObj(class, _, _) if self.classes.contains_key(class) => {
+                self.var_class.insert(var, class.clone());
+            }
+            _ => {
+                self.var_class.remove(&var);
+            }
+        }
+    }
+
+    /// Compile the method `class.func` on its first call, and say whether the
+    /// class declares it. Existing instance constructors may depend on header
+    /// parameters and `self`, which a class-name call does not supply; merely
+    /// defining one must retain its existing behavior.
+    fn compile_class_method(&mut self, class: &str, func: &str) -> bool {
+        let key = (class.to_string(), func.to_string());
+        let Some(Stmt::FuncDef {
             params,
             defaults,
             body,
             line,
             ..
         }) = self.class_methods.get(&key).cloned()
-        {
-            // Compile on use: existing instance constructors may depend on
-            // header parameters and `self`, which a class-name call does not
-            // supply. Merely defining one must retain its existing behavior.
-            if self.compiled_methods.insert(key) {
-                let outer = self.class_self.take();
-                self.function(&format!("{lib}.{func}"), &params, &defaults, &body, line);
-                self.class_self = outer;
-            }
-            call(&format!("{lib}.{func}"), args)
-        } else {
-            if self.script_libraries.contains(lib)
-                && !self.functions.iter().any(|function| function.name == func)
-            {
-                self.ensure_class(func);
-            }
-            HirExpr::LibCall {
-                lib: lib.to_string(),
-                func: func.to_string(),
-                args,
-                line,
-            }
+        else {
+            return false;
+        };
+        if self.compiled_methods.insert(key) {
+            let outer = self.class_self.take();
+            self.function(&format!("{class}.{func}"), &params, &defaults, &body, line);
+            self.class_self = outer;
         }
+        true
+    }
+
+    /// Whether the method's first parameter is the receiver, which an object
+    /// call (`p.method(...)`) fills with the object itself.
+    fn method_takes_receiver(&self, class: &str, func: &str) -> bool {
+        matches!(
+            self.class_methods.get(&(class.to_string(), func.to_string())),
+            Some(Stmt::FuncDef { params, .. })
+                if matches!(params.first().map(String::as_str), Some("self") | Some(SELF_NAME))
+        )
     }
 
     /// `map`, `filter` and `reduce` are high-level helpers rather than

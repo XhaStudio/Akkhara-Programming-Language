@@ -1955,3 +1955,62 @@ call ၏ frame ထဲတွင် အလုပ်လုပ်ပြီး ရှ
 
 **ကျန်:** `p.method(...)` ၏ arity ကို မ စစ်ရသေး; function value ဖြင့်
 ခေါ်လျှင် default ကို မ ဖြည့်သေး (full count လိုသည်)။
+
+### check — အဆင့် ၇D: method ခေါ်ပုံ၏ arity (၂၀၂၆ ဒီဇင်ဘာ ၁၃)
+
+**ရည်ရွယ်:** class method ကို ခေါ်ပုံ နှစ်မျိုး၏ argument အရေအတွက်ကို build
+အချိန်တွင် `E177` ဖြင့် စစ်ရမည် — class အမည်ဖြင့် `Point.twice(p)` နှင့်
+object ဖြင့် `p.twice()`။ မှန်လျှင် run ရမည်; မှားလျှင် count နှစ်ခုလုံး
+ပါသော စာသားဖြင့် ငြင်းရမည်။
+
+**စစ်မည့်အချက်**
+
+1. `Point.twice(p)` → အောင်၊ အဖြေ `6`။ `Point.twice(p, 9)` နှင့်
+   `Point.twice()` → `E177`၊ `a call to `Point.twice` with 2/0 argument(s)
+   (it takes 1)`။
+2. `p = Point(3)` ပြီးနောက် `p.twice()` → အောင်၊ `6`။ `p.twice(9)` → `E177`၊
+   `with 2 argument(s) (it takes 1)`။ object သည် method ၏ `self` parameter
+   ကို ဖြည့်သည်။
+3. receiver ၏ class ကို build အချိန်တွင် မသိလျှင် (parameter၊ function
+   ရလဒ်) → `E177`၊ `a method call `q.twice` with 0 argument(s) (the class of
+   `q` is not known at build time ...)`။
+4. class တွင် method မရှိလျှင် → `E177`၊ `the class `Point` has no method
+   `area``။
+5. `tests/build.rs` တွင် `method_arity_is_refused_by_the_build` ထည့်;
+   `tests/native/fixtures/methods.akk` + `tests/native/main.rs` Case ထည့်။
+6. `cargo test --test build`, `--test native`, `--test parity`, `--bin akk`
+   အောင်။ ကျန်ငြင်းဆိုမှုကို `README.md` ၏ Known limitations တွင် ရေး။
+
+#### ၇D ပြင်ဆင်ချက်
+
+- `src/ir/lower.rs`: `Lower.var_class` (`VarId` → class အမည်) — `p သည်
+  Point(3) ဖြစ်၏။` ကဲ့သို့ constructor မှ ဖန်တီးသော variable ကို မှတ်;
+  အခြား တန်ဖိုး ပေးလျှင် ဖယ်။
+- `member_call`: class အမည်ဖြင့် ခေါ်လျှင် ယခင်အတိုင်း; variable ဖြစ်လျှင်
+  ထို variable ၏ class ၏ method ကို ခေါ် (method ၏ ပထမ parameter က
+  `self`/`အတု` ဖြစ်လျှင် object ကို ပထမ argument အဖြစ် ထည့်)။ class မသိ
+  သို့မဟုတ် method မရှိလျှင် `HirExpr::Opaque` ဖြင့် `E177` ငြင်း (ယခင်
+  `a library call to "p"` ဆိုသော မှားသော စာသား အစား)။ arity စစ်ချက်သည်
+  `Call` ၏ ယခင် စစ်ချက်ပင် ဖြစ်သဖြင့် ငြင်းဆိုမှုတွင် count နှစ်ခု ပါသည်။
+- method ကို on-use ဖြင့် တစ်ခါသာ ကော်ပီလုပ်ရန် `compile_class_method` helper;
+  `method_takes_receiver` helper။
+- `tests/build.rs` `method_arity_is_refused_by_the_build`, fixture
+  `tests/native/fixtures/methods.akk` (`6`, `6`, `10`, `7`, `6`), Case ၁ ခု။
+- `README.md`, `plan.md` ပြင်။
+
+#### ၇D ရလဒ်
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `tests/native/fixtures/methods.akk` | အောင် | `6`, `6`, `10`, `7`, `6`, exit 0 |
+| `cargo test --test build method_arity_is_refused_by_the_build` | အောင် | 2/0 `Point.twice`, 2/0 `p.twice(9)`, 0/1 receiver, method မရှိ, မှန်လျှင် `6`, `6` |
+| `cargo test --test build` | **၄၁ အောင်၊ ၀ ကျ** | ၉၈.၈ စက္ကန့် |
+| `cargo test --test native` | **၃၁ အောင်၊ ၀ ကျ** | ၈၂၇.၂ စက္ကန့် (`methods` Case အသစ် အပါ) |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၁၇၄.၄ စက္ကန့် |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၈၀.၅ စက္ကန့် |
+
+**ကျန် (ရိုးသားစွာ):** object သည် constructor မှ တိုက်ရိုက် မဟုတ်ဘဲ
+parameter သို့မဟုတ် function ရလဒ်မှ ရောက်လာလျှင် class ကို build
+အချိန်တွင် မသိသဖြင့် `p.method(...)` ကို `E177` ဖြင့် ငြင်းဆဲသည် (arity
+ကို မ စစ်နိုင်)။ function value ဖြင့် ခေါ်လျှင် default ကို မ ဖြည့်သေး။

@@ -1,3 +1,108 @@
+# Akkhara `v3.1.11` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၁၃
+**အထူးအဆင့် (tag):** `v3.1.11`
+
+ဤဗားရှင်းသည် `plan.md` ၏ အဆင့် ၁ မှ ၇D အထိ ပြီးစီးသည်။ Native backend က
+ယခင် `E177`/`E176` ဖြင့် ငြင်းခဲ့သည့် အပိုင်းများကို compile လုပ်ပြီး၊
+constructor၊ function နှင့် class method တို့၏ argument အရေအတွက်ကို build
+အချိန်တွင် စစ်သည်။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ                        | ယခင်         | အခု          |
+| --------------------------- | ------------ | ------------ |
+| `Cargo.toml` / `Cargo.lock` | `3.1.10`     | `3.1.11`     |
+| `akk --version`             | `akk 3.1.10` | `akk 3.1.11` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မပြောင်းပါ။
+
+## ၂။ Native backend တွင် အသစ် ပံ့ပိုးချက်များ
+
+**တန်ဖိုးပိုင်း:**
+
+- `str` က mixed collection မှ ဖတ်ထားသော dynamic တန်ဖိုးကို လက်ခံသည်
+  (`str(xs[0])`)။
+- `pin` ကို ပြန်ရေးလျှင် run time တွင် `E104` ကို ပစ်သည် — `catch`
+  ဖြင့် ဖမ်းနိုင်ပြီး တန်ဖိုး မပြောင်းပါ။
+- `print`/`str` က function value ကို ရေးသည် — အမည်ရှိ function က ၎င်း
+  အမည်၊ lambda က `<fn>`။
+- mixed collection ကို iterate၊ ဒြပ်စင်များကို `==`/`!=`၊ `pop`/`remove`
+  လုပ်နိုင်သည်။
+- mixed ဒြပ်စင်များအပေါ် arithmetic၊ ordering၊ `sum`၊ `sort` ကို လက်ခံပြီး
+  မ ကိုက်လျှင် value model ၏ `E040`/`E042`/`E110` ကို run time တွင် ပစ်သည်
+  (လိုင်း နံပါတ် ပါသည်၊ `catch` ဖြင့် ဖမ်းနိုင်သည်)။
+- `null` ပါ arithmetic၊ ordering နှင့် `len(null)` ကို build အချိန် မ ငြင်းတော့ဘဲ
+  run time တွင် `E040`/`E042`/`E110` ဖြင့် ပစ်သည်။
+
+**statement နှင့် expression:**
+
+- `<n>[s/m/h] ကို စောင့်ပါ။`၊ function alias၊ HTTP POST statement၊
+  `xs[i] += n`။
+- `(x သည် <type>)` စစ်ချက်၊ `break <value>` နှင့် loop ကို တန်ဖိုးအဖြစ်
+  သုံးခြင်း။
+- `map`/`filter`/`reduce` (မြန်မာ `ပြောင်းလဲ`/`စစ်ထုတ်`/`စုစည်း`) — body ကို
+  program ထဲ တစ်ကြိမ် ထည့်ပြီး ရှိပြီးသား function-value လမ်းဖြင့် ခေါ်သည်။
+- `input`/`မေးပါ။` — stdin မှ တစ်လိုင်း ဖတ်သည်။
+- binding ကို ဖမ်းသော lambda — ဖမ်းသည့် တန်ဖိုးကို မိတ္တူ အဖြစ် သိမ်းသည်။
+- nested write (`g[0][1] = v`) — index တစ်ခုစီကို တစ်ကြိမ်သာ တွက်သည်။
+- constructor အတွင်း `{အတု <field>}` — field မရှိသေးလျှင် `E059`။
+- `break`/`continue`/`return` သည် ကျော်မည့် `finally` block များကို အရင်
+  လုပ်သည်။
+
+## ၃။ Argument အရေအတွက်ကို build အချိန်တွင် စစ်ခြင်း
+
+| ခေါ်ပုံ                 | မှားလျှင် စာသား                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `P(1, 2)` (constructor) | ``a call to the constructor `P` with 2 argument(s) (it takes 1)``                       |
+| `add(1)` (function)     | ``a call to `add` with 1 argument(s) (it takes 2)``                                     |
+| `Point.twice(p, 9)`     | ``a call to `Point.twice` with 2 argument(s) (it takes 1)``                             |
+| `p.twice(9)` (object)   | ``a call to `Point.twice` with 2 argument(s) (it takes 1)``                             |
+| class မသိ (`q.twice()`) | ``the class of `q` is not known at build time; call the method through its class name`` |
+| method မရှိ             | ``the class `Point`has no method`area```                                                |
+
+- အားလုံးသည် `E177` ဖြစ်ပြီး executable မ ရေးပါ။
+- default parameter ရှိသော function ကို လိုအပ်သည့် အရေအတွက် အောက် ခေါ်လျှင်
+  `at least R, at most N` ဖြင့် ငြင်းသည်။
+- default တန်ဖိုးကို named call တွင် callee frame ထဲ ဖြည့်သဖြင့်
+  `fn f(a, b = a + 1, c = b * 2)` က `f(1)` တွင် `[1, 2, 4]` ပြန်သည်။
+
+## ၄။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု                                      | ရလဒ်                | မှတ်ချက်                                  |
+| ---------------------------------------------- | ------------------- | ----------------------------------------- |
+| `cargo build --bin akk`                        | အောင်               | error ၀                                   |
+| `target/debug/akk.exe --version`               | `akk 3.1.11`        | exit 0                                    |
+| `cargo test --test cli`                        | **၇ အောင်၊ ၀ ကျ**   | `--version` စစ်ချက် ပါသည်                 |
+| `cargo test --test build`                      | **၄၁ အောင်၊ ၀ ကျ**  | ၉၈.၈ စက္ကန့်; arity စမ်းသပ်မှု ၃ ခု ပါသည် |
+| `cargo test --test native`                     | **၃၁ အောင်၊ ၀ ကျ**  | ၈၂၇.၂ စက္ကန့်; ဗားရှင်း မပြောင်းမီ run    |
+| `cargo test --test parity`                     | **၃ အောင်၊ ၀ ကျ**   | ၁၇၄.၄ စက္ကန့်; ဗားရှင်း မပြောင်းမီ run    |
+| `cargo test --bin akk`                         | **၂၄၀ အောင်၊ ၀ ကျ** | ၈၀.၅ စက္ကန့်; ဗားရှင်း မပြောင်းမီ run     |
+| `tests/native/fixtures/methods.akk` (လက်ဖြင့်) | အောင်               | `6`, `6`, `10`, `7`, `6`, exit 0          |
+
+ဗားရှင်း ပြောင်းခြင်းသည် ကုဒ် မ ပြောင်းသဖြင့် build နှင့် `--test cli` ကိုသာ
+ပြန် run သည်။ ကျန် suite များ၏ ရလဒ်သည် ဗားရှင်း မပြောင်းမီ (၃.၁.၁၀) ၏
+run ဖြစ်သည်။
+
+## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- Object သည် constructor မှ တိုက်ရိုက် မဟုတ်ဘဲ parameter သို့မဟုတ်
+  function ရလဒ်မှ ရောက်လာလျှင် class ကို build အချိန်တွင် မသိသဖြင့်
+  `p.method(...)` ကို `E177` ဖြင့် ငြင်းဆဲသည်။
+- function value ဖြင့် ခေါ်လျှင် default တန်ဖိုးကို မ ဖြည့်ပါ — argument
+  အားလုံး ပေးရသည်။
+- `(x သည် ကိန်း)` (broad numeric check) နှင့် `grid[row, column] = v`
+  ကော်မာ index ကို မ ထောက်ပံ့ပါ။
+- mixed dynamic တန်ဖိုးကို int variable သို့ `+=` လျှင် `E177` ဖြင့် ငြင်းဆဲသည်;
+  `null` condition နှင့် mixed တန်ဖိုးကို `null` ဖြင့် နှိုင်းယှဉ်ခြင်းလည်း
+  `E177`။
+- အလွတ် list ကို `map`/`filter`/`reduce` သို့ ပေးလျှင်၊ `filter` ၏ callback က
+  bool မ ပြန်လျှင် `E177`။
+- Native run-test များကို Windows host ပေါ်တွင်သာ run သည်; Linux လမ်းကြောင်းကို
+  compile သာ စစ်သည်။
+
+---
+
 # Akkhara `v3.1.10` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၈
@@ -11,10 +116,10 @@
 
 ## ၁။ ဗားရှင်း
 
-| နေရာ | ယခင် | အခု |
-|---|---|---|
-| `Cargo.toml` / `Cargo.lock` | `3.1.9-alpha.16` | `3.1.10` |
-| `akk --version` | `akk 3.1.9-alpha.16` | `akk 3.1.10` |
+| နေရာ                        | ယခင်                 | အခု          |
+| --------------------------- | -------------------- | ------------ |
+| `Cargo.toml` / `Cargo.lock` | `3.1.9-alpha.16`     | `3.1.10`     |
+| `akk --version`             | `akk 3.1.9-alpha.16` | `akk 3.1.10` |
 
 - `alpha`/`beta`/`rc` ကဲ့သို့ ကြိုတင်-အမှတ်အသား မပါတော့ပါ။
 - `3.1.9-alpha.16` ၏ ထွက်ရှိမှု မှတ်တမ်းများနှင့် `CHANGELOG.md` ရှိ ယခင်
@@ -61,13 +166,13 @@ stack ကို ပြန်ညှိပြီး ပြင်သည်။ ဒ�
 
 ## ၄။ စစ်ဆေးမှု အခြေအနေ
 
-| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
-|---|---|---|
-| `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၁) |
-| `target/debug/akk.exe --version` | `akk 3.1.10` | exit 0 |
-| `cargo test --test cli` | **၇ အောင်၊ ၀ ကျ** | `--version` စစ်ချက် ပါဝင်သည် |
-| `cargo test --test cli_project` | **၁၃ အောင်၊ ၀ ကျ** | project build → run |
-| `cargo test --test native` | **၂၉ အောင်၊ ၀ ကျ** | json regression test အသစ် ပါသည် |
+| စစ်ဆေးမှု                        | ရလဒ်               | မှတ်ချက်                        |
+| -------------------------------- | ------------------ | ------------------------------- |
+| `cargo build --bin akk`          | အောင်              | error ၀ (warning ၃၅၁)           |
+| `target/debug/akk.exe --version` | `akk 3.1.10`       | exit 0                          |
+| `cargo test --test cli`          | **၇ အောင်၊ ၀ ကျ**  | `--version` စစ်ချက် ပါဝင်သည်    |
+| `cargo test --test cli_project`  | **၁၃ အောင်၊ ၀ ကျ** | project build → run             |
+| `cargo test --test native`       | **၂၉ အောင်၊ ၀ ကျ** | json regression test အသစ် ပါသည် |
 
 `cargo test --bin akk` (၂၄၀)၊ `--test build` (၃၉)၊ `tests/app/appcheck.py` နှင့်
 `tests/request/requestcheck.py` တို့သည် ဗားရှင်း မပြောင်းမီ (`3.1.9-alpha.16`) တွင်
@@ -254,12 +359,12 @@ main ၏ print။
 
 ## ၃။ စစ်ဆေးမှု ရလဒ်
 
-| စစ်ဆေးမှု | ရလဒ် |
-|---|---|
-| `cargo check --bin akk` | အောင် (error ၀) |
-| `cargo build --bin akk` | အောင် (`target/debug/akk.exe`) |
-| `akk --version` | `3.1.9-alpha.14` |
-| `cargo test --bin akk` | ၃၄၀ အောင် |
+| စစ်ဆေးမှု                      | ရလဒ်                             |
+| ------------------------------ | -------------------------------- |
+| `cargo check --bin akk`        | အောင် (error ၀)                  |
+| `cargo build --bin akk`        | အောင် (`target/debug/akk.exe`)   |
+| `akk --version`                | `3.1.9-alpha.14`                 |
+| `cargo test --bin akk`         | ၃၄၀ အောင်                        |
 | `python tests/app/appcheck.py` | အောင် (exit 0) — value probe အပါ |
 
 value probe (`tests/app/probe_values.akk`) သည် window ဖွင့်၊ input/textarea/checkbox
@@ -304,12 +409,12 @@ value probe (`tests/app/probe_values.akk`) သည် window ဖွင့်၊ i
 
 ## ၂။ စစ်ဆေးမှု ရလဒ်
 
-| suite | ရလဒ် |
-|---|---|
-| `cargo test --bin akk` | ၃၃၇ အောင် |
-| `cargo test --test bundle` | ၃၈ အောင် |
-| `cargo test --test cli` | ၆ အောင် |
-| `cargo test --test parity` | ၃ အောင် |
+| suite                      | ရလဒ်               |
+| -------------------------- | ------------------ |
+| `cargo test --bin akk`     | ၃၃၇ အောင်          |
+| `cargo test --test bundle` | ၃၈ အောင်           |
+| `cargo test --test cli`    | ၆ အောင်            |
+| `cargo test --test parity` | ၃ အောင်            |
 | `cargo test --test native` | ၂၆ အောင်၊ ၁ မအောင် |
 
 ## ၃။ ရိုးသားသော ကန့်သတ်ချက်
@@ -688,18 +793,18 @@ server-request {
 
 ## ၄။ ငြင်းဆိုမှုများ
 
-| ရေးထားသည့် အရာ | ရလဒ် |
-|---|---|
-| `ဆာဗာ ၏ ဆောင်ရွက်(8080)` / `serve` | `E177` — dispatch နှင့် listener loop မပါသေးပါ (အဆင့် ၄) |
-| path/method/handler ကို run time တွင် တွက်ခြင်း | `E177` — ဇယားကို build time တွင် ဆောက်သည် |
-| method စာလုံးကြီး မဟုတ်ခြင်း | `E130` — interpreter ၏ စာကြောင်းအတိအကျ |
-| path က `/` ဖြင့် မစခြင်း | `E130` |
-| program ထဲ မရှိသော handler | `E130` |
-| `:name` တစ်ခုတည်း နှစ်ခါ / အမည် မပါ | `E130` |
-| shape တူ route နှစ်ခု (`/u/:id` နှင့် `/u/:name`) | `E130` |
+| ရေးထားသည့် အရာ                                    | ရလဒ်                                                     |
+| ------------------------------------------------- | -------------------------------------------------------- |
+| `ဆာဗာ ၏ ဆောင်ရွက်(8080)` / `serve`                | `E177` — dispatch နှင့် listener loop မပါသေးပါ (အဆင့် ၄) |
+| path/method/handler ကို run time တွင် တွက်ခြင်း   | `E177` — ဇယားကို build time တွင် ဆောက်သည်                |
+| method စာလုံးကြီး မဟုတ်ခြင်း                      | `E130` — interpreter ၏ စာကြောင်းအတိအကျ                   |
+| path က `/` ဖြင့် မစခြင်း                          | `E130`                                                   |
+| program ထဲ မရှိသော handler                        | `E130`                                                   |
+| `:name` တစ်ခုတည်း နှစ်ခါ / အမည် မပါ               | `E130`                                                   |
+| shape တူ route နှစ်ခု (`/u/:id` နှင့် `/u/:name`) | `E130`                                                   |
 
 `E130` များကို build time တွင် စစ်သည် — interpreter က ထို registration
-*အလုပ်လုပ်သည့်* အချိန်တွင် ဖြစ်သည်။ ထို့ကြောင့် compiled build သည်
+_အလုပ်လုပ်သည့်_ အချိန်တွင် ဖြစ်သည်။ ထို့ကြောင့် compiled build သည်
 ပိုတင်းကျပ်သည်; မည်သည့်အခါမျှ ကွဲပြားသော အဖြေ မပေးပါ။
 
 ## ၅။ parity နှင့် စမ်းသပ်မှု

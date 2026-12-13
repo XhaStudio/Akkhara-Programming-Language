@@ -967,6 +967,13 @@ returned nothing, `E118` bad `use` import form.
   takes M)`). A native build fills a default at a named call (`greet("Su")`),
   but a call through a function value must still pass every argument: the
   value's arity is fixed when it is called.
+- A class method is reached through its class name (`Point.twice(p)`). A call
+  through an object (`p.twice()`) also compiles when `p` was built by a
+  constructor in the same function: the object fills the method's `self`
+  parameter, and the argument count is checked at build time like any other
+  call (`E177`, with both counts). An object from a parameter or a call has no
+  class the build can see, so `p.twice()` on it is refused (`E177`, with the
+  argument count it saw).
 - Destructuring takes a list or tuple of plain names: no nested patterns and
   no dict/object destructuring.
 - `switch` is a statement, not a value. Where a value is needed, use a ternary
