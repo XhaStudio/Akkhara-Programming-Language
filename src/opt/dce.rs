@@ -80,8 +80,10 @@ fn reachable(function: &MirFn) -> HashSet<usize> {
             match instruction {
                 MirInst::CheckError { target }
                 | MirInst::GuardZero { target, .. }
+                | MirInst::EngDeclCheck { target, .. }
                 | MirInst::Binary { target, .. }
-                | MirInst::Compare { target, .. } => pending.push(*target as usize),
+                | MirInst::Compare { target, .. }
+                | MirInst::StoreVar { target, .. } => pending.push(*target as usize),
                 _ => {}
             }
         }
@@ -90,10 +92,13 @@ fn reachable(function: &MirFn) -> HashSet<usize> {
             Some(Terminator::Branch {
                 then_block,
                 else_block,
+                target,
                 ..
             }) => {
                 pending.push(*then_block as usize);
                 pending.push(*else_block as usize);
+                // A `null` condition's `E043` leaves through `target`.
+                pending.push(*target as usize);
             }
             _ => {}
         }
@@ -122,8 +127,10 @@ fn prune(function: &mut MirFn, reachable: &HashSet<usize>) {
             match instruction {
                 MirInst::CheckError { target }
                 | MirInst::GuardZero { target, .. }
+                | MirInst::EngDeclCheck { target, .. }
                 | MirInst::Binary { target, .. }
-                | MirInst::Compare { target, .. } => {
+                | MirInst::Compare { target, .. }
+                | MirInst::StoreVar { target, .. } => {
                     *target = numbers.get(target).copied().unwrap_or(*target);
                 }
                 _ => {}
@@ -142,10 +149,14 @@ fn remap(term: Terminator, numbers: &HashMap<BlockId, BlockId>) -> Terminator {
             cond,
             then_block,
             else_block,
+            line,
+            target,
         } => Terminator::Branch {
             cond,
             then_block: number(then_block),
             else_block: number(else_block),
+            line,
+            target: number(target),
         },
         other => other,
     }
@@ -160,7 +171,8 @@ fn removable(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Tuple { dest, .. }
         | MirInst::Set { dest, .. }
         | MirInst::Dict { dest, .. }
-        | MirInst::IsType { dest, .. } => Some(*dest),
+        | MirInst::IsType { dest, .. }
+        | MirInst::IsNumber { dest, .. } => Some(*dest),
         _ => None,
     }
 }
@@ -173,6 +185,7 @@ fn operands(instruction: &MirInst) -> Vec<&Operand> {
         | MirInst::Neg { value, .. }
         | MirInst::Move { value, .. }
         | MirInst::IsType { value, .. }
+        | MirInst::IsNumber { value, .. }
         | MirInst::Items { value, .. }
         | MirInst::Len { value, .. }
         | MirInst::ToStr { value, .. }
@@ -206,6 +219,7 @@ fn operands(instruction: &MirInst) -> Vec<&Operand> {
         MirInst::Print(value) | MirInst::Eval(value) => vec![value],
         MirInst::GuardZero { lhs, rhs, .. } => vec![lhs, rhs],
         MirInst::Panic { .. }
+        | MirInst::EngDeclCheck { .. }
         | MirInst::ErrorMatches { .. }
         | MirInst::BindError { .. }
         | MirInst::ClearError
@@ -268,10 +282,12 @@ fn dest(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Set { dest, .. }
         | MirInst::Dict { dest, .. }
         | MirInst::IsType { dest, .. }
+        | MirInst::IsNumber { dest, .. }
         | MirInst::Items { dest, .. }
         | MirInst::Len { dest, .. }
         | MirInst::ToStr { dest, .. }
         | MirInst::ErrorMatches { dest, .. } => Some(*dest),
+        MirInst::EngDeclCheck { .. } => None,
         MirInst::StoreVar { .. }
         | MirInst::StoreIndex { .. }
         | MirInst::StoreField { .. }

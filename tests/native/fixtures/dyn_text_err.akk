@@ -1,0 +1,10 @@
+# The needle is a run-time int here: the builtin raises E110, which the
+# clause takes.
+xs မှာ [1, "a"] ဖြစ်၏။
+print("before");
+စမ်းရန်
+    print(contains("abc", xs[0]));
+E110 ကို ဖမ်းပါ။
+    print("caught");
+ပြီး။
+print("after");

@@ -24,6 +24,7 @@
 //! | `rt_net_startup` | -- | 0 when the socket library is ready |
 //! | `rt_net_listen` | `rdi` = port | listener handle, `-1` on failure |
 //! | `rt_net_connect` | `rdi` = address of a `sockaddr_in` | connection handle, `-1` on failure |
+//! | `rt_net_lookup` | `rdi` = host name, `rsi` = port | address of a `sockaddr_in` it fills, `0` on failure |
 //! | `rt_net_accept` | `rdi` = listener | connection handle, `-1` on failure |
 //! | `rt_net_recv` | `rdi` = connection, `rsi` = buffer, `rdx` = capacity | bytes read (`0` = closed), `-1` on error |
 //! | `rt_net_send` | `rdi` = connection, `rsi` = buffer, `rdx` = length | bytes written, `-1` on error |
@@ -49,6 +50,7 @@ pub(crate) struct NetApi {
     bind: Option<u32>,
     listen: Option<u32>,
     connect: Option<u32>,
+    lookup: Option<u32>,
     accept: Option<u32>,
     recv: Option<u32>,
     send: Option<u32>,
@@ -84,6 +86,9 @@ pub(crate) fn declare_imports(
             bind: Some(import(data, imports, "bind")),
             listen: Some(import(data, imports, "listen")),
             connect: Some(import(data, imports, "connect")),
+            // A name becomes an address with `gethostbyname`, which answers
+            // IPv4 only -- the family the request layer sends over.
+            lookup: Some(import(data, imports, "gethostbyname")),
             accept: Some(import(data, imports, "accept")),
             recv: Some(import(data, imports, "recv")),
             send: Some(import(data, imports, "send")),
@@ -107,10 +112,12 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, target: Target, api: NetApi
     // A zeroed `sockaddr_in` the listen routine fills in, and the `WSADATA`
     // block `WSAStartup` writes. Both are plain writable data.
     let address = data.reserve_arena(SOCKADDR_IN_LEN as usize);
+    // Where `rt_net_lookup` writes the address a name resolved to.
+    let lookup = data.reserve_arena(SOCKADDR_IN_LEN as usize);
     let wsadata = data.reserve_arena(512);
     match target {
-        Target::WindowsX86_64 => emit_windows(code, api, address, wsadata),
-        Target::LinuxX86_64 => emit_linux(code, address),
+        Target::WindowsX86_64 => emit_windows(code, api, address, lookup, wsadata),
+        Target::LinuxX86_64 => emit_linux(code, address, lookup),
     }
 }
 
@@ -142,7 +149,7 @@ fn build_sockaddr(code: &mut Code, address: u32, disp: i32) {
     code.store_ptr(RDX, R11);
 }
 
-fn emit_windows(code: &mut Code, api: NetApi, address: u32, wsadata: u32) {
+fn emit_windows(code: &mut Code, api: NetApi, address: u32, lookup: u32, wsadata: u32) {
     // `WSAStartup(0x0202, &wsadata)` -- the socket library has to be started
     // before any other call, once per process.
     code.label("rt_net_startup");
@@ -210,6 +217,9 @@ fn emit_windows(code: &mut Code, api: NetApi, address: u32, wsadata: u32) {
     code.mov_rbp_rsp();
     code.sub_rsp(0x40);
     code.store(-8, RDI);
+    // A name that did not resolve leaves no address at all.
+    code.test_rr(RDI, RDI);
+    code.jcc(CC_E, "rt_net_connect_fail");
     code.call("rt_net_startup");
     code.mov_imm32_zero(RCX, AF_INET);
     code.mov_imm32_zero(RDX, SOCK_STREAM);
@@ -240,6 +250,55 @@ fn emit_windows(code: &mut Code, api: NetApi, address: u32, wsadata: u32) {
     code.ret();
     code.label("rt_net_connect_ok");
     code.load(RAX, -16);
+    code.leave();
+    code.ret();
+
+    // `lookup(name, port)`: `gethostbyname` answers the first IPv4 address the
+    // name has, which goes into a `sockaddr_in` of its own. No address at all
+    // answers 0, and the connect that follows then fails the request.
+    code.label("rt_net_lookup");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(0x30);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.call("rt_net_startup");
+    // The descriptor's length is its first word; the bytes follow it.
+    code.load(RCX, -8);
+    code.add_imm32(RCX, 8);
+    if let Some(lookup_fn) = api.lookup {
+        call_import(code, lookup_fn);
+    }
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "rt_net_lookup_fail");
+    // `hostent.h_addr_list` is its fifth member: offset 24 on this ABI.
+    code.load_ptr_disp32(R11, RAX, 24);
+    code.test_rr(R11, R11);
+    code.jcc(CC_E, "rt_net_lookup_fail");
+    code.load_ptr(R11, R11);
+    code.test_rr(R11, R11);
+    code.jcc(CC_E, "rt_net_lookup_fail");
+    code.load_u32(R10, R11);
+    // The port in network order, at bits 16..32.
+    code.load(RCX, -16);
+    code.mov_rr(R8, RCX);
+    code.and_imm32(R8, 0xff);
+    code.shl_imm(R8, 8);
+    code.shr_imm(RCX, 8);
+    code.and_imm32(RCX, 0xff);
+    code.or_rr(R8, RCX);
+    code.shl_imm(R8, 16);
+    // The address in network order, above the port, and the family below it.
+    code.shl_imm(R10, 32);
+    code.or_rr(R10, R8);
+    code.add_imm32(R10, AF_INET as i32);
+    code.mov_data_address(RDX, lookup);
+    code.store_ptr(RDX, R10);
+    code.mov_rr(RAX, RDX);
+    code.leave();
+    code.ret();
+    code.label("rt_net_lookup_fail");
+    code.xor_rr(RAX, RAX);
     code.leave();
     code.ret();
 
@@ -328,10 +387,17 @@ fn emit_windows(code: &mut Code, api: NetApi, address: u32, wsadata: u32) {
     code.ret();
 }
 
-fn emit_linux(code: &mut Code, address: u32) {
+fn emit_linux(code: &mut Code, address: u32, _lookup: u32) {
     // The socket library needs no start-up call on Linux.
     code.label("rt_net_startup");
     code.mov_imm32_zero(RAX, 0);
+    code.ret();
+
+    // The Linux runtime is syscalls only, so it links no resolver: a name
+    // answers 0 and the connect that follows fails. A Linux build refuses a
+    // host name before this can run (`backend::x86_64::gen`).
+    code.label("rt_net_lookup");
+    code.xor_rr(RAX, RAX);
     code.ret();
 
     // `socket(AF_INET, SOCK_STREAM, 0)`, `bind`, `listen`.
@@ -380,6 +446,9 @@ fn emit_linux(code: &mut Code, address: u32) {
     code.mov_rbp_rsp();
     code.sub_rsp(0x20);
     code.store(-8, RDI);
+    // A name that did not resolve leaves no address at all.
+    code.test_rr(RDI, RDI);
+    code.jcc(CC_E, "rt_net_connect_fail");
     code.mov_imm32_zero(RDI, AF_INET);
     code.mov_imm32_zero(RSI, SOCK_STREAM);
     code.mov_imm32_zero(RDX, 0);

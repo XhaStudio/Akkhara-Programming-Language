@@ -238,16 +238,19 @@ Language keywords the lexer also peels off when fused to a word:
 | Function          | Arguments      | Result          |
 | ----------------- | -------------- | --------------- |
 | `get(url)`        | url            | response object |
-| `post(url, data)` | url, body text | response object |
+| `post(url, data)` | url, body (text, or a value sent as its display text) | response object |
 
 Response fields: `အခြေအနေကုဒ်` (status code), `အကြောင်းအရာ` (body),
 `အောင်မြင်မှု` (success boolean).
 
 Native backend (`akk build`): `get` and `post` both compile, for `http://` with
-a numeric IPv4 host, and the URL must be written where the call is. `https://`,
-a host name and a run-time URL are refused with `E177` (the backend has no TLS
-stack and no DNS resolver); a failed request raises `E080` for `get` and `E081`
-for `post`.
+a numeric IPv4 host or a host name, and the URL must be written where the call
+is. A host name is resolved where the request is sent on Windows; a Linux build
+refuses it, because its runtime links no resolver. A POST body that is not text
+is sent as the text `str(body)` writes; a collection body is refused. A URL may
+name `user:pass@`; the credentials are sent as `Authorization: Basic ...`.
+`https://` and a run-time URL are refused with `E177` (the backend has no TLS
+stack); a failed request raises `E080` for `get` and `E081` for `post`.
 
 ### `ကျပန်း` — random
 

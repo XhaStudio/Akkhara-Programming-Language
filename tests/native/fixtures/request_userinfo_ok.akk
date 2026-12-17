@@ -1,0 +1,10 @@
+# A URL with a user name and password: the credentials travel as
+# `Authorization: Basic ...`, for a GET and a POST alike. Built only, never
+# run.
+request ကို သုံးပါ။
+
+answer သည် request ၏ "http://user:pass@127.0.0.1:9/a" ဖြစ်၏။
+answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+
+posted သည် request.post("http://user:pass@127.0.0.1:9/a", "x=1") ဖြစ်၏။
+posted ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

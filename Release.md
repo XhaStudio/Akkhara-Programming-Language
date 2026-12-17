@@ -34,6 +34,18 @@ constructor၊ function နှင့် class method တို့၏ argument �
   (လိုင်း နံပါတ် ပါသည်၊ `catch` ဖြင့် ဖမ်းနိုင်သည်)။
 - `null` ပါ arithmetic၊ ordering နှင့် `len(null)` ကို build အချိန် မ ငြင်းတော့ဘဲ
   run time တွင် `E040`/`E042`/`E110` ဖြင့် ပစ်သည်။
+- `null` ကို condition အဖြစ် သုံးလျှင် (`if (x)`) build အချိန် မ ငြင်းတော့ဘဲ
+  run time တွင် လိုင်း ပါသော `E043` ပစ်သည်; `abs`/`sqrt`/`floor`/`ceil`/
+  `round`/`sum` ၏ argument ဖြစ်လျှင် (လိုင်း မ ပါ) `E110` ပစ်သည် —
+  နှစ်မျိုးလုံး `catch` ဖမ်းနိုင် (`null_more.akk`, `null_builtin.akk`)။
+- `min`/`max` တွင် int နှင့် float ရောနိုင်ပြီ — double အဖြစ် နှိုင်းယှဉ်၍
+  အနိုင်ရ argument ၏ မူလ kind အတိုင်း ပြန်သည် (`min(2.0, 2)` က `2.0`)။
+- `contains` needle၊ `starts_with`၊ `ends_with`၊ `replace` တွင် run-time
+  tag သာ ရှိသော တန်ဖိုးကို လက်ခံပြီ — စာသား မ ဖြစ်လျှင် run time တွင်
+  `E110` ပစ်သည် (`catch` ဖမ်းနိုင်)။
+- `contains` haystack၊ `join` ၏ collection/separator၊ `split` နှင့်
+  `enumerate` တွင်လည်း run-time tag သာ ရှိသော တန်ဖိုးကို လက်ခံပြီ — tag
+  အလိုက် text/collection/dict ကို ရွေး၍ မ ကိုက်လျှင် `E110`။
 
 **statement နှင့် expression:**
 
@@ -49,6 +61,15 @@ constructor၊ function နှင့် class method တို့၏ argument �
 - constructor အတွင်း `{အတု <field>}` — field မရှိသေးလျှင် `E059`။
 - `break`/`continue`/`return` သည် ကျော်မည့် `finally` block များကို အရင်
   လုပ်သည်။
+
+- `request` ၏ URL တွင် ဂဏန်း IPv4 အပြင် host name ကို လက်ခံပြီ — Windows
+  runtime က `gethostbyname` ဖြင့် request ပို့သည့်နေရာတွင် resolve သည်
+  (`request_name_ok.akk`, `probe_dns.akk`)။ Linux build က `E177`။
+- `request.post` ၏ body သည် text မ ဟုတ်လည်း ရပြီ — `str(body)` ၏ စာသား
+  (int၊ float၊ bool၊ null၊ dynamic၊ object) အဖြစ် ပို့သည်; collection body က
+  `E177` (`request_body_any.akk`, `probe_request.akk`)။
+- `request` ၏ URL တွင် `user:pass@` ပါလျှင် `Authorization: Basic …` header
+  အဖြစ် ပို့ပြီ — GET/POST နှစ်ခုလုံး (`request_userinfo_ok.akk`)။
 
 ## ၃။ Argument အရေအတွက်ကို build အချိန်တွင် စစ်ခြင်း
 
@@ -86,20 +107,41 @@ run ဖြစ်သည်။
 
 ## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
 
-- Object သည် constructor မှ တိုက်ရိုက် မဟုတ်ဘဲ parameter သို့မဟုတ်
-  function ရလဒ်မှ ရောက်လာလျှင် class ကို build အချိန်တွင် မသိသဖြင့်
-  `p.method(...)` ကို `E177` ဖြင့် ငြင်းဆဲသည်။
-- function value ဖြင့် ခေါ်လျှင် default တန်ဖိုးကို မ ဖြည့်ပါ — argument
-  အားလုံး ပေးရသည်။
-- `(x သည် ကိန်း)` (broad numeric check) နှင့် `grid[row, column] = v`
-  ကော်မာ index ကို မ ထောက်ပံ့ပါ။
-- mixed dynamic တန်ဖိုးကို int variable သို့ `+=` လျှင် `E177` ဖြင့် ငြင်းဆဲသည်;
-  `null` condition နှင့် mixed တန်ဖိုးကို `null` ဖြင့် နှိုင်းယှဉ်ခြင်းလည်း
+- Object သည် constructor မဟုတ်ဘဲ function ရလဒ် (`q = make()`) သို့မဟုတ်
+  parameter မှ ရောက်လာလျှင်လည်း class ကို build အချိန်တွင် သိနိုင်ပြီ —
+  function ၏ `return` အားလုံး နှင့် call site အားလုံး တူညီသော class ဖြစ်ရသည်
+  (အဆင့် 8G-2)။ မ တူညီလျှင် (class နှစ်ခု ရောက်နိုင်) `p.method(...)` ကို
+  `E177` ဖြင့် ဆဲ ငြင်းသည်; run-time dynamic dispatch မ လုပ်ပါ။
+- function value ဖြင့် ခေါ်လျှင် default ကို ယခု ဖြည့်ပြီ — binding ထဲတည်ရှိ၍
+  build အချိန်တွင် သိသော routine ဖြစ်လျှင် (`f = greet;`၊ `d = fn(x, k = 3)`၊
+  `g = f` ကဲ့သို့ တစ်ဆင့်ခံ)။ parameter ဖြင့် ရောက်လာသော value မှန်လျှင်
+  argument အားလုံး ပေးရသည် (အဆင့် 8G-1)။
+- `(x သည် ကိန်း)` (broad numeric check) ကို ယခု ထောက်ပံ့ပြီ — int/float၊
+  numeric-looking text (trim + Rust parse grammar) နှင့် dynamic tag အလိုက်။
+  (`grid[row, column]` ကော်မာ index ကိုလည်း ထောက်ပံ့ပြီ — `Step.md` အဆင့် 8A။)
+- mixed dynamic တန်ဖိုးကို typed binding သို့ `+=` ကို ယခု ထောက်ပံ့ပြီ — tag
+  ကိုက်လျှင် ပေါင်း၊ မ ကိုက်လျှင် run-time `E040` (လိုင်း ပါ၊ catch ဖမ်းနိုင်);
+  plain assignment (`t = xs[0]`) မူ ငြင်းဆဲဆဲ။
+- function parameter တစ်ခုကို list of text၊ list of int၊ list of float စသည့်
+  element shape အမျိုးမျိုးဖြင့် ခေါ်နိုင်ပြီ — shape များ `Mixed` သို့ ချဲ့ပြီး
+  ဒြပ်စင် ဖတ်ချက်ကို run-time tag အလိုက် ဖြေသည် (`collection_param.akk`)။
+  ဒြပ်စင်ကို arithmetic စသည့် static kind လိုသော နေရာတွင် သုံးလျှင်
+  `E177` ငြင်းဆဲသည်။
+  mixed တန်ဖိုးကို `null` ဖြင့် နှိုင်းယှဉ်ခြင်းနှင့် `min(null)`/`max(null)` လည်း
   `E177`။
 - အလွတ် list ကို `map`/`filter`/`reduce` သို့ ပေးလျှင်၊ `filter` ၏ callback က
   bool မ ပြန်လျှင် `E177`။
+- `x :float = 3;` ကို လက်ခံသော်လည်း int ကို float အဖြစ် မ ပြောင်းသေးပါ
+  (`3` ဟု ရေးသည်); typed declaration ၏ `E103` ကိုမူ run time တွင် ပစ်ပြီ။
+- typed declaration ၏ `E103` နှင့် `pin` ထပ်ကြေညာမှု၏ `E105` ကို
+  run time တွင် ပစ်ပြီ — `catch` ဖြင့် ဖမ်းနိုင်သည်။ program မ ထုတ်သော
+  code အတွက် `catch` clause ကို build အချိန် မ ငြင်းတော့ဘဲ clause က
+  မ ကိုက်ဘဲ ကျော်သည်။
 - Native run-test များကို Windows host ပေါ်တွင်သာ run သည်; Linux လမ်းကြောင်းကို
   compile သာ စစ်သည်။
+- `request` ၏ host name (DNS) ကို Windows တွင်သာ တကယ် resolve လုပ်သည်
+  (အဆင့် 8I-1); Linux build တွင် resolver မ ရှိသဖြင့် `E177`။ `https` နှင့်
+  run-time URL က `E177` ဆဲ။
 
 ---
 

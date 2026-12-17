@@ -402,7 +402,7 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
         MirInst::Tuple { .. } => "a tuple",
         MirInst::Set { .. } => "a set",
         MirInst::Dict { .. } => "a dict",
-        MirInst::IsType { .. } => "a type test",
+        MirInst::IsType { .. } | MirInst::IsNumber { .. } => "a type test",
         MirInst::Items { .. } => "iteration",
         MirInst::Len { .. } => "len()",
         MirInst::ToStr { .. } => "str()",
@@ -420,6 +420,7 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
         | MirInst::Eval(_)
         | MirInst::Print(_)
         | MirInst::Panic { .. }
+        | MirInst::EngDeclCheck { .. }
         | MirInst::SetError { .. }
         | MirInst::ErrorMatches { .. }
         | MirInst::BindError { .. }
@@ -448,136 +449,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         .iter()
         .map(|function| function.name.clone())
         .collect();
-    // Every identity the program can produce. A catch clause may only select
-    // one of these (or the shared `E178`); a clause for a code this program
-    // never raises could never match, so it is refused instead.
-    let mut raised: HashSet<&str> = program
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.insts)
-        .filter_map(|instruction| match instruction {
-            MirInst::SetError { identity, .. } | MirInst::Panic { identity, .. } => {
-                Some(identity.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    // A zero-divisor guard reports the interpreter's arithmetic code. Which of
-    // the two codes a `GuardZero` produces is settled later, so both the int
-    // and the float code count as raised.
-    for instruction in program
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.insts)
-    {
-        if let MirInst::GuardZero { op, .. } = instruction {
-            let codes = if *op == '/' {
-                ["E036", "E037"]
-            } else {
-                ["E038", "E039"]
-            };
-            raised.extend(codes);
-        }
-    }
-    // A compiled request can fail on the network, and that failure is the
-    // interpreter's `E080`: a `catch E080` clause may name it. Both spellings
-    // count: `request ၏ <url>` and `request.get(<url>)`.
-    let is_request_call = |instruction: &MirInst, wanted: &[&str]| match instruction {
-        MirInst::HttpGet { .. } => wanted.contains(&"get"),
-        MirInst::LibCall { lib, func, .. } => {
-            crate::stdlib::resolve_library(lib, &program.libraries) == Some("request")
-                && wanted.contains(&func.as_str())
-        }
-        _ => false,
-    };
-    if program
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.insts)
-        .any(|instruction| is_request_call(instruction, &["get", "ရယူ"]))
-    {
-        raised.insert("E080");
-    }
-    // A compiled `post` fails on the network with the interpreter's `E081`.
-    if program
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.insts)
-        .any(|instruction| is_request_call(instruction, &["post", "ပို့"]))
-    {
-        raised.insert("E081");
-    }
-    // A run-time panic is a pending error too, so a clause may name the code
-    // the runtime raises for a call this program makes: `sqrt` of a negative
-    // number is `E111` and `pop` of an empty list is `E110`. A user function
-    // of the same name shadows the builtin, so it raises neither.
-    let user_functions: HashSet<&str> = program
-        .functions
-        .iter()
-        .map(|function| function.name.as_str())
-        .collect();
-    for instruction in program
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.insts)
-    {
-        if let MirInst::Call { name, .. } = instruction {
-            if user_functions.contains(name.as_str()) {
-                continue;
-            }
-            match builtin(name) {
-                Some(Builtin::Sqrt) => {
-                    raised.insert("E111");
-                }
-                Some(Builtin::Pop) => {
-                    raised.insert("E110");
-                }
-                _ => {}
-            }
-        }
-        // A compiled library function raises too: `ကျပ်ကျန်း ၏ ကိန်း` with an
-        // empty range is `E064`, and `တန်ဖိုး` of an empty collection is
-        // `E091`, so a clause may name either.
-        if let MirInst::LibCall { lib, func, .. } = instruction {
-            if let Some(canonical) = crate::stdlib::resolve_library(lib, &program.libraries) {
-                if let Some((name, _)) = crate::stdlib::native_library_function(canonical, func) {
-                    match name {
-                        "int" => {
-                            raised.insert("E064");
-                        }
-                        // `ဒဿမ` with an empty range is `E065`.
-                        "float" => {
-                            raised.insert("E065");
-                        }
-                        "value" => {
-                            raised.insert("E091");
-                        }
-                        // `စောင့်` refuses a negative or non-finite amount.
-                        "wait" => {
-                            raised.insert("E061");
-                        }
-                        // A function has no JSON form.
-                        "stringify" | "pretty" => {
-                            raised.insert("E133");
-                        }
-                        // A `server` call checks its arguments at run time:
-                        // a status out of range, a redirect status that is not
-                        // 3xx, or a `header` of something that is not a
-                        // response is the library's `E129`.
-                        "reply" | "redirect" | "header" => {
-                            raised.insert("E129");
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
     let functions = program
         .functions
         .iter()
@@ -690,16 +561,29 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         if let Some(kind) = kind_of(value, &typed.functions[index]) {
                             let result = &mut typed.functions[index];
                             if result.result != Some(kind) {
-                                // A function that returns both a value and, on
-                                // another path, nothing cannot keep one contract.
-                                if result.result.is_some() {
+                                // A dynamic return covers a settled one: a
+                                // callee whose parameter receives several
+                                // element shapes returns what the tag says.
+                                if let Some(merged) = result
+                                    .result
+                                    .and_then(|existing| widen_kind(existing, kind))
+                                {
+                                    if result.result != Some(merged) {
+                                        result.result = Some(merged);
+                                        changed = true;
+                                    }
+                                } else if result.result.is_some() {
+                                    // A function that returns both a value and,
+                                    // on another path, nothing cannot keep one
+                                    // contract.
                                     return Err(unsupported(&format!(
                                         "the function `{}` returning values of two kinds",
                                         program.functions[index].name
                                     )));
+                                } else {
+                                    result.result = Some(kind);
+                                    changed = true;
                                 }
-                                result.result = Some(kind);
-                                changed = true;
                             }
                         }
                         // A returned function value carries its routines to
@@ -746,6 +630,9 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                     if let Some(Terminator::Branch { cond, .. }) = &block.term {
                         match kind_of(cond, &typed.functions[index]) {
                             Some(Kind::Bool) => {}
+                            // A `null` condition compiles and is the value
+                            // model's `E043` at run time (step 8H).
+                            Some(Kind::Null) => {}
                             Some(other) => {
                                 return Err(unsupported(&format!(
                                     "a condition that is a {}",
@@ -829,102 +716,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         typed.functions[index].var_fn_shapes = var_shapes.into_iter().collect();
     }
 
-    // A write into text raises the value model's `E139` (text is immutable),
-    // so a clause may name that code. Which bases are text is settled by the
-    // fixpoint above; a list or dict store raises `E049`/`E053` instead.
-    for (index, function) in program.functions.iter().enumerate() {
-        let typed_fn = &typed.functions[index];
-        let writes_text = function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.insts)
-            .any(|instruction| match instruction {
-                MirInst::StoreIndex { base, .. } => kind_of(base, typed_fn) == Some(Kind::Str),
-                _ => false,
-            });
-        if writes_text {
-            raised.insert("E139");
-        }
-        // `{အတု <field>}` raises the value model's `E059` when the field is
-        // not set yet, so a clause may name that code.
-        let reads_self_field = program.functions[index]
-            .blocks
-            .iter()
-            .flat_map(|block| &block.insts)
-            .any(|instruction| match instruction {
-                MirInst::Field { missing, .. } => missing.is_some(),
-                _ => false,
-            });
-        if reads_self_field {
-            raised.insert("E059");
-        }
-        // Arithmetic and ordering over a value read out of a mixed collection
-        // are settled at run time, and the sentence is the value model's: its
-        // code counts as raised, so a catch clause may name it. A sum or a
-        // sort over such a collection raises `E110` the same way.
-        for block in &function.blocks {
-            for instruction in &block.insts {
-                match instruction {
-                    MirInst::Binary { op, lhs, rhs, .. } => {
-                        let dynamic = kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
-                            || kind_of(rhs, typed_fn) == Some(Kind::Dynamic);
-                        let nulled = kind_of(lhs, typed_fn) == Some(Kind::Null)
-                            || kind_of(rhs, typed_fn) == Some(Kind::Null);
-                        if dynamic || nulled {
-                            raised.insert("E040");
-                            match op {
-                                '/' => {
-                                    raised.insert("E036");
-                                    raised.insert("E037");
-                                }
-                                '%' => {
-                                    raised.insert("E038");
-                                    raised.insert("E039");
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    MirInst::Compare { op, lhs, rhs, .. } => {
-                        let dynamic = kind_of(lhs, typed_fn) == Some(Kind::Dynamic)
-                            || kind_of(rhs, typed_fn) == Some(Kind::Dynamic);
-                        let nulled = (kind_of(lhs, typed_fn) == Some(Kind::Null)
-                            || kind_of(rhs, typed_fn) == Some(Kind::Null))
-                            && !matches!(op.as_str(), "==" | "!=");
-                        if dynamic || nulled {
-                            raised.insert("E042");
-                        }
-                    }
-                    MirInst::Call { name, args, .. }
-                        if !user_functions.contains(name.as_str())
-                            && matches!(builtin(name), Some(Builtin::Sum) | Some(Builtin::Sort)) =>
-                    {
-                        let mixed = args
-                            .first()
-                            .and_then(|arg| elems_of(arg, typed_fn))
-                            .map(|shape| shape.element().is_mixed())
-                            .unwrap_or(false);
-                        if mixed {
-                            raised.insert("E110");
-                        }
-                    }
-                    // `len(null)` is the interpreter's no-line `E110`.
-                    MirInst::Call { name, args, .. }
-                        if !user_functions.contains(name.as_str())
-                            && matches!(builtin(name), Some(Builtin::Len))
-                            && args
-                                .first()
-                                .map(|arg| kind_of(arg, typed_fn) == Some(Kind::Null))
-                                .unwrap_or(false) =>
-                    {
-                        raised.insert("E110");
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
     // Every parameter and every value the generated code will read has to have
     // a kind now, and every function has to return on every path the same way.
     for (index, function) in program.functions.iter().enumerate() {
@@ -970,19 +761,12 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         for (position, param) in function.params.iter().enumerate() {
             let from_body = typed_fn.var_elems.get(param).cloned();
             let from_callers = typed_fn.learned_elems.get(position).cloned().flatten();
+            // A body that reads one element kind and call sites that pass
+            // another do not disagree: every element carries its own tag, so
+            // the two widen to `Mixed` and the read has no static kind. This
+            // is how one parameter serves a list of text and a list of int.
             let shape = match (from_body, from_callers) {
-                (Some(body), Some(callers)) => match merge_shapes(&body, &callers) {
-                    Some(merged) => Some(merged),
-                    None => {
-                        return Err(unsupported(&format!(
-                        "parameter #{} of `{}` being a {} in its body and a {} at its call sites",
-                        position + 1,
-                        function.name,
-                        shape_name(&body),
-                        shape_name(&callers)
-                    )))
-                    }
-                },
+                (Some(body), Some(callers)) => Some(widen_shape(&body, &callers)),
                 (body, callers) => body.or(callers),
             };
             if let Some(shape) = &shape {
@@ -1015,17 +799,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
         for block in &function.blocks {
             for instruction in &block.insts {
-                if let MirInst::ErrorMatches { identity, .. } = instruction {
-                    if identity != "E178"
-                        && is_error_code(identity)
-                        && !raised.contains(identity.as_str())
-                    {
-                        return Err(unsupported(&format!(
-                            "a catch clause for `{}` (this program never produces that error)",
-                            identity
-                        )));
-                    }
-                }
                 for operand in read_operands(instruction) {
                     // A discarded value may be the unit of a call; nothing
                     // reads it, so its kind does not matter.
@@ -1061,15 +834,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
     }
     Ok(typed)
-}
-
-/// `E036`-shaped: the interpreter's own codes, which a compiled program never
-/// propagates (a panic exits).
-fn is_error_code(name: &str) -> bool {
-    match name.strip_prefix('E') {
-        Some(digits) => digits.len() == 3 && digits.chars().all(|digit| digit.is_ascii_digit()),
-        None => false,
-    }
 }
 
 fn callee_params(program: &TypedProgram, typed: &Typed, callee: usize, index: usize) -> usize {
@@ -1224,33 +988,30 @@ fn set_callee_param_elems(
     index: usize,
     position: usize,
     shape: Shape,
-    name: &str,
+    _name: &str,
 ) -> Result<bool, String> {
     let slot = if callee == index {
         &mut typed.learned_elems[position]
     } else {
         &mut program.functions[callee].learned_elems[position]
     };
+    // Two call sites with different element shapes settle the parameter's
+    // elements as `Mixed`: the runtime answers each element's kind from its
+    // tag, so both calls can describe the same parameter.
     if let Some(existing) = slot.clone() {
-        match merge_shapes(&existing, &shape) {
-            Some(merged) if merged != existing => {
-                *slot = Some(merged);
-                Ok(true)
-            }
-            Some(_) => Ok(false),
-            None => Err(unsupported(&format!(
-                "calling `{}` with a {} where its parameter #{} is a {}",
-                name,
-                shape_name(&shape),
-                position + 1,
-                shape_name(&existing)
-            ))),
+        let merged = widen_shape(&existing, &shape);
+        if merged != existing {
+            *slot = Some(merged);
+            Ok(true)
+        } else {
+            Ok(false)
         }
     } else {
         *slot = Some(shape);
         Ok(true)
     }
 }
+
 
 /// The element shape a callee's result already has.
 fn callee_result_elems(
@@ -1347,11 +1108,10 @@ fn default_numbers(program: &MirProgram, typed: &mut TypedProgram) -> bool {
             {
                 match typed.functions[index].var_elems.get(param).cloned() {
                     Some(existing) => {
-                        if let Some(merged) = merge_shapes(&existing, &shape) {
-                            if merged != existing {
-                                typed.functions[index].var_elems.insert(*param, merged);
-                                changed = true;
-                            }
+                        let merged = widen_shape(&existing, &shape);
+                        if merged != existing {
+                            typed.functions[index].var_elems.insert(*param, merged);
+                            changed = true;
                         }
                     }
                     None => {
@@ -1758,7 +1518,7 @@ fn learn_instruction(
                 None => {}
             }
         }
-        MirInst::StoreVar { var, op, value } => {
+        MirInst::StoreVar { var, op, value, .. } => {
             if matches!(op, Some(op) if !matches!(op, '+' | '-' | '*' | '%')) {
                 return Err(unsupported("that compound assignment operator"));
             }
@@ -1776,9 +1536,16 @@ fn learn_instruction(
                         )))
                     }
                     Some(kind) => {
-                        // `x += 1` on a float keeps the binding a float.
-                        changed |= learn_operand(value, kind, typed)?;
-                        changed |= learn_var(&mut typed.vars, *var, kind)?;
+                        // `x += 1` on a float keeps the binding a float. A
+                        // dynamic right-hand side is checked where the program
+                        // runs: the matching tag does the arithmetic, any other
+                        // is the value model's `E040`.
+                        if kind_of(value, typed) == Some(Kind::Dynamic) {
+                            changed |= learn_var(&mut typed.vars, *var, kind)?;
+                        } else {
+                            changed |= learn_operand(value, kind, typed)?;
+                            changed |= learn_var(&mut typed.vars, *var, kind)?;
+                        }
                     }
                     None => {}
                 }
@@ -2136,7 +1903,9 @@ fn learn_instruction(
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
                 }
                 // `request.post(url, body)`: the answer is the same response
-                // object a `get` answers, and the body is text.
+                // object a `get` answers. The body is any value the language
+                // can display: it is sent as the text `str(body)` writes, so
+                // only a collection (which has no such text) is refused.
                 "post" => {
                     let Operand::Const(Const::Str(url)) = &args[0] else {
                         return Err(unsupported(
@@ -2145,9 +1914,9 @@ fn learn_instruction(
                     };
                     crate::backend::request_url::check_post(url)?;
                     if let Some(kind) = kind_of(&args[1], typed) {
-                        if kind != Kind::Str {
+                        if matches!(kind, Kind::List | Kind::Tuple | Kind::Set | Kind::Dict) {
                             return Err(unsupported(&format!(
-                                "a library call to \"request.post\" with a {} body (it wants text)",
+                                "a library call to \"request.post\" with a {} body (it has to be text, a number, true/false, null or a value read at run time)",
                                 kind.name()
                             )));
                         }
@@ -2667,7 +2436,7 @@ fn learn_instruction(
         // `<value> သည် <type>`: the answer is a bool. The operand's own kind
         // is not learned -- a test works on any value, and one whose kind is
         // known only at run time carries its tag in the pair.
-        MirInst::IsType { dest, .. } => {
+        MirInst::IsType { dest, .. } | MirInst::IsNumber { dest, .. } => {
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
         }
         other => {
@@ -2697,6 +2466,11 @@ fn learn_builtin(
                 // then contradict that default.
                 return Ok(false);
             };
+            // A `null` argument raises the value model's no-line `E110` at
+            // run time (step 8H); every other non-number keeps its refusal.
+            if kind == Kind::Null {
+                return learn_temp(&mut typed.temps, dest, Kind::Int);
+            }
             if !kind.is_number() {
                 return Err(number_error(name, kind));
             }
@@ -2710,7 +2484,8 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             if let Some(kind) = kind_of(&args[0], typed) {
-                if !kind.is_number() {
+                // `null` raises the value model's `E110` at run time (8H).
+                if !kind.is_number() && kind != Kind::Null {
                     return Err(number_error(name, kind));
                 }
             }
@@ -2777,7 +2552,7 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             if let Some(kind) = kind_of(&args[0], typed) {
-                if !kind.is_number() {
+                if !kind.is_number() && kind != Kind::Null {
                     return Err(number_error(name, kind));
                 }
             }
@@ -2920,6 +2695,9 @@ fn learn_builtin(
                         _ => learn_temp(&mut typed.temps, dest, Kind::Int),
                     }
                 }
+                // A `null` is the value model's no-line `E110` at run time
+                // (step 8H); the sentence is the one below.
+                Some(Kind::Null) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("ကိန်းများ ပါသော စုစည်းမှု လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -2986,12 +2764,9 @@ fn learn_builtin(
                     match kind_of(&args[1], typed) {
                         Some(Kind::Str) => {}
                         // A run-time read's tag is not known here, so the
-                        // build cannot promise this needle is text.
-                        Some(Kind::Dynamic) => {
-                            return Err(unsupported(
-                                "a `contains` over text whose needle is only known at run time",
-                            ))
-                        }
+                        // code generator checks it at run time: an `E110`
+                        // when it is not text, the text routine otherwise.
+                        Some(Kind::Dynamic) => {}
                         Some(other) => {
                             return Err(builtin_error(
                                 name,
@@ -3007,12 +2782,11 @@ fn learn_builtin(
                 Some(Kind::List | Kind::Tuple | Kind::Set | Kind::Dict) => {
                     learn_temp(&mut typed.temps, dest, Kind::Bool)
                 }
-                // The runtime tag decides between text and a collection, so a
-                // value that only carries a tag at run time is refused by name
-                // rather than lowered under a guessed rule.
-                Some(Kind::Dynamic) => Err(unsupported(
-                    "a `contains` over a value whose kind is only known at run time",
-                )),
+                // The runtime tag decides between text and a collection: the
+                // code generator branches on it where the program runs.
+                Some(Kind::Dynamic) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Bool)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &crate::shared::errors::contains_haystack_needed_detail(other.mm_name()),
@@ -3036,13 +2810,8 @@ fn learn_builtin(
             }
             match kind_of(&args[1], typed) {
                 Some(Kind::Str) => {}
-                // A run-time read's tag is not known here, so the build cannot
-                // promise this separator is text.
-                Some(Kind::Dynamic) => {
-                    return Err(unsupported(
-                        "a `join` whose separator is only known at run time",
-                    ))
-                }
+                // A run-time read's tag is checked where the program runs.
+                Some(Kind::Dynamic) => {}
                 Some(other) => {
                     return Err(builtin_error(
                         name,
@@ -3055,11 +2824,9 @@ fn learn_builtin(
                 Some(Kind::List | Kind::Tuple | Kind::Set) => {
                     learn_temp(&mut typed.temps, dest, Kind::Str)
                 }
-                // The runtime tag decides what the value is, so a value that
-                // only carries a tag at run time is refused by name.
-                Some(Kind::Dynamic) => Err(unsupported(
-                    "a `join` of a value whose kind is only known at run time",
-                )),
+                // The runtime tag decides what the value is, checked where
+                // the program runs.
+                Some(Kind::Dynamic) => learn_temp(&mut typed.temps, dest, Kind::Str),
                 Some(other) => Err(builtin_error(
                     name,
                     &crate::shared::errors::join_collection_needed_detail(other.mm_name()),
@@ -3085,9 +2852,11 @@ fn learn_builtin(
                 (Some(Kind::Str), Some(Kind::Str)) => {
                     learn_collection(dest, Shape::list(Shape::Scalar(Kind::Str)), typed)
                 }
-                (Some(Kind::Dynamic), _) | (_, Some(Kind::Dynamic)) => Err(unsupported(
-                    "a `split` of a value whose kind is only known at run time",
-                )),
+                // A run-time tag is checked where the program runs; a
+                // non-text argument is the interpreter's `E110`.
+                (Some(Kind::Dynamic), _) | (_, Some(Kind::Dynamic)) => {
+                    learn_collection(dest, Shape::list(Shape::Scalar(Kind::Str)), typed)
+                }
                 (Some(_), Some(_)) => Err(builtin_error(
                     name,
                     crate::shared::errors::SPLIT_PAIR_NEEDED,
@@ -3112,10 +2881,11 @@ fn learn_builtin(
                 (Some(Kind::Str), Some(Kind::Str)) => {
                     learn_temp(&mut typed.temps, dest, Kind::Bool)
                 }
-                (Some(Kind::Dynamic), _) | (_, Some(Kind::Dynamic)) => Err(unsupported(&format!(
-                    "a `{}` of a value whose kind is only known at run time",
-                    name
-                ))),
+                // A run-time tag is checked where the program runs; any other
+                // settled kind is the interpreter's `E110`.
+                (Some(Kind::Dynamic), _) | (_, Some(Kind::Dynamic)) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Bool)
+                }
                 (Some(_), Some(_)) => {
                     Err(builtin_error(name, crate::shared::errors::TEXT_PAIR_NEEDED))
                 }
@@ -3137,12 +2907,14 @@ fn learn_builtin(
                 ));
             }
             let kinds: Vec<Option<Kind>> = args.iter().map(|arg| kind_of(arg, typed)).collect();
-            if kinds.iter().any(|kind| *kind == Some(Kind::Dynamic)) {
-                return Err(unsupported(
-                    "a `replace` of a value whose kind is only known at run time",
-                ));
-            }
-            if kinds.iter().all(|kind| *kind == Some(Kind::Str)) {
+            let dynamic = kinds.iter().any(|kind| *kind == Some(Kind::Dynamic));
+            let settled_text = kinds
+                .iter()
+                .all(|kind| matches!(kind, None | Some(Kind::Str) | Some(Kind::Dynamic)));
+            if dynamic && settled_text {
+                // A run-time tag is checked where the program runs.
+                learn_temp(&mut typed.temps, dest, Kind::Str)
+            } else if kinds.iter().all(|kind| *kind == Some(Kind::Str)) {
                 learn_temp(&mut typed.temps, dest, Kind::Str)
             } else if kinds.iter().any(Option::is_none) {
                 Ok(false)
@@ -3182,9 +2954,12 @@ fn learn_builtin(
                         Shape::Tuple(vec![Shape::Scalar(Kind::Int), Shape::Scalar(Kind::Str)]);
                     learn_collection(dest, Shape::list(pair), typed)
                 }
-                Some(Kind::Dynamic) => Err(unsupported(
-                    "an `enumerate` of a value whose kind is only known at run time",
-                )),
+                // A run-time tag decides between a collection and text; the
+                // pair's value keeps no settled shape, since it may be either.
+                Some(Kind::Dynamic) => {
+                    let pair = Shape::Tuple(vec![Shape::Scalar(Kind::Int), Shape::Unsettled]);
+                    learn_collection(dest, Shape::list(pair), typed)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("စုစည်းမှု သို့မဟုတ် စာသား လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -3438,23 +3213,29 @@ fn learn_builtin(
                     MAX_ARGS
                 )));
             }
-            // All the candidates have to be one numeric kind. The interpreter
-            // compares across int and float, but then the result is whichever
-            // argument won, so its kind depends on the values; the slice
-            // settles kinds statically and refuses instead of guessing.
+            // The candidates are numbers. An int and a float may be mixed:
+            // the interpreter compares them as doubles and answers whichever
+            // argument won, so the result keeps that argument's own kind. The
+            // slice answers a `{tag, word}` pair then, and the code generator
+            // builds it at run time; otherwise the single kind stands.
             let mut kind: Option<Kind> = None;
+            let mut mixed = false;
             for arg in args {
                 let Some(known) = kind_of(arg, typed) else {
                     continue;
                 };
                 match kind {
                     Some(existing) if existing != known => {
-                        return Err(unsupported(&format!(
-                            "`{}` over a {} and a {} (the slice needs one kind)",
-                            name,
-                            existing.name(),
-                            known.name()
-                        )))
+                        if existing.is_number() && known.is_number() {
+                            mixed = true;
+                        } else {
+                            return Err(unsupported(&format!(
+                                "`{}` over a {} and a {} (the slice needs one kind)",
+                                name,
+                                existing.name(),
+                                known.name()
+                            )));
+                        }
                     }
                     _ => kind = Some(known),
                 }
@@ -3471,9 +3252,18 @@ fn learn_builtin(
             }
             let mut changed = false;
             for arg in args {
-                changed |= learn_operand(arg, kind, typed)?;
+                let settled = if mixed {
+                    match kind_of(arg, typed) {
+                        Some(known) => known,
+                        None => continue,
+                    }
+                } else {
+                    kind
+                };
+                changed |= learn_operand(arg, settled, typed)?;
             }
-            changed |= learn_temp(&mut typed.temps, dest, kind)?;
+            let dest_kind = if mixed { Kind::Dynamic } else { kind };
+            changed |= learn_temp(&mut typed.temps, dest, dest_kind)?;
             Ok(changed)
         }
     }
@@ -4137,6 +3927,17 @@ fn learn_app_number(operand: &Operand, typed: &mut Typed) -> Result<bool, String
 }
 
 fn learn_temp(map: &mut HashMap<Temp, Kind>, temp: Temp, kind: Kind) -> Result<bool, String> {
+    if let Some(existing) = map.get(&temp).copied() {
+        // A value read out of a collection whose element shapes disagree has
+        // no static kind; where it lands keeps the run-time tag instead.
+        if let Some(merged) = widen_kind(existing, kind) {
+            if merged != existing {
+                map.insert(temp, merged);
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+    }
     learn(map, temp, kind, |existing, kind| {
         format!(
             "the value in t{} being used as a {} and as a {}",
@@ -4156,6 +3957,19 @@ fn learn_var(map: &mut HashMap<VarId, Kind>, var: VarId, kind: Kind) -> Result<b
             kind.name()
         )
     })
+}
+
+/// Two kinds that disagree widen to `Dynamic` when one of them is already
+/// dynamic: `Dynamic` says "the run-time tag decides", so it covers any other
+/// kind, and every use of a dynamic value is checked on its own.
+fn widen_kind(existing: Kind, kind: Kind) -> Option<Kind> {
+    if existing == kind {
+        Some(existing)
+    } else if existing == Kind::Dynamic || kind == Kind::Dynamic {
+        Some(Kind::Dynamic)
+    } else {
+        None
+    }
 }
 
 /// Shared "learn or confirm" step: a second, different kind is a refusal.
@@ -4317,7 +4131,9 @@ fn read_operands(instruction: &MirInst) -> Vec<&Operand> {
         MirInst::Index { base, indices, .. } => {
             std::iter::once(base).chain(indices.iter()).collect()
         }
-        MirInst::Len { value, .. } | MirInst::Items { value, .. } => vec![value],
+        MirInst::Len { value, .. }
+        | MirInst::Items { value, .. }
+        | MirInst::IsNumber { value, .. } => vec![value],
         MirInst::Destructure { value, .. } => vec![value],
         MirInst::StoreIndex {
             base,
@@ -4530,11 +4346,15 @@ mod tests {
     }
 
     #[test]
-    fn min_mixing_an_int_and_a_float_is_refused() {
+    fn min_mixing_an_int_and_a_float_is_dynamic() {
+        // `min(1, 2.5)` answers whichever argument won, in its own kind, so the
+        // destination has no static kind (step 8C).
+        let mut dest = None;
         let function = function(|builder| {
-            let dest = builder.temp();
+            let temporary = builder.temp();
+            dest = Some(temporary);
             builder.emit(MirInst::Call {
-                dest,
+                dest: temporary,
                 name: "min".to_string(),
                 args: vec![
                     Operand::Const(Const::Int(1)),
@@ -4543,9 +4363,8 @@ mod tests {
             });
             builder.terminate(Terminator::Exit);
         });
-        let error = analyze(&program_of(vec![function])).expect_err("one kind per min");
-        assert!(error.contains("E177"), "{}", error);
-        assert!(error.contains("min"), "{}", error);
+        let typed = analyze(&program_of(vec![function])).expect("mixed min is in the slice");
+        assert_eq!(typed.functions[0].temps.get(&dest.unwrap()), Some(&Kind::Dynamic));
     }
 
     #[test]
@@ -4903,6 +4722,8 @@ mod tests {
                 var,
                 op: None,
                 value: Operand::Temp(list),
+                line: 0,
+                target: 0,
             });
             builder.emit(MirInst::StoreIndex {
                 base: Operand::Var(var),
@@ -4939,6 +4760,8 @@ mod tests {
                 var,
                 op: None,
                 value: Operand::Const(Const::Str("text".to_string())),
+                line: 0,
+                target: 0,
             });
             builder.emit(MirInst::StoreIndex {
                 base: Operand::Var(var),

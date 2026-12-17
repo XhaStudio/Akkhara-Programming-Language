@@ -1,0 +1,7 @@
+# A value read out of a mixed collection carries its tag at run time; the
+# text builtins check it and use the text.
+xs မှာ [1, "a"] ဖြစ်၏။
+print(contains("abc", xs[1]));
+print(starts_with("abc", xs[1]));
+print(ends_with("abc", xs[1]));
+print(replace("abc", xs[1], "x"));

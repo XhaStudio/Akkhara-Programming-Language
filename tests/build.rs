@@ -1037,8 +1037,9 @@ fn function_arity_is_refused_by_the_build() {
 /// A class method called with another number of arguments than it declares
 /// is refused while compiling, with both counts, whether it is called through
 /// its class name or through an object the build saw a constructor make. The
-/// right count still builds and runs. An object whose class the build cannot
-/// see is refused by name, because the method it will run is not known.
+/// right count still builds and runs. An object a function answers also builds
+/// now: the build names the class from that function's `return` (step 8G-2).
+/// An object whose class could be more than one is still refused by name.
 #[test]
 fn method_arity_is_refused_by_the_build() {
     let dir = temp_dir("method-arity");
@@ -1068,12 +1069,13 @@ fn method_arity_is_refused_by_the_build() {
         "a call to `Point.twice` with 2 argument(s) (it takes 1)",
     );
 
-    // An object from a function has no class the build can see.
+    // A function that answers `Point` on one path and something else on the
+    // next names no one class, so the method is refused by name.
     write_main(
         &project,
         &format!(
-            "{class}fn make() {{\n    return Point(4);\n}}\n\
-             q သည် make() ဖြစ်၏။\n\
+            "{class}fn make(flag) {{\n    if (flag) {{ return Point(4); }}\n    return null;\n}}\n\
+             q သည် make(true) ဖြစ်၏။\n\
              print(q.twice());\n"
         ),
     );
@@ -1103,6 +1105,26 @@ fn method_arity_is_refused_by_the_build() {
         text(&built.stderr)
     );
     assert_eq!(without_timing_line(text(&built.stdout)), "6\n6\n");
+
+    // An object a function answers builds too: the build reads `make`'s
+    // `return`, so the class of `q` is `Point` and the method is named (8G-2).
+    write_main(
+        &project,
+        &format!(
+            "{class}fn make() {{\n    return Point(4);\n}}\n\
+             q သည် make() ဖြစ်၏။\n\
+             print(q.twice());\n"
+        ),
+    );
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(without_timing_line(text(&built.stdout)), "8\n");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1451,11 +1473,51 @@ fn bytecode_try_catch_finally_matches_the_interpreter() {
     write_main(&project, program);
     write_manifest(&project, "", "");
 
-    // The native backend refuses a catch clause that names an error the
-    // program never produces (`E103` is what the typed declaration raises in
-    // the interpreter). Output when it can run: start / caught E103 / fin /
-    // inner fin / outer caught / caught a call / end.
-    assert_refused(&project, "a catch clause for `E103`");
+    // A typed declaration's `E103` is a run-time check now: the clause takes
+    // it, `finally` still runs, a non-matching inner clause falls through to
+    // the outer one, and a raise inside a callee unwinds to its caller.
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(
+        without_timing_line(text(&built.stdout)),
+        "start\ncaught E103\nfin\ninner fin\nouter caught\ncaught a call\nend\n"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bytecode_typed_declaration_error_is_raised_at_run_time() {
+    let dir = temp_dir("bytecode-eng-decl-error");
+    let project = demo(&dir);
+    let program = "print(\"before\");\nn :int = \"no\";\nprint(\"unreachable\");\n";
+    write_main(&project, program);
+    write_manifest(&project, "", "");
+
+    // The declaration stores its value, then the check raises the value
+    // model's `E103` sentence, with the line and the value's kind name.
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(1),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(without_timing_line(text(&built.stdout)), "before\n");
+    let stderr = text(&built.stderr);
+    assert!(
+        stderr.contains(
+            "E103 လိုင်း 2 တွင် စာသား ကို \"n\" သို့ သတ်မှတ်၍မရပါ (:int ဟု ကြေညာထားသဖြင့် တန်ဖိုးသည် ကိန်း ဖြစ်ရပါမည်)။"
+        ),
+        "stderr: {stderr}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1468,9 +1530,23 @@ fn bytecode_uncaught_error_inside_a_try_matches_the_interpreter() {
     write_main(&project, program);
     write_manifest(&project, "", "");
 
-    // An error the clause does not match is refused while compiling; the
-    // interpreter printed "before" and "fin" and then `E103`.
-    assert_refused(&project, "a catch clause for `E999`");
+    // The clause names a code this program never produces, so it never
+    // matches: `finally` still runs and the `E103` keeps unwinding, exactly
+    // as the interpreter did ("before" and "fin", then `E103`, exit 1).
+    let exe = assert_built(&project);
+    let built = run_exe(&exe, &project, &[]);
+    assert_eq!(
+        built.status.code(),
+        Some(1),
+        "stderr: {}",
+        text(&built.stderr)
+    );
+    assert_eq!(without_timing_line(text(&built.stdout)), "before\nfin\n");
+    assert!(
+        text(&built.stderr).contains("E103"),
+        "stderr: {}",
+        text(&built.stderr)
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

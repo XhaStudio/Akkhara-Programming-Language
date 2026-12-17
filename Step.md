@@ -2014,3 +2014,591 @@ object ဖြင့် `p.twice()`။ မှန်လျှင် run ရမည�
 parameter သို့မဟုတ် function ရလဒ်မှ ရောက်လာလျှင် class ကို build
 အချိန်တွင် မသိသဖြင့် `p.method(...)` ကို `E177` ဖြင့် ငြင်းဆဲသည် (arity
 ကို မ စစ်နိုင်)။ function value ဖြင့် ခေါ်လျှင် default ကို မ ဖြည့်သေး။
+
+## Step — ကျန် ငြင်းဆိုမှုများ: အဆင့် 8A (၂၀၂၆ ဒီဇင်ဘာ ၁၄)
+
+`plan.md` ၏ အဆင့် ၈ တွင် ကျန် ငြင်းဆိုမှု အားလုံးကို 8A–8L အဖြစ် ခွဲပြီး။
+ဤ check သည် ပထမ အဆင့် 8A ဖြစ်သည်။ အဆင့်တိုင်းတွင် check ကို အရင် ရေး၊
+ကုဒ် ပြင်၊ ငြင်းဆိုမှု ဖယ်တိုင်း အပြုသဘော fixture ထည့်သည်။
+
+### check — 8A: `grid[row, column]` ကော်မာ index
+
+**စစ်မည့်အချက်**
+
+1. `grid = [[1, 2], [3, 4]];` တွင် `print(grid[0, 1])` → `2`;
+   `print(grid[1, 0])` → `3`။
+2. `grid[0, 1] = 20;` ပြီးနောက် `grid[0, 1]` နှင့် `grid[0][1]` နှစ်ခုလုံး `20`။
+3. `grid[1, 0] += 5;` → `print(grid[1][0])` သည် `8`။
+4. `print(grid)` → `[[1, 20], [8, 4]]`။
+5. fixture အသစ် `tests/native/fixtures/multi_index.akk` + `CASES` case ၁ ခု။
+6. `cargo test --test build` နှင့် `cargo test --test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `src/ir/lower.rs`: `[a, b]` ကို `[a][b]` nested index အဖြစ် ချ —
+  - `Expr::Index` (read): အစိတ်အပိုင်း တစ်ခုစီအတွက် `HirExpr::Index` တစ်ခု ဆောက်။
+  - `Stmt::IndexAssign` (write): နောက်ဆုံး အပိုင်းကို `SetIndex` ၏ index အဖြစ်
+    ထား၍ ရှေ့အပိုင်းများကို target ၏ nested index အဖြစ် ဆောက်သည်။
+  - `Stmt::MathAssign` (`+=`): အထက်အတိုင်း `SetIndexOp`။
+- ထို nested target ကို ရှိပြီးသား `index_path`/`write_through` က ဖတ်၊
+  ပြင်ပြီး၊ ပြန် ရေးသဖြင့် cell တစ်ခုတည်းသာ ပြောင်းသည်။
+- `mod.rs` ၏ multi-index ငြင်းဆိုမှု နှစ်ခုကို မဖျက် — lowering က
+  ကော်မာ ပုံစံကို မ ပို့တော့သဖြင့် source မှ မ ရောက်နိုင်; အတွင်းပိုင်း
+  ကာကွယ်ချက်အဖြစ် ကျန်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၂) |
+| လက်ဖြင့်: `multi_index.akk` (`akk <file>`) | အောင် | `2`, `3`, `20`, `20`, `8`, `[[1, 20], [8, 4]]`; exit 0 |
+| `cargo test --test build` | **၄၁ အောင်၊ ၀ ကျ** | ၆၀.၉ စက္ကန့်; `index_writes_create_or_replace_in_both_backends` ပါ |
+| `cargo test --test native built_programs_match_the_interpreter` | **၁ အောင်၊ ၀ ကျ** | ၇၃၂.၇ စက္ကန့်; `multi_index` opt/no-opt ပါ |
+| `cargo test --test native unsupported_constructs_are_refused_by_name` | **၁ အောင်၊ ၀ ကျ** | ၈၁၆.၄ စက္ကန့် (ယခင် run) |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** ကော်မာ ၃ လုံးအထက် သို့မဟုတ် dict ကို
+`[a, b]` ဖြင့် ဖတ်လျှင် error စာသားသည် nested index ၏ စာသား ဖြစ်သည်;
+value model ၏ `E050`/`E052` မ ဟုတ်။
+
+### check — 8B-1: typed declaration ၏ run-time `E103`
+
+**တွေ့ရှိချက် (၂၀၂၆ ဒီဇင်ဘာ ၁၄):** "this program never produces that error"
+ငြင်းဆိုမှုကို ဖယ်ကြည့်လျှင် `n :int = "no";` သည် run time တွင် `E103`
+မ ပစ်ဘဲ `try`/`finally` က ကျော်သွားပြီး exit 0 ဖြစ်သည်။ ထို့ကြောင့်
+ငြင်းဆိုမှုကို ပြန်ထားခဲ့သည်။ ယခု 8B-1 က `E103` ကို တကယ် ပစ်အောင် လုပ်သည်။
+
+**စစ်မည့်အချက်**
+
+1. `n :int = "no";` — build အောင်၊ run တွင် `E103` ပစ်၊ exit 1။
+2. `စမ်းရန် … E103 ကို ဖမ်းပါ။ … နောက်ဆုံးတွင် … ပြီး။` — catch body
+   နှင့် `finally` အစဉ်လိုက် run; exit 0။ clause မ ကိုက်လျှင် ပြင်ပ
+   clause သို့ ရောက်။
+3. `try` အတွင်း ခေါ်သော function မှ `E103` သည် caller ၏ clause သို့ ရောက်။
+4. `x :float = 3;` နှင့် `y :bool = true;` မ ကျ (int/float ကို ကိန်း တစ်မျိုး
+   အဖြစ် လက်ခံ)။
+5. `catch E103` ကို ယခု လက်ခံ; program မ ထုတ်သော code (`E999`, `E105`)
+   ကို ဆက် ငြင်း (8B-2 ကျန်)။
+6. `cargo test --test build` အောင်;
+   `cargo test --test native -- built_programs_match_the_interpreter
+   unsupported_constructs_are_refused_by_name` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- HIR/MIR: `EngDecl` သည် Store ပြီးနောက် `DeclCheck`/`EngDeclCheck` ကို ထုတ်;
+  လိုင်း၊ အမည်၊ ကြေညာထားသော type ကို သယ်၍ raise target သို့ ညွှန်။
+- `gen.rs`: settled kind ကို build အချိန်တွင် ဆုံးဖြတ် (ကိုက်လျှင် ကုဒ် မ ထုတ်);
+  `Dynamic` ကို run time တွင် tag ဖတ်။ မ ကိုက်လျှင် `rt_dyn_decl_err` က
+  interpreter ၏ စာကြောင်းကို run time တွင် ဆောက်၍ `E103` ပစ်။
+- `analyze` ၏ raised set တွင် `EngDeclCheck` က `E103` ဖြစ်သဖြင့် `catch E103`
+  ကို လက်ခံ; အခြား code များ၏ ငြင်းဆိုမှု မ ပြောင်း (8B-2 ကျန်)။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၀) |
+| လက်ဖြင့်: catch/finally + nested `E178` + callee | အောင် | `start/caught E103/fin/inner fin/outer caught/caught a call/end`; exit 0 |
+| လက်ဖြင့်: မ ဖမ်းသော `n :int = "no"` | အောင် | `before`; exit 1; `E103 လိုင်း 2 တွင် စာသား ကို "n" သို့ …` |
+| လက်ဖြင့်: dynamic (`n :int = xs[1]`) | အောင် | `ok`, `1`; exit 1; `E103 လိုင်း 5 …` |
+| လက်ဖြင့်: `x :float = 3;` / `y :bool = true;` | အောင် | `3`, `True`; exit 0 |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၂၇.၀ စက္ကန့်; test အသစ် `bytecode_typed_declaration_error_is_raised_at_run_time` ပါ |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၅၄.၀ စက္ကန့်; `eng_catch` ငြင်းဆိုမှုကို `E103` မှ `E105` သို့ ပြင် |
+| `cargo test --test native` (test ၂ ခု) | **၂ အောင်၊ ၀ ကျ** | ၃၅၆.၄ စက္ကန့်; `unsupported_constructs_are_refused_by_name` ပါ |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):**
+
+- `x :float = 3;` ကို လက်ခံသည် (int သည် ကိန်း)၊ သို့သော် တန်ဖိုးကို
+  float အဖြစ် မ ပြောင်းသေးသဖြင့် `3` ဟု ရေးသည် (value model က `3.0`
+  ဖြစ်စေသည်)။ binding ၏ kind ကို float ဖြစ်အောင် analyze တွင် ပြင်ရန်
+  လိုသဖြင့် 8E/8G တွင် ကျန်။
+
+### check — 8B-2: program မ ထုတ်သော code ကို `catch`
+
+**စစ်မည့်အချက်**
+
+1. `စမ်းရန် … E036 ကို ဖမ်းပါ။ … ပြီး။` — build အောင်၊ clause မ ကိုက်ဘဲ
+   ကျော်၊ exit 0 (`catch_code.akk`: `ok` သာ)။
+2. clause မ ကိုက်သော `try` အတွင်း `E103` ဖြစ်လျှင် `finally` run ပြီး
+   ဆက် unwind; မ ဖမ်းလျှင် exit 1။
+3. `eng_catch` fixture ကို native က run နိုင်၊ golden stdout နှင့် တူ
+   (`E104 reassign ok`, `E103 type ok`, `E105 redeclare ok`, `10`)။
+4. `cargo test --test build`, `--test parity`, `--test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `mod.rs`: "a catch clause for `E…` (this program never produces that error)"
+  ငြင်းဆိုမှုနှင့် ထိုအတွက် တွက်ထားသော `raised` set (~၂၃၇ လိုင်း) ကို ဖယ်။
+  Run-time `ErrorMatches` က မ ကိုက်လျှင် `finally` ပြီး ဆက် unwind သည်။
+- `pin` ထပ်ကြေညာမှုကို run time တွင် `E105` ဖြင့် ပစ်သည် (HIR
+  `PinRedeclare`); `eng_catch` ၏ stdout ကို ကိုက်စေရန် လိုအပ်သည်။
+- `dce` ၏ block renumber တွင် `EngDeclCheck` target ကို ပါ ပြင် (သို့မ ဟုတ်
+  လျှင် optimized build တွင် check က မှား သော block သို့ ခုန်)။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `catch_code.akk` | အောင် | `ok` သာ; exit 0 |
+| လက်ဖြင့်: `eng_catch.akk` | အောင် | `E104 reassign ok`, `E103 type ok`, `E105 redeclare ok`, `10`; exit 0 |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၄၂.၄ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၅၅.၉ စက္ကန့်; `eng_catch` ယခု **match** |
+| `cargo test --test native` (test ၂ ခု) | **၂ အောင်၊ ၀ ကျ** | ၄၀၄.၁ စက္ကန့် |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** `x :float = 3;` ၏ int→float ပြောင်းလဲမှု
+သည် 8B-1 တွင် ကျန်ဆဲ (Step.md 8B-1 ကို ကြည့်)။
+
+### check — 8D-1: run-time tag ရှိ text argument များ
+
+8D ကို နှစ်ပိုင်း ခွဲသည်။ 8D-1 က "argument သည် စာသား ဖြစ်ရမည်" ဟု
+စစ်သည့် builtin များ: `contains` ၏ needle၊ `starts_with`/`ends_with`၊
+`replace`။ 8D-2 က `enumerate`၊ `join`၊ `split` နှင့် dynamic haystack/
+collection ကို ကိုင်မည်။
+
+**စစ်မည့်အချက်**
+
+1. `xs = [1, "a"]` မှ `contains("abc", xs[1])` → `True`;
+   `starts_with("abc", xs[1])` → `True`; `ends_with("abc", xs[1])` → `False`;
+   `replace("abc", xs[1], "x")` → `xbc`။
+2. `xs[0]` (int) ဖြင့် ထို builtin များ → run time တွင် `E110`; `catch` ဖမ်းနိုင်။
+3. `REFUSED` မှ `contains_dynamic_needle`၊ `starts_with_dynamic_part`၊
+   `replace_dynamic_from` ဖယ်။
+4. `cargo test --test build`, `--test parity`, `--test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `mod.rs`: `Dynamic` argument ကို လက်ခံ (ကျန် static argument များ စာသား
+  ဖြစ်ရမည်); result kind မ ပြောင်း။
+- `gen.rs`: argument ၏ tag ကို `r9`၊ word ကို `r10` ဖြင့် ယူ၍ `TAG_STR`
+  မ ဖြစ်လျှင် `rt_e110_builtin` (prefix + kind name + suffix) ဖြင့် `E110`
+  ပစ်သည်; ဖြစ်လျှင် ရှိပြီးသား text routine ကို ခေါ်သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `dyn_text.akk` | အောင် | `True`, `True`, `False`, `xbc`; exit 0 |
+| လက်ဖြင့်: `dyn_text_err.akk` | အောင် | `before`, `caught`, `after`; exit 0 |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၉၈.၈ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၁၀၄.၅ စက္ကန့် |
+| `cargo test --test native` (test ၂ ခု) | **၂ အောင်၊ ၀ ကျ** | ၅၀၈.၆ စက္ကန့် |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** run time `E110` စာသားတွင် `လိုင်း N`
+မ ပါ (MIR `Call` တွင် line slot မ ရှိ); native ၏ build-time `E110`
+စာသားနှင့် တူသည်။ `E110` ကို `catch` ဖြင့် ဖမ်းခြင်း အောင်။
+
+### check — 8D-2: `enumerate`၊ `join`၊ `split` နှင့် dynamic haystack/collection
+
+**စစ်မည့်အချက်**
+
+1. `contains` ၏ ပထမ argument သည် dynamic ဖြစ်လျှင် — text/collection/dict
+   ကို run-time tag အလိုက် ရွေး; အခြား tag ဖြင့် `E110`။
+2. `join(coll, sep)` — `coll` နှင့် `sep` နှစ်ခုလုံး dynamic ဖြစ်နိုင်;
+   sep မ ကိုက်လျှင် `E110` (separator)၊ coll မ ကိုက်လျှင် `E110`
+   (collection)။
+3. `split(text, sep)` — နှစ်ခုလုံး dynamic ဖြစ်နိုင်; စာသား မ ဖြစ်လျှင် `E110`။
+4. `enumerate(x)` — dynamic ဖြစ်နိုင်ရာ list/tuple/set နှင့် text
+   ကို tag အလိုက် ရွေး; အခြား tag ဖြင့် `E110`။
+5. `REFUSED` မှ `contains_dynamic_value` နှင့် `enumerate_dynamic` ဖယ်။
+6. `cargo test --test build`, `--test parity`, `--test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `mod.rs`: `contains` haystack၊ `join` ၏ coll/sep၊ `split` နှစ်ခု၊
+  `enumerate` တွင် `Dynamic` ကို လက်ခံ (result kind မ ပြောင်း)။
+- `gen.rs`: `load_pair` (tag `r9`၊ word `r10`) ဖြင့် tag ကို စစ်၍
+  သင့်သော runtime routine (`rt_contains_*`၊ `rt_join_seq`၊ `rt_split_str`၊
+  `rt_clusters_list`+`rt_enumerate_seq`) သို့ လွှဲ; မ ကိုက်လျှင်
+  `raise_e110_kind` / `raise_static` ဖြင့် `E110`။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `dyn_text_ops.akk` | အောင် | `True`, `True`, `1-2`, `a,b`, `a|b`, `2`, `2`; exit 0 |
+| လက်ဖြင့်: `dyn_text_ops_err.akk` | အောင် | caught ၅ မျိုး + `after`; exit 0 |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၄၁.၆ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၅၄.၀ စက္ကန့် |
+| `cargo test --test native` (test ၂ ခု) | **၂ အောင်၊ ၀ ကျ** | ၄၅၃.၇ စက္ကန့် |
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** run time `E110` စာသားတွင် `လိုင်း N` မ ပါ
+(8D-1 ကဲ့သို့)။ `enumerate` ၏ dynamic ရလဒ်သည် `(int, value)` tuple
+ဖြစ်ပြီး value ၏ shape ကို မ သတ်မှတ်နို (instance shape Unsettled) —
+`pair[0]` ၏ int ကို ဖတ်နိုင်သည်; value ကို တိုက်ရိုက် arithmetic လုပ်ရန်
+ဆက် မ ရပါ။
+
+### check — 8C: `min`/`max` တွင် int နှင့် float ရော
+
+**စစ်မည့်အချက်**
+
+1. `min(1, 2.5)` → `1`; `max(1, 2.5)` → `2.5`။
+2. ကိန်း ၃ ခု: `min(2.5, 1, 3)` → `1`; `max(3, 2.5)` → `3`။
+3. တန်ဖိုး တူလျှင် ပထမ ကို ယူ: `min(2.0, 2)` → `2.0`; `max(2, 2.0)` → `2`။
+4. fixture `tests/native/fixtures/min_mixed.akk`; `REFUSED` မှ `min_mixed` ဖယ်။
+5. `cargo test --test build`, `--test parity`, `--test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `mod.rs`: `Min`/`Max` တွင် int နှင့် float ရောလျှင် dest ကို
+  `Kind::Dynamic` သတ်မှတ်; argument တစ်ခုစီကို ၎င်း၏ kind ဖြင့် မှတ်။
+- `gen.rs`: ရောလျှင် argument တစ်ခုစီကို `{tag, word}` အဖြစ် stack တွင်
+  သိမ်း၊ double အဖြစ် နှိုင်းယှဉ်၍ အနိုင်ရ argument ၏ မူလ tag/word ကို
+  ယူ၊ `rt_pair_make` ဖြင့် dynamic pair အဖြစ် ပြန်။ NaN (`jp`) သည်
+  မည်သည့် ဘက်မှ မ နိုင် (value model ၏ Equal အတိုင်း)။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `min_mixed.akk` | အောင် | `1`, `2.5`, `1`, `3`, `2.0`, `2`; exit 0 |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၅၈.၉ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၇၅.၅ စက္ကန့် |
+| `cargo test --test native` (test ၂ ခု) | **၂ အောင်၊ ၀ ကျ** | ၅၇၁.၁ စက္ကန့်; `min_mixed` opt/no-opt ပါ |
+
+### check — 8E: mixed value ကို typed binding သို့ `+=`; `(x သည် ကိန်း)`
+
+**စစ်မည့်အချက်**
+
+1. `t = 0; t += xs[0];` — `xs[0]` ၏ run-time tag int ဖြစ်လျှင် `t` တွင်
+   ပေါင်းပြီး ရလဒ် မှန်။
+2. `xs[0]` ၏ tag မ ကိုက်လျှင် (text / float) `E040` ပစ်၊ `catch` ဖမ်းနိုင်;
+   `t` ၏ တန်ဖိုး မ ပြောင်း။
+3. `f = 1.0; f += xs[0];` — tag int/float နှစ်မျိုးလုံး ခွင့်ပြု (float binding);
+   text ဖြင့် `E040`။
+4. `(x သည် ကိန်း)` — int/float → `True`; text ကို numeric-looking ဖြစ်လျှင်
+   `True`၊ မ ဟုတ်လျှင် `False` (value model ၏ `trim` + parse အတိုင်း);
+   bool/list/null → `False`; dynamic value ကို tag အလိုက်။
+5. `REFUSED` မှ `dynamic_arithmetic_into_int` ဖယ်။
+6. `cargo test --test build`, `--test parity`, `--test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- HIR/MIR: `IsNumber` အသစ် (`ကိန်း` ကို `Type` enum မ ပြောင်းဘဲ
+  သီးခြား node); `StoreVar` တွင် `line`/`target` ထည့် (run-time E040 ကို
+  `catch` ဖမ်းနိုင်ရန်)။
+- runtime: `rt_is_num_text` (trim + Rust parse grammar: sign, digits/`.`,
+  exponent, `inf`/`nan` ci) `strconv.rs` တွင်။
+- analyzer: compound store တွင် RHS dynamic ကို လက်ခံ (မ ကိုက်လျှင်
+  `E040`); `IsNumber` dest `Bool`။
+- `gen.rs`: compound dynamic တွင် tag စစ်၍ int/float arithmetic;
+  `IsNumber` က static kind / dynamic tag / text အလိုက်။
+- `const_fold.rs`: `IsNumber` fold; `dce.rs`/`dump.rs`/`mod.rs` စာရင်း ပြင်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `dyn_into_int.akk`၊ `is_number.akk` | အောင် | `akk <file>` နှင့် `akk build`+exe နှစ်မျိုး မှန်; `E040` မ ဖမ်းလျှင် လိုင်း ၃ ပါ မက်ဆေ့ခ်၊ exit 1 |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၄၆.၆၅ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၅၃.၀၂ စက္ကန့် |
+| `cargo test --test native` (test ၂ ခု) | **၂ အောင်၊ ၀ ကျ** | ၄၆၁.၈၂ စက္ကန့်; `dyn_into_int`၊ `is_number` opt/no-opt ပါ |
+
+**ကန့်သတ်ချက်**
+
+- `t += xs[0]` ကဲ့သို့ compound store သာ dynamic RHS ကို လက်ခံ။
+  ရိုးရိုး `t = xs[0]` (dynamic ကို int binding သို့ တိုက်ရိုက်) ကို
+  analyzer က ဆဲ ငြင်းသည် (`the binding #1 being used as a int and as a dynamic`)။
+- run-time `E040` စာသားတွင် binding အမည် မ ပါ (plain E040 format)။
+- `t += 1.5` (int binding, static float) ကို ဆဲ ငြင်းသည် (`using a float where a int is needed`)။
+
+### check — 8F: parameter ၏ collection shape
+
+**စစ်မည့်အချက်**
+
+1. function တစ်ခု၏ parameter ကို list of text၊ list of int၊ list of float၊
+   nested list ဖြင့် အသီးသီး ခေါ်လျှင် compile ဖြစ်ရမည် (ငြင်းမ ရ)။
+2. callee အတွင်း ဒြပ်စင် ဖတ်ခြင်း (`xs[0]`) ၏ ရလဒ်သည် run-time tag
+   ပါသော dynamic တန်ဖိုး ဖြစ်ရမည် — `print` က kind အလိုက် မှန် ရေးရမည်။
+3. shape တူသော call များ (list of int ချည်း) တွင် ယခင် static kind အတိုင်း
+   ဆက် ကျဉ်းနေရမည် (unit test မ ပျက်)။
+4. `REFUSED` မှ `collection_param_mismatch` ဖယ်; CASES တွင်
+   `collection_param` ထည့်။
+5. `cargo test --test build`, `--test parity`, `--test native` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `mod.rs`: parameter ၏ element shape ကို call site နှစ်ခု မ တူလျှင်
+  ငြင်းမ နေ — `widen_shape` ဖြင့် `Mixed` သို့ ချဲ့; `Mixed` မှ ဖတ်သော
+  ဒြပ်စင်ကို `Kind::Dynamic` အဖြစ် သိသည်။ body နှင့် call site ၏ shape
+  ကိုလည်း ထိုနည်းတူ ချဲ့သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `collection_param.akk` | အောင် | `a`, `1`, `2.5`, `[1, 2]`, `2`, `2`; `akk <file>` နှင့် `akk build`+exe နှစ်မျိုး မှန် |
+| `cargo test --bin akk backend::x86_64::tests` | **၂၉ အောင်၊ ၀ ကျ** | `min` ၏ ခေတ်မမှီ test ကို 8C အတိုင်း ပြင် |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၅၄.၄ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၇၈.၄ စက္ကန့် |
+| `cargo test --test native` (test ၃၁ ခု) | **၃၁ အောင်၊ ၀ ကျ** | ၈၁၂.၈ စက္ကန့်; `collection_param` ပါ |
+
+**ကန့်သတ်ချက်:** ဒြပ်စင်ကို static kind လိုသော နေရာ (arithmetic၊
+comparison၊ iteration) တွင် သုံးလျှင် ဆဲ ငြင်းသည် (`E177`);
+`print`၊ `str`၊ `len` စသည့် tag အလိုက် ဖြေသော နေရာတွင်သာ ရသည်။
+
+### check — 8G-1: function value ခေါ်လျှင် default
+
+**စစ်မည့်အချက်**
+
+1. `f = greet;` (greet တွင် default ပါ) ပြီး `f("Su")` → default ဖြည့်၍
+   `Hi, Su!`။
+2. `f("Su", "?")` → `Hi, Su?` (argument အားလုံး ပေးလျှင် default မ လုပ်)။
+3. `d = fn(x, k = 2) { x * k }; print(d(3));` → `6` (lambda ၏ default လည်း
+   ဖြည့်)။
+4. default မပါသော value ခေါ်ပုံ၊ နှင့် argument နည်းလွန်းပုံ
+   (required အောက်) ကို ယခင်အတိုင်း ငြင်းရမည်။
+5. `cargo test --test build`, `--test parity`, `--test native`,
+   `--bin akk backend::x86_64::tests` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `lower.rs`: `DefaultInfo` တွင် function index ထည့်၍ helper အမည်တွင် index
+  ပါစေ (`f#default#<index>#<pos>`) — lambda နှစ်ခု၏ helper မ ကွဲရန်။
+  `Ctx` တွင် `var_fn` (binding → function index) ထည့်; `VarDecl`/`EngDecl`/
+  assignment တွင် value က function value ဖြစ်လျှင် မှတ်။ `CallValue` တွင် ထို
+  index ၏ default ကို `Call` ကဲ့သို့ ဖြည့်။
+- `HirProgram.var_fn` အသစ် (`hir_with_units` က ဖြည့်)။
+- gen/analyzer မ ပြောင်း: argument အားလုံး ပြည့်သွားသဖြင့် arity စစ်ချက်
+  ယခင်အတိုင်း။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `fn_value_default.akk` | အောင် | `Hi, An!`, `Hi, An?`, `Hi, Zin!`, `12`, `40`; `akk <file>` နှင့် `akk build`+exe နှစ်မျိုး မှန် |
+| လက်ဖြင့်: required အောက် ခေါ်ပုံ | ငြင်း | `E177 a call through a value with 0 argument(s) where the function takes 2` |
+| လက်ဖြင့်: parameter မှ value ခေါ်ပုံ | ငြင်း | `E177 a call through a value with 1 argument(s) where the function takes 2` (မှတ်ချက် ကြ) |
+| `cargo test --bin akk backend::x86_64::tests` | **၂၉ အောင်၊ ၀ ကျ** | |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၅၅.၀ စက္ကန့် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၁၀၃.၀ စက္ကန့် |
+| `cargo test --test native` (test ၃၁ ခု) | **၃၁ အောင်၊ ၀ ကျ** | ၉၂၂.၂ စက္ကန့်; `fn_value_default` ပါ |
+
+### check — 8G-2: receiver ၏ class ကို parameter/return မှ သိခြင်း
+
+**စစ်မည့်အချက်**
+
+1. `q = make();` (make က `Point(4)` ပြန်) ပြီး `q.twice()` → `8`။
+2. `fn twice_of(p) { return p.twice(); }` ကို `Point(3)` ဖြင့် ခေါ်လျှင် → `6`;
+   `q` ဖြင့် ခေါ်လျှင် → `8`။
+3. method ၏ argument အရေအတွက် စစ်ချက် ယခင်အတိုင်း (`plus_of(q, 1)` →
+   `5`; မှားသော အရေအတွက် → `E177`)。
+4. class မ သိသော receiver (မတူညီသော class နှစ်ခုလုံး ရောက်နိုင်) → ယခင်
+   အတိုင်း `E177` (the class of ... is not known at build time)။
+5. `cargo test --test build`, `--test native`, `--test parity`,
+   `--bin akk backend::x86_64::tests` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `lower.rs`: AST ကို မချမီ `class_flow` scan — named function တစ်ခုစီ၏
+  `return` အားလုံး တူညီသော class ဖြစ်လျှင် result class;
+  call site အားလုံး တူညီသော class ပေးလျှင် ထို parameter ၏ class။
+  function ကို value အဖြစ် ကိုင်လျှင် (escape) ထို entry ကို မယုံ
+  (အခြား နေရာမှ ခေါ်နိုင်သဖြင့်)။
+- `Lower.expr_class` က `NewObj`၊ local binding နှင့် known result ကို
+  ကြည့်; `note_class` က ထိုကို သုံး။ `function()` တွင် parameter ၏ class
+  ကို ကြိုထည့်။ `FuncCallAssign` တွင်လည်း result class ကို မှတ်။
+- Fixture `method_param.akk`။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| လက်ဖြင့်: `method_param.akk` | အောင် | `8`, `6`, `8`, `5`; `akk <file>` နှင့် `akk build`+exe နှစ်မျိုး မှန် |
+| လက်ဖြင့်: class မ ကိုက်သော call site နှစ်ခု | ငြင်း | `E177 ... a method call `p.val` with 0 argument(s) (the class of `p` is not known at build time ...)` |
+| `cargo test --bin akk` | **၂၄၀ အောင်၊ ၀ ကျ** | ၃၄.၀ စက္ကန့် |
+| `cargo test --test build` | **၄၂ အောင်၊ ၀ ကျ** | ၄၁.၇ စက္ကန့်; `method_arity_is_refused_by_the_build` ကို 8G-2 အတိုင်း ပြင် |
+| `cargo test --test parity` | **၃ အောင်၊ ၀ ကျ** | ၆၆.၈ စက္ကန့် |
+| `cargo test --test native` (test ၃၁ ခု) | **၃၁ အောင်၊ ၀ ကျ** | ၅၇၈.၇ စက္ကန့်; `method_param` ပါ |
+
+**ကန့်သတ်ချက်:**
+
+- scan က ယုံသည့် class မှာ function တစ်ခု၏ `return` အားလုံး တူညီသော
+  class ဖြစ်လျှင်၊ သို့မဟုတ် call site အားလုံး တူညီသော class ပေးလျှင်
+  သာ။ function ကို value အဖြစ် ကိုင်လျှင် (escape) ထို function ၏ class
+  ကို မ ယုံ။
+- method ကို run-time ဗ် dynamic dispatch မ လုပ်ပါ — class ကို build အချိန်တွင်
+  သိရသည်။ class မ ကိုက်လျှင် ဆဲ `E177` ငြင်းသည်။
+
+### check — 8H: `null` ကို condition နှင့် builtin တွင်
+
+**စစ်မည့်အချက်**
+
+1. `x = null; if (x) { ... }` — build အချိန် မ ငြင်းတော့ဘဲ run time တွင်
+   `E043 လိုင်း N တွင် null တန်ဖိုးကို အခြေအနေအဖြစ် ... သုံး၍မရပါ။` ပစ်;
+   `E043 ကို ဖမ်းပါ။` ဖမ်းနိုင်; `ဧကန်`အခြား လိုင်း ဆက် run။
+2. မ ဖမ်းလျှင် ထို စာသား (လိုင်း ပါ) stderr တွင် ထွက်၊ exit 1။
+3. `abs(null)`၊ `sqrt(null)`၊ `floor(null)`၊ `ceil(null)`၊ `round(null)`၊
+   `sum(null)` — run time တွင် (လိုင်း မ ပါ) `E110 <name>() ... null ရပါသည်`
+   ပစ်; `E110 ကို ဖမ်းပါ။` ဖမ်းနိုင်။
+4. `null` မ ဟုတ်သော အနုတ်လက္ခဏာ/string အတွက် ယခင် ငြင်းဆိုမှုများ
+   မ ပြောင်း။
+5. `cargo test --test build`, `--test parity`, `--test native`,
+   `--bin akk backend::x86_64::tests` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `mir.rs`: `Terminator::Branch` တွင် `line` (condition ၏ လိုင်း) နှင့်
+  `target` (raise သွားရာ handler/escape block) ထည့်;
+  `lower.rs` က HirBranch/`if`/`while`/`switch`/loop များ၏ လိုင်း ကို
+  ထည့်။ `dce.rs`/`const_fold.rs` တွင် လိုက်ပါ။
+- analyzer: condition kind `Null` ကို လက်ခံ; number လိုသော builtin
+  (`abs`/`sqrt`/`floor`/`ceil`/`round`/`sum`) တွင် `Null` ကို လက်ခံ။
+- `gen.rs`: condition `Null` ဖြစ်လျှင် `E043` (လိုင်း ပါ) ကို
+  `rt_raise_panic` ဖြင့် ပစ်၍ မ မှန်သော လမ်းသို့ ဆက်; builtin ၏ arg
+  `Null` ဖြစ်လျှင် `E110` ကို ပစ် (`raise_static` helper သုံး)။
+- Fixture `null_more.akk`, `null_builtin.akk`။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error မ ရှိ |
+| `cargo test --bin akk backend::x86_64::tests` | 29/0 | |
+| `cargo test --test build` | 42/0 | |
+| `cargo test --test parity` | 3/0 | |
+| `cargo test --test native` | 31/0 | 550 s |
+
+**ရလဒ်**
+
+- `if (null)` ကို build က မ ငြင်းတော့ပါ။ run time တွင်
+  `E043 လိုင်း 3 တွင် null တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။`
+  ထွက်၍ exit 1; `E043 ကို ဖမ်းပါ။` ဖြင့် ဖမ်းလျှင် ဆက် run သည်
+  (`before`, `condition caught`, `after`)။
+- `abs(null)`၊ `sqrt(null)`၊ `round(null)`၊ `sum(null)` တို့က run time တွင်
+  `E110 abs() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်` စသည်ဖြင့် ပစ်သည်;
+  `E110` clause ဖြင့် ဖမ်းနိုင်သည်။
+- `floor(null)`/`ceil(null)` ကိုလည်း ထို `E110` ဖြင့် ပစ်သည် (fixture တွင်
+  `round` ကို ကိုယ်စားပြု စစ်ပြီး; `floor` ကို ကိုယ်တိုင် run စစ်ပြီ)။
+- `null` မ ဟုတ်သော arg အတွက် ငြင်းဆိုမှုများ (bool/text) မ ပြောင်း;
+  `min(null)`/`max(null)` က `E177` ငြင်းဆဲ။
+- `tests/native/main.rs` ၏ refusal case မှ `null_condition` ကို ဖယ်၍ ထို
+  နေရာတွင် `E043`/`E110` case ၅ ခု ကို run-time စစ်ချက်အဖြစ် ထည့်ပြီ။
+
+**ကန့်သတ်ချက်:** default ကို ဖြည့်နိုင်သည်တွင် binding ထဲတည်ရှိသော
+routine ကို build အချိန်တွင် သိရသည် (`f = greet;`, `d = fn(...)`,
+`g = f` ကဲ့သို့ တစ်ဆင့်ခံ)။ function ကို parameter အဖြင့် ရောက်လာလျှင်
+(`fn h(k) { k(1) }`) မည်သည့် routine ဖြစ်သည်ကို build မသိသဖြင့်
+argument အားလုံး ပေးရသည် (ဆဲ ငြင်းသည်)။
+
+### check — 8I-1: `request` ၏ host name (DNS)
+
+**စစ်မည့်အချက်**
+
+1. `http://localhost:8795/hello` — Windows တွင် build အောင်၊ run တွင် `200`၊
+   body နှင့် `True`။ `Host:` သည် `localhost:8795`။
+2. ဂဏန်း IPv4 လမ်းကြောင်း မ ပြောင်း; `sockaddr` ကို image ထဲတွင် ဆက်
+   တည်ဆောက် (DNS မ လို)။
+3. Linux build — host name ကို `E177` (Linux runtime တွင် resolver မ ရှိ)။
+4. `https://`၊ user/pass၊ run-time URL၊ text မဟုတ် body — ယခင် `E177`
+   အတိုင်း ကျန်။
+5. `cargo build --bin akk`၊ `cargo test --bin akk backend::request_url`၊
+   `cargo test --test native` (request case များ)၊
+   `python tests/request/requestcheck.py` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `backend/request_url.rs`: `Endpoint.address` အစား `Host` (`Address`/`Name`)။
+  `sockaddr()` က `Option` ဖြစ်; `name()`/`port()` ထည့်။ IPv6 (`[..]`) နှင့်
+  host မ ပါသော URL ကို `E177`။
+- `runtime/net.rs`: `rt_net_lookup(host, port)` — Windows တွင် `ws2_32` ၏
+  `gethostbyname` ကို ခေါ်၍ ပထမ IPv4 လိပ်စာကို static ၁၆ ဘိုက်
+  `sockaddr_in` အဖြစ် ရေး; မ ရလျှင် `0`။ `rt_net_connect` က `NULL`
+  address ကို `-1` ဖြင့် ငြင်း (request က `E080` ပစ်)。 Linux
+  `rt_net_lookup` က `0` သာ ပြန် (syscall runtime; resolver မ ရှိ)。
+- `backend/x86_64/gen.rs`: `Gen.target` ထည့်; `endpoint_address()` helper —
+  address ရှိလျှင် data blob, name ရှိလျှင် `rt_net_lookup` (Linux တွင်
+  `E177`)။ POST က request text ကို destination slot တွင် သိမ်းပြီးမှ lookup
+  ကို ခေါ်။
+- Fixture `tests/native/fixtures/request_name_ok.akk` နှင့်
+  `tests/request/probe_dns.akk`။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ (warning ၃၅၀) |
+| `cargo test --bin akk backend::request_url` | 13/0 | host name unit test အသစ် ၂ ခု |
+| `cargo test --bin akk` | 241/0 | ၇၄.၇ စက္ကန့် |
+| `cargo test --test build` | 42/0 | ၈၅.၀ စက္ကန့် |
+| `cargo test --test parity` | 3/0 | ၁၂၇.၂ စက္ကန့် |
+| `cargo test --test native` | 31/0 | ၁၂၈၀.၇ စက္ကန့်; `request_name_ok` ပါ |
+| `python tests/request/requestcheck.py` | အောင် | host name ကို resolve; GET `200`၊ POST `201` |
+
+**ရလဒ်**
+
+- `http://localhost:8795/hello` ကို compiled ပရိုဂရမ်က တကယ် ဖတ်ပြီ — `200`၊
+  body နှင့် `True`။ `request.post("http://localhost:8795/submit", ...)` လည္း
+  `201` ပြန်သည်။ `Host:` သည် `localhost:8795`။
+- DNS ကို Windows `ws2_32` ၏ `gethostbyname` ဖြင့် request ပို့သည့်နေရာတွင်
+  resolve သည်; မ ရလျှင် connect မ ဖြစ်ဘဲ `E080` (လိုင်း ပါ)။
+- ဂဏန်း IPv4 လမ်းကြောင်း (image ထဲ `sockaddr`) မ ပြောင်း; `request_ok` နှင့်
+  `request_post_ok` က ယခင်အတိုင်း အောင်။
+- `https`၊ user/pass၊ run-time URL၊ text မဟုတ် body က `E177` ဆဲ။
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** Linux host မရှိသဖြင့် Linux build ၏
+`E177` ကို run စစ်နိုင်ခြင်း မ ရှိပါ — ကုဒ်တွင်သာ ရှိသည်;
+`requestcheck.py` က Linux တွင် ထို `E177` ကို မျှော်လင့်သည်။ Linux
+`rt_net_lookup` သည် `0` ပြန်သည် (build က name ကို အရင် ငြင်းသဖြင့် မ ရောက်)။
+
+### check — 8I-2: `request.post` ၏ text မ ဟုတ် body
+
+**စစ်မည့်အချက်**
+
+1. `request.post("http://127.0.0.1:8795/submit", 6 * 7)` — build အောင်၊ run တွင်
+   `201` နှင့် body `created 2 application/x-www-form-urlencoded` (ပို့သည့်
+   စာသား `42`၊ byte ၂)။
+2. `request.post(url, true)` နှင့် `str` အလုပ်လုပ်သော အခြား တန်ဖိုး (int၊
+   float၊ null၊ dynamic၊ object) — build အောင်။ စာသားသည် `str(body)`
+   အတိအကျ (int → ဒသမ၊ bool → `True`/`False`)။
+3. Collection body (`[1, 2]`) — `E177` ဆဲ (အမည်ဖြင့်)။
+4. `https`၊ user/pass၊ run-time URL — မ ပြောင်း (`E177`)။
+5. `cargo build --bin akk`၊ `cargo test --test native` (request case များ)၊
+   `python tests/request/requestcheck.py` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- analyzer (`x86_64/mod.rs`): body kind ကို text ဟု မ ကန့်သတ်တော့ —
+  collection (`List`/`Tuple`/`Set`/`Dict`) သာ `E177`။
+- `gen.rs`: body ကို `to_str()` ဖြင့် စာသားပြောင်း (`str(body)` အတိုင်း;
+  int/float/bool/null/dynamic/object/function)။
+- Fixture `tests/native/fixtures/request_body_any.akk`;
+  `probe_request.akk` တွင် int body POST case။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 241/0 | |
+| `cargo test --test native the_server_library_builds_a_serving_program` | 1/0 | ၃၅.၉ စက္ကန့်; `request_body_any` ပါ |
+| `python tests/request/requestcheck.py` | အောင် | ၁၁ လိုင်း; int body `42` (byte ၂) |
+| လက်ဖြင့်: `[1, 2]` body | `E177` | collection body ကို အမည်ဖြင့် ငြင်း |
+
+**ရလဒ်**
+
+- `request.post(url, 6 * 7)` ကို server က `created 2 application/x-www-form-urlencoded`
+  ဖြင့် ပြန်သည် — body သည် စာသား `42`၊ byte ၂။
+- `true` က `True` (၄ byte) အဖြစ် ပို့သည်; `to_str()` အတိုင်း int/float/bool/null/
+  dynamic/object/function အားလုံး ရသည်။
+- Collection body (`[1, 2]`) က `E177` ဆဲ — "with a list body" ဟု အမည်ဖြင့်။
+- `https`၊ user/pass၊ run-time URL က `E177` ဆဲ။
+
+### check — 8I-3: `request` ၏ user/pass
+
+**စစ်မည့်အချက်**
+
+1. `http://user:pass@127.0.0.1:8795/auth` — build အောင်; server က
+   `Authorization: Basic dXNlcjpwYXNz` ကို လက်ခံ။
+2. `request.post("http://user:pass@127.0.0.1:8795/auth", "x=1")` — POST head
+   တွင်လည်း ထို header ပါ။
+3. Userinfo မပါသော URL၊ ဂဏန်း IPv4 နှင့် host name လမ်းကြောင့် မ ပြောင်း။
+4. `https` နှင့် run-time URL က `E177` ဆဲ။
+5. `cargo build --bin akk`၊ `cargo test --bin akk backend::request_url`၊
+   `cargo test --test native` (server case)၊ `python tests/request/requestcheck.py` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `request_url.rs`: authority ကို နောက်ဆုံး `@` တွင် ခွဲ; userinfo ကို
+  base64 (`user:pass`) လုပ်၍ `Authorization: Basic …` header အဖြစ် GET/POST
+  head ထဲ ထည့်။ `Host:` တွင် userinfo မ ပါ။
+- Fixture `tests/native/fixtures/request_userinfo_ok.akk`;
+  `probe_request.akk` တွင် GET/POST auth case။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk backend::request_url` | 16/0 | base64/userinfo unit test ၃ ခု အသစ် |
+| `cargo test --test native the_server_library_builds_a_serving_program` | 1/0 | ၂၈.၇ စက္ကန့်; `request_userinfo_ok` ပါ |
+| `python tests/request/requestcheck.py` | အောင် | ၁၄ လိုင်း; GET/POST နှစ်ခုလုံး `Basic dXNlcjpwYXNz` |
+
+**ရလဒ်**
+
+- `http://user:pass@127.0.0.1:8795/auth` — server က GET နှင့် POST နှစ်ခုလုံးတွင်
+  `Authorization: Basic dXNlcjpwYXNz` ကို ရသည်။
+- `Host:` တွင် userinfo မ ပါ; `http://@host/` က header မ ပို့။
+- Base64 ကို compile-time တွင် တွက် (standard vector ၅ ခု unit test ပါ)။
+
+**ကန့်သတ်ချက်:** userinfo ကို URL တွင် ရေးထားသည့်အတိုင်း encode သည် —
+percent-decode မ လုပ်ပါ (`user%3Aname` ကို ထိုစာသားအတိုင်း ပို့)။ `https`
+နှင့် run-time URL က `E177` ဆဲ။

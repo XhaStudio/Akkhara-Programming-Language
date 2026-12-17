@@ -1,0 +1,29 @@
+# A mixed collection's element added into an int or float binding: the
+# matching tag does the arithmetic, text is the value model's E040.
+xs မှာ [2, 2.5, "a"] ဖြစ်၏။
+t သည် 10 ဖြစ်၏။
+t += xs[0];
+print(t);
+f သည် 1.0 ဖြစ်၏။
+f += xs[0];
+print(f);
+f += xs[1];
+print(f);
+စမ်းရန်
+    t += xs[2];
+E040 ကို ဖမ်းပါ။
+    print("int caught");
+ပြီး။
+print(t);
+စမ်းရန်
+    t += xs[1];
+E040 ကို ဖမ်းပါ။
+    print("float into int caught");
+ပြီး။
+print(t);
+စမ်းရန်
+    f += xs[2];
+E040 ကို ဖမ်းပါ။
+    print("float caught");
+ပြီး။
+print(f);

@@ -117,17 +117,23 @@ Use `E ကို ဖမ်းပါ။` to catch any error regardless of code.
 
 ## Compiled programs (`akk build`)
 
-The library also compiles. A compiled program links no TLS stack and no
-resolver, so it supports only part of what an interpreted run does:
+The library also compiles. A compiled program links no TLS stack, so it
+supports only part of what an interpreted run does:
 
 - `http://` only; an `https://` URL is refused (no TLS stack is linked in)
-- a dotted IPv4 address only; `localhost` and every DNS name are refused
+- a dotted IPv4 address, or a host name that the Windows runtime resolves
+  where the request is sent (`gethostbyname`). A Linux program links no
+  resolver, so a Linux build refuses a host name
 - the URL has to be a constant written where the call is, so the request
   line and the address are built before the program runs; a URL computed
   at run time is refused
+- a URL that names `user:pass@` sends the credentials as
+  `Authorization: Basic ...`, for a GET and a POST alike
 - A GET is written `<var> သည် request ၏ "http://127.0.0.1/a" ဖြစ်၏။` or
   `request.get(...)`; a POST is `request.post(url, body)` (or `ပို့`), and
-  its body is built at run time
+  its body is built at run time. A body that is not text is sent as the
+  text `str(body)` writes (a number's digits, `True`/`False`, `null`); a
+  collection body is refused
 
 Those refusals are reported with `E177`, naming what has to be written
 instead (see `KEYWORDS_AND_FUNCTIONS.md`). A failed compiled request

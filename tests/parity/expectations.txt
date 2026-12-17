@@ -46,7 +46,7 @@ eng_break_error	refuse	E176	a break outside a loop
 # catch clause that takes a negative square root's `E111`: the runtime raises it
 # as a pending error instead of writing and exiting, so the clause matches.
 eng_builtin	match
-eng_catch	refuse	E177	a catch clause for `E103`
+eng_catch	match
 eng_fn	refuse	E177	returning a value on one path and nothing
 eng_input	refuse	E177	console input converted to int, float or bool
 eng_lib	match

@@ -1,0 +1,12 @@
+# multi_index.akk -- `grid[row, column]` is the table form of
+# `grid[row][column]`: a read, a write and a compound write reach the same
+# cell, and the cell `grid[0][1]` sees every write made through the comma form.
+grid = [[1, 2], [3, 4]];
+print(grid[0, 1]);
+print(grid[1, 0]);
+grid[0, 1] = 20;
+print(grid[0, 1]);
+print(grid[0][1]);
+grid[1, 0] += 5;
+print(grid[1][0]);
+print(grid);

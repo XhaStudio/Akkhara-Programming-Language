@@ -58,6 +58,14 @@ struct Text {
     e040: u32,
     e042: u32,
     e110: u32,
+    /// `E103`'s sentence pieces: a typed declaration whose value has the
+    /// wrong kind. Built at run time because the kind name is only known then.
+    e103_prefix: u32,
+    e103_open: u32,
+    e103_mid: u32,
+    e103_expect: u32,
+    e103_suffix: u32,
+    e103: u32,
     zero: [u32; 4],
 }
 
@@ -112,6 +120,12 @@ impl Text {
             e040: data.intern("E040"),
             e042: data.intern("E042"),
             e110: data.intern("E110"),
+            e103_prefix: data.intern("E103 လိုင်း "),
+            e103_open: data.intern(" ကို \""),
+            e103_mid: data.intern("\" သို့ သတ်မှတ်၍မရပါ (:"),
+            e103_expect: data.intern(" ဟု ကြေညာထားသဖြင့် တန်ဖိုးသည် "),
+            e103_suffix: data.intern(" ဖြစ်ရပါမည်)။"),
+            e103: data.intern("E103"),
             zero: [
                 data.intern("E036"),
                 data.intern("E037"),
@@ -141,6 +155,8 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     emit_sum(code, &text);
     emit_sort(code);
     emit_sort_cmp(code, &text);
+    emit_decl_err(code, &text);
+    emit_e110_builtin(code, &text);
 }
 
 /// `rt_pair_make`: `rdi` is the tag and `rax` the word; the answer in `rax` is
@@ -366,6 +382,63 @@ fn emit_e110_sum(code: &mut Code, text: &Text) {
     append_text(code);
     append(code, text.sum_suffix);
     finish(code);
+}
+
+/// `rt_e110_builtin`: `rdi` the interned text before the kind name, `rsi`
+/// the text after it and `rdx` the argument's tag. Raises the value model's
+/// `E110` sentence for a builtin given a value of the wrong kind.
+fn emit_e110_builtin(code: &mut Code, text: &Text) {
+    code.label("rt_e110_builtin");
+    begin(code, 96);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    init_builder(code);
+    code.load(RAX, -8);
+    append_text(code);
+    code.load(RDI, -24);
+    code.call("rt_dyn_kind_name");
+    append_text(code);
+    code.load(RAX, -16);
+    append_text(code);
+    code.lea_disp8(RDI, RBP, BUILDER);
+    code.call("rt_sb_finish");
+    raise(code, text.e110);
+}
+
+/// `rt_dyn_decl_err`: `rdi` the tag of the value a typed declaration holds,
+/// `rsi` the declared name, `rdx` the declared type, `rcx` the type's
+/// expectation phrase and `r8` the line. Raises the value model's `E103`
+/// sentence, so a clause for `E103` catches it and an uncaught one reports
+/// the same text the interpreter writes.
+fn emit_decl_err(code: &mut Code, text: &Text) {
+    code.label("rt_dyn_decl_err");
+    begin(code, 96);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    code.store(-32, RCX);
+    code.store(-40, R8);
+    init_builder(code);
+    append(code, text.e103_prefix);
+    append_line(code, -40);
+    append(code, text.line_mid);
+    code.load(RDI, -8);
+    code.call("rt_dyn_kind_name");
+    append_text(code);
+    append(code, text.e103_open);
+    code.load(RAX, -16);
+    append_text(code);
+    append(code, text.e103_mid);
+    code.load(RAX, -24);
+    append_text(code);
+    append(code, text.e103_expect);
+    code.load(RAX, -32);
+    append_text(code);
+    append(code, text.e103_suffix);
+    code.lea_disp8(RDI, RBP, BUILDER);
+    code.call("rt_sb_finish");
+    raise(code, text.e103);
 }
 
 /// `rt_dyn_e110_sort`: `rdi`/`rsi` the two tags `sort` cannot compare; `rax`

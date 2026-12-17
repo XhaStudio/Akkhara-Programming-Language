@@ -112,11 +112,194 @@
   build အချိန်တွင် မသိလျှင် (parameter၊ function ရလဒ်) အမည်ဖြင့်
   `E177` ငြင်းဆဲ။
 
-## အဆင့် ၈ — Network (ရွှေ့ဆိုင်း)
+## အဆင့် ၈ — ကျန် ငြင်းဆိုမှုများ (၂၀၂၆ ဒီဇင်ဘာ ၁၄)
 
-- `https://` — TLS stack လိုသည်; compiled program တွင် link မ လုပ်နိုင်။
-- DNS အမည် — resolver လိုသည် (လောလောဆယ် dotted IPv4 သာ)။
-- `serve` နှင့် run-time route — HTTP server loop လိုသည်။
-- ဆုံးဖြတ်ချက်: ဤအဆင့်ကို မလုပ်သေး; README တွင် ငြင်းဆိုမှုအဖြစ် ထားရှိ။
-  လုပ်လျှင် OS syscall (`getaddrinfo`, socket) နှင့် TLS library ကို
-  သီးခြား အဆင့်အဖြစ် ခွဲရမည်။
+ဤအဆင့်သည် `E177`/`E176` ဖြင့် ငြင်းဆဲနေသည့် ကျန် အပိုင်းအားလုံးကို
+အဆင့်ငယ်များအဖြစ် ခွဲသည်။ အဆင့်တိုင်းတွင် `Step.md` ၌ check ကို အရင် ရေး၊
+ကုဒ် ပြင်၊ ငြင်းဆိုမှု ဖယ်တိုင်း အပြုသဘော fixture ထည့်၊ `cargo test --test build`
+နှင့် `cargo test --test native` စစ်သည်။
+
+| အဆင့် | အပိုင်း | အတိုင်းအတာ | အခြေအနေ |
+|---|---|---|---|
+| 8A | `grid[row, column]` ကော်မာ index (read/write/`+=`) | သေး | **ပြီး** |
+| 8B-1 | typed declaration ၏ run-time `E103` | အလယ် | **ပြီး** |
+| 8B-2 | program မ ထုတ်သော code ကို `catch` (clause မ ကိုက်ဘဲ ကျော်) | အလယ် | **ပြီး** |
+| 8C | `min`/`max` တွင် int နှင့် float ရော | အလယ် | **ပြီး** |
+| 8D-1 | run-time tag ရှိ text argument: `contains` needle၊ `starts_with`/`ends_with`၊ `replace` | အလယ် | **ပြီး** |
+| 8D-2 | `enumerate`၊ `join`၊ `split` နှင့် dynamic haystack/collection | ကြီး | **ပြီး** |
+| 8E | mixed value ကို typed binding သို့ `+=`; `(x သည် ကိန်း)` | အလယ် | **ပြီး** |
+| 8F | function parameter တစ်ခုကို collection shape အမျိုးမျိုး | ကြီး | **ပြီး** |
+| 8G | parameter/return မှ receiver ၏ class; function value ခေါ်လျှင် default | အလယ် | **ပြီး** |
+| 8H | `if (null)` ၏ `E043`; `abs(null)` စသည့် `E110` | အလယ် | **ပြီး** |
+| 8I-1 | `request`: DNS အမည်ကို run time တွင် (Windows `gethostbyname`) | အလယ် | **ပြီး** |
+| 8I-2 | `request.post` ၏ text မ ဟုတ် body (`str(body)`) | သေး | **ပြီး** |
+| 8I-3 | `request` ၏ URL ထဲ user/pass (`Authorization: Basic`) | သေး | **ပြီး** |
+| 8I | `request`: `https` (TLS)၊ run-time URL | အလွန်ကြီး | မလုပ် |
+| 8J | `server`: run-time route နှင့် ဒုတိယ window | ကြီး | မလုပ် |
+| 8K | `App`: `table`၊ `image`၊ `canvas`၊ `choice`၊ `listbox`၊ `items`၊ `cell`၊ `number`၊ `color`၊ `font`၊ `on_key`၊ `every`၊ `dialog` | အလွန်ကြီး | မလုပ် |
+| 8L | Linux လမ်းကြောင်းကို တကယ် run စစ်ခြင်း | အလယ် | မလုပ် |
+
+### 8A — ကော်မာ index
+
+- လုပ်: `lower.rs` တွင် `[a, b]` ကို `[a][b]` nested index အဖြစ် ချ;
+  read (`Expr::Index`)၊ write (`SetIndex`) နှင့် `+=` (`SetIndexOp`) သုံးမျိုးလုံး။
+- စစ်: `multi_index.akk` — `2`, `3`, `20`, `20`, `8`, `[[1, 20], [8, 4]]`။
+- ကန့်သတ်ချက်: ၃ လုံးအထက် ကော်မာ၊ သို့မဟုတ် dict ကို `[a, b]` ဖြင့်
+  ဖတ်လျှင် error စာသားသည် nested index ၏ စာသား ဖြစ်သည် (value model ၏
+  `E050`/`E052` မ ဟုတ်)။
+
+### 8B — typed declaration နှင့် `catch` code
+
+**တွေ့ရှိချက် (၂၀၂၆ ဒီဇင်ဘာ ၁၄):** "this program never produces that error"
+ငြင်းဆိုမှုကို ဖယ်ကြည့်လျှင် `n :int = "no";` သည် run time တွင် `E103`
+မ ပစ်သည်ကို တွေ့သည် — `try`/`finally` က ကျော်သွားပြီး exit 0 ဖြစ်သည်။
+ထို့ကြောင့် ငြင်းဆိုမှုကို ပြန်ထားသည်။
+
+- 8B-1 (**ပြီး**): `EngDecl` ၏ type mismatch ကို run time တွင် `E103` (လိုင်း ပါ) ဖြင့်
+  ပစ်ရန် runtime check ထည့် — HIR `DeclCheck`, MIR `EngDeclCheck`,
+  `rt_dyn_decl_err`။ `catch E103` ကို ယခု လက်ခံ။ `eng_catch` fixture သည်
+  `E105` (pin redeclare) ငြင်းဆိုမှုတွင် ရပ် — 8B-2 ကျန်။
+- 8B-2 (**ပြီး**): `analyze` ၏ "program မ ထုတ်သော code" ငြင်းဆိုမှုနှင့်
+  ထိုအတွက် တွက်ထားသော `raised` set ကို ဖယ်; clause မ ကိုက်လျှင်
+  `finally` run ပြီး ဆက် unwind သည်။ `eng_catch` ကို match စစ်သို့ ပြောင်း။
+  ဒါကို ဖြစ်စေရန် `pin` ထပ်ကြေညာမှု `E105` ကို run time check အဖြစ်
+  ထည့်သည် (မပါလျှင် `eng_catch` ၏ stdout မ ကိုက်)။
+- စစ်: `tests/build.rs` ၏ try/catch test နှစ်ခု run စစ်သို့ ပြောင်း;
+  `catch_code.akk` အသစ်ကို native CASES သို့ ရွှေ့။
+
+### 8C — `min`/`max` ရော
+
+- လုပ်: `int`/`float` ရောသော argument များကို တူညီသော double ဖြင့် နှိုင်းယှဉ်၊
+  အနိုင်ရ argument ၏ မူလ tag/word ကို ပြန်; dest `Dynamic`။ runtime helper
+  `rt_dyn_minmax` ထည့်။
+- စစ်: fixture `min_mixed.akk` (`min(1, 2.5)` → `1`၊ `max(1, 2.5)` → `2.5`၊
+  ကိန်း ၃ ခု၊ တူညီသော တန်ဖိုး)။ `REFUSED` မှ `min_mixed` ကို ဖယ်။
+- **အခြေအနေ: ပြီး** — `mod.rs` က dest ကို `Dynamic` သတ်မှတ်; `gen.rs` က
+  tag/word stack တွင် သိမ်း၍ double အဖြစ် နှိုင်းယှဉ်ပြီး အနိုင်ရသူ၏
+  မူလ tag/word ကို `rt_pair_make` ဖြင့် ပြန်။
+
+### 8D — run-time tag ရှိ VALUE အပေါ် text builtin များ
+
+- လုပ်: runtime helper တစ်ခုစီက argument ၏ tag ကို စစ်၍ text လမ်းသို့ လွှဲ;
+  မ ကိုက်လျှင် `E110` စာသားကို run time တွင် ဆောက် (tag အလိုက် message
+  ကို build အချိန် intern လုပ်)။
+- စစ်: fixture `dyn_text.akk` — ကောင်းသော အသုံး ၇ မျိုး; `dyn_text_err.akk` —
+  `catch` ဖမ်းသော `E110`။ `REFUSED` မှ case ၅ ခု ဖယ်။
+- **8D-1 (ပြီး):** text argument လိုအပ်သော `contains` needle၊
+  `starts_with`/`ends_with`၊ `replace` တွင် dynamic ကို လက်ခံ; tag မ ကိုက်လျှင်
+  `rt_e110_builtin` က `E110` ပစ်။ `REFUSED` မှ case ၃ ခု ဖယ်။
+  `enumerate`၊ `join`၊ `split`၊ dynamic haystack ကို 8D-2 တွင် ကျန်။
+- **8D-2 (ပြီး):** `contains` haystack၊ `join` ၏ coll/sep၊ `split`၊
+  `enumerate` တွင် dynamic ကို လက်ခံ; `gen.rs` က tag အလိုက် runtime routine
+  သို့ လွှဲ; မ ကိုက်လျှင် `E110`။ `REFUSED` မှ `contains_dynamic_value` နှင့်
+  `enumerate_dynamic` ဖယ်။ fixtures `dyn_text_ops.akk`၊ `dyn_text_ops_err.akk`။
+
+### 8E — mixed value ကို typed binding
+
+- လုပ်: `Binary` ၏ dest တွင် binding ၏ kind ကို သိလျှင် runtime ရလဒ်၏ tag ကို
+  စစ်၍ မ ကိုက်လျှင် `E040`; `(x သည် ကိန်း)` ကို int/float နှစ်မျိုးအတွက်
+  ခွင့်ပြု။
+- စစ်: `dyn_into_int.akk`၊ `is_number.akk`။
+- **အခြေအနေ: ပြီး** — compound store တွင် RHS dynamic ၏ tag ကို စစ်
+  (int binding → int tag သာ၊ float binding → int/float); မ ကိုက်လျှင် `E040`
+  (လိုင်း ပါ၊ `catch` ဖမ်းနိုင်)။ `StoreVar` တွင် `line`/`target` ထည့်။
+  `(x သည် ကိန်း)` အတွက် `IsNumber` အသစ်; text ကို runtime `rt_is_num_text`
+  (trim + Rust parse grammar) ဖြင့် စစ်။ `REFUSED` မှ `dynamic_arithmetic_into_int`
+  ဖယ်။
+
+### 8F — parameter ၏ collection shape
+
+- လုပ်: call site အလိုက် function ကို ကော်ပီဆောက် (monomorphize) သို့မဟုတ်
+  parameter ကို `Dynamic` သတ်မှတ်၍ element read ကို run time tag ဖြင့် ဖြေ။
+- စစ်: `collection_param.akk` — list of text နှင့် list of int နှစ်ခု။
+- **အခြေအနေ: ပြီး** — monomorphize မ လုပ်ဘဲ ဒုတိယ လမ်းကို သုံးသည်:
+  call site နှစ်ခု၏ element shape မ တူလျှင် `widen_shape` က `Mixed` သို့ ချဲ့;
+  `Mixed` မှ ဖတ်သော ဒြပ်စင်ကို `Kind::Dynamic` ဟု သိပြီး
+  (`widen_kind`: `Dynamic` နှင့် တစ်ခြား kind ကို `Dynamic` သို့ ချဲ့),
+  run time က tag အတိုင်း ဖြေသည်။ `REFUSED` မှ `collection_param_mismatch` ဖယ်။
+
+### 8G — receiver class နှင့် default
+
+- လုပ်: parameter/return တွင် class tag ကို သယ် (`class_of` ကို runtime pair
+  တွင် သိမ်း) သို့မဟုတ် call site မှ class ကို ခန့်မှန်း; function value ၏
+  arity ကို default အပါ မှတ်။
+- စစ်: `method_param.akk`, `fn_value_default.akk`။
+- **8G-1 (ပြီး):** `Lower.var_fn` (binding → function index) — `f = greet;`၊
+  `g = f;`၊ `d = fn(x, k = 3) {...}` တွင် မှတ်; `CallValue` တွင် ထို routine ၏
+  default ကို named call ကဲ့သို့ helper ဖြင့် ဖြည့်။ Helper အမည်တွင် function
+  index ပါသဖြင့် lambda နှစ်ခု မ ကွဲ။ `HirProgram.var_fn` အသစ်။
+  gen/analyzer မ ပြောင်း (argument အားလုံး ပြည့်သည်)။ `fn_value_default.akk`။
+- **8G-2 (ပြီး):** `class_flow` scan (AST ကို မချမီ) — named function တစ်ခု၏
+  `return` အားလုံး တူညီသော class ဖြစ်လျှင် result class; call site အားလုံး
+  တူညီသော class ပေးလျှင် ထို parameter ၏ class။ function ကို value အဖြစ်
+  ကိုင်လျှင် ထို entry ကို မ ယုံ။ `Lower.expr_class` ကို `note_class`၊
+  `EngAssign` နှင့် `FuncCallAssign` တွင် သုံး; `function()` တွင် parameter ၏
+  class ကို ကြိုထည့်။ `method_param.akk`။
+
+### 8H — `null` ၏ ကျန် လမ်း (ပြီး)
+
+- လုပ်: `Branch` တွင် `line` နှင့် `target` ထည့်၍ `if (null)` ကို လိုင်း ပါသော
+  `E043` ဖြင့် ပစ် (raise ကို `target` သို့ ပို့ - `try` ၏ clause က ဖမ်းနိုင်);
+  `abs`/`sqrt`/`floor`/`ceil`/`round`/`sum` တွင် `null` ကို လက်ခံပြီး
+  run time ၌ လိုင်း မ ပါသော `E110` ပစ်။ analyzer က `Kind::Null` ကို
+  cond နှင့် ထို builtin များ၏ arg အဖြစ် လက်ခံ။
+- စစ်: `null_more.akk`, `null_builtin.akk`; `null_condition`/`null_abs`/
+  `null_round`/`null_sqrt`/`null_sum` case များ (exit 1, stderr စာသား)။
+- မှတ်ချက်: `min(null)`/`max(null)` ကို မ ထည့် - ယခင် `E177` ငြင်းဆိုမှု
+  အတိုင်း ကျန်သည်။ ၎င်းသည် `E110` မ ဟုတ်; သီးခြား အလုပ်။
+
+### 8I — `request`
+
+- `https` — TLS stack (Windows `schannel`၊ Linux `openssl`) ကို link; သို့မဟုတ်
+  ရိုးသားစွာ ငြင်းဆဲ။
+- DNS — `getaddrinfo` ကို runtime တွင် ခေါ်။
+- user/pass၊ run-time URL၊ text မဟုတ် body — တစ်ခုချင်း ဖယ်။
+- စစ်: `tests/request/requestcheck.py` တွင် case အသစ်။
+
+#### 8I-1 — DNS (ပြီး)
+
+- လုပ်: `Endpoint` တွင် `Host::Address`/`Host::Name`; ဂဏန်း IPv4 ကို
+  ယခင်အတိုင်း image ထဲတွင် `sockaddr` အဖြစ် တည်ဆောက်၊ host name ကို
+  `rt_net_lookup` (Windows `ws2_32` ၏ `gethostbyname`) ဖြင့် request ပို့သည့်
+  နေရာတွင် resolve။ မ ရလျှင် connect မ ဖြစ်ဘဲ `E080`။
+- Linux runtime သည် syscall သာ ဖြစ်သဖြင့် resolver မ ပါ — Linux build က
+  host name ကို `E177` ဖြင့် ငြင်းသည်။
+- စစ်: `request_name_ok.akk` (build)၊ `tests/request/probe_dns.akk`
+  (localhost GET/POST → `200`/`201`)။
+- မှတ်ချက်: `https`၊ user/pass၊ run-time URL၊ text မဟုတ် body က
+  ယခင် `E177` အတိုင်း ကျန်။
+
+#### 8I-2 — text မ ဟုတ် body (ပြီး)
+
+- လုပ်: `request.post(url, body)` ၏ body ကို `str(body)` ၏ စာသားအဖြစ် ပို့
+  (`to_str` — int/float/bool/null/dynamic/object/function)။ analyzer က
+  collection (`List`/`Tuple`/`Set`/`Dict`) ကိုသာ `E177`။
+- စစ်: `request_body_any.akk` (build); `probe_request.akk` တွင် int body →
+  server က `42` ကို ၂ byte အဖြစ် ဖတ်။
+
+#### 8I-3 — user/pass (ပြီး)
+
+- လုပ်: `user:pass@host` URL တွင် userinfo ကို base64 လုပ်၍ `Authorization:
+  Basic …` header အဖြစ် GET/POST head ထဲ ထည့်; `Host:` တွင် host သာ။
+  `@` မ ပါလျှင် ယခင်အတိုင်း။
+- စစ်: `request_userinfo_ok.akk` (build); `probe_request.akk` တွင် GET/POST
+  auth → server က header ကို ပြန်။
+- မှတ်ချက်: userinfo ကို percent-decode မ လုပ်။ `https`၊ run-time URL က
+  `E177` ဆဲ။
+
+### 8J — `server`
+
+- run-time path ဖြင့် route မှတ်ခြင်း (route table ကို run time တွင် ဆောက်);
+  ဒုတိယ window ကို `App` တွင် ခွင့်ပြု။
+- စစ်: `nativecheck.py`။
+
+### 8K — `App` widget များ
+
+- `number`၊ `color`၊ `font`၊ `choice`/`listbox`/`items`၊ `table`/`cell`၊ `image`၊
+  `canvas`၊ `on_key`၊ `every`၊ `dialog` ကို Win32 control + message ဖြင့်
+  တစ်ခုချင်း ထည့်။ Linux တွင် ငြင်းဆဲ။
+- စစ်: `tests/app/appcheck.py` တွင် probe အသစ်။
+
+### 8L — Linux run စစ်
+
+- CI သို့မဟုတ် Linux host တွင် `cargo test --test native` ကို အပြည့် run။

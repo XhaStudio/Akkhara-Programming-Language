@@ -245,6 +245,12 @@ pub(crate) enum MirInst {
         value: Operand,
         ty: Type,
     },
+    /// `dest = value is a number`: an int or a float, or text that reads as
+    /// one (the value model's `<value> သည် ကိန်း` rule).
+    IsNumber {
+        dest: Temp,
+        value: Operand,
+    },
     /// `dest = items(value)`: the elements of a collection, or `0..value` for a
     /// number -- the same dispatch `ForSource::Auto` does at run time.
     Items {
@@ -268,6 +274,11 @@ pub(crate) enum MirInst {
         /// The operator of a compound assignment, `None` for a plain store.
         op: Option<char>,
         value: Operand,
+        /// The statement's line, for a run-time `E040` a compound store raises
+        /// when a dynamic value's tag does not match the binding.
+        line: usize,
+        /// Where that raise unwinds to (the innermost handler).
+        target: BlockId,
     },
     StoreIndex {
         base: Operand,
@@ -293,6 +304,18 @@ pub(crate) enum MirInst {
     },
     Print(Operand),
     Eval(Operand),
+    /// `<name> :<type> = <value>`: the declaration's type rule, checked after
+    /// the value is stored. A settled kind is decided at build time; a
+    /// dynamic value's tag is read at run time, and a mismatch raises the
+    /// interpreter's `E103` (built at run time, because the value's kind name
+    /// is only known then) and goes to `target`.
+    EngDeclCheck {
+        var: VarId,
+        name: String,
+        type_name: String,
+        line: usize,
+        target: BlockId,
+    },
     /// A run-time panic whose sentence is written where the program is: the
     /// pending error becomes `identity` with `message`, exactly as a runtime
     /// routine's failure leaves it, so a catch clause takes it and an uncaught
@@ -339,6 +362,14 @@ pub(crate) enum Terminator {
         cond: Operand,
         then_block: BlockId,
         else_block: BlockId,
+        /// The line the condition is written on. A condition that is a `null`
+        /// is the value model's `E043` at run time, and its sentence names the
+        /// line; a compiled branch carries no other span.
+        line: usize,
+        /// Where the `E043` a `null` condition raises goes: the innermost
+        /// handler, or the function's escape block, exactly like the check
+        /// that follows a call.
+        target: BlockId,
     },
     Return(Option<Operand>),
     /// The top-level block of a function that just runs out.
@@ -359,6 +390,7 @@ impl std::fmt::Display for Terminator {
                 cond,
                 then_block,
                 else_block,
+                ..
             } => write!(f, "branch {}, bb{}, bb{}", cond, then_block, else_block),
             Terminator::Return(Some(value)) => write!(f, "return {}", value),
             Terminator::Return(None) => write!(f, "return"),

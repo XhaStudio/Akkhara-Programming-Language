@@ -67,6 +67,7 @@ fn fold_branches(function: &mut MirFn, known: &Known, folds: &mut Folds) -> bool
                 cond,
                 then_block,
                 else_block,
+                ..
             }) => match resolve(cond, known) {
                 Some(Const::Bool(true)) => Some(*then_block),
                 Some(Const::Bool(false)) => Some(*else_block),
@@ -111,6 +112,7 @@ pub(crate) fn constants(function: &MirFn) -> Known {
                     var,
                     op: None,
                     value: Operand::Const(value),
+                    ..
                 } => record(&mut vars, *var, Some(value.clone())),
                 MirInst::StoreVar { var, .. } => record(&mut vars, *var, None),
                 // Destructuring writes its names without a `StoreVar`, so
@@ -192,6 +194,14 @@ fn fold_instruction(instruction: &MirInst, known: &Known) -> Option<Const> {
             let value = resolve(value, known)?;
             Some(Const::Bool(const_type(&value) == *ty))
         }
+        MirInst::IsNumber { value, .. } => {
+            let value = resolve(value, known)?;
+            Some(Const::Bool(match &value {
+                Const::Int(_) | Const::Float(_) => true,
+                Const::Str(text) => crate::value::is_number_text(text),
+                _ => false,
+            }))
+        }
         _ => None,
     }
 }
@@ -216,6 +226,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Set { dest, .. }
         | MirInst::Dict { dest, .. }
         | MirInst::IsType { dest, .. }
+        | MirInst::IsNumber { dest, .. }
         | MirInst::Items { dest, .. }
         | MirInst::Len { dest, .. }
         | MirInst::ToStr { dest, .. }
@@ -227,6 +238,7 @@ fn destination(instruction: &MirInst) -> Option<Temp> {
         | MirInst::Print(_)
         | MirInst::Eval(_)
         | MirInst::Panic { .. }
+        | MirInst::EngDeclCheck { .. }
         | MirInst::SetError { .. }
         | MirInst::BindError { .. }
         | MirInst::ClearError

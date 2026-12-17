@@ -278,7 +278,7 @@ rows above are what is still missing inside them.
   `enumerate` of a string or of a run-time value,
   `len`/index/iteration/slice over a run-time string, two call sites that disagree
   over one parameter's shape, `min` mixing an int and a float, a closure, a
-  class and a catch clause for a code the compiled program cannot produce) are
+  class) are
   refused by
   `E177` in both build modes without
   leaving a file behind, while the interpreter runs each of them. It also grows the heap past the image's

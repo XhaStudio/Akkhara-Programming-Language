@@ -1,0 +1,29 @@
+# method_param.akk -- a receiver whose class arrives through a call or a
+# parameter, not a constructor written at the call. The build works the class
+# out from what the function returns and what its call sites pass, so
+# `q.twice()` and `p.twice()` reach `Point.twice` (step 8G-2).
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ x * 2;
+    ပြီး။
+    အလုပ် plus(self, n) သည်
+        return self ၏ x + n;
+    ပြီး။
+ပြီး။
+fn make() {
+    return Point(4);
+}
+fn twice_of(p) {
+    return p.twice();
+}
+fn plus_of(p, n) {
+    return p.plus(n);
+}
+q = make();
+print(q.twice());
+print(twice_of(Point(3)));
+print(twice_of(q));
+print(plus_of(q, 1));

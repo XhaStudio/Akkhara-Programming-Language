@@ -11,6 +11,7 @@ use crate::scope::capture::Capture;
 use crate::scope::error::Unresolved;
 use crate::scope::symbol::{SymbolTable, VarId};
 use crate::types::Type;
+use std::collections::HashMap;
 
 #[derive(Debug)]
 pub(crate) struct HirProgram {
@@ -19,6 +20,9 @@ pub(crate) struct HirProgram {
     /// Every function and lambda, in resolution order. `HirExpr::Lambda`
     /// indexes this list.
     pub(crate) functions: Vec<HirFn>,
+    /// The routine each binding holds (`f = greet;`), so a call through the
+    /// value can fill the defaults that routine declares.
+    pub(crate) var_fn: HashMap<VarId, usize>,
     /// Every binding the resolver created, for the dump.
     pub(crate) symbols: SymbolTable,
     /// Names that stay dynamic: builtins, library functions, classes.
@@ -204,6 +208,23 @@ pub(crate) enum HirStmt {
         value: HirExpr,
         line: usize,
     },
+    /// `<name> :<type> = <value>`: the run-time half of the declaration's
+    /// type rule. The value is already stored; this raises the interpreter's
+    /// `E103` when the value's kind is not the declared type, at the line the
+    /// declaration is written on.
+    DeclCheck {
+        var: VarId,
+        name: String,
+        type_name: String,
+        line: usize,
+    },
+    /// A `pin` declaration whose name is already a binding: the interpreter
+    /// raises `E105` where the declaration is written. The sentence is in
+    /// `message`, so a clause for `E105` takes it.
+    PinRedeclare {
+        message: String,
+        line: usize,
+    },
     /// A write to a name declared with `pin`: the interpreter raises `E104`
     /// there, with the sentence `message` already written. MIR emits it as a
     /// run-time panic, so a clause for `E104` catches it and an uncaught one
@@ -303,6 +324,9 @@ pub(crate) enum HirExpr {
         value: Box<HirExpr>,
         ty: Type,
     },
+    /// `value သည် ကိန်း`: the broad number test -- an int or a float, or
+    /// text that reads as a number (the value model's conversion rule).
+    IsNumber(Box<HirExpr>),
     /// `str(value)` and one `{…}` placeholder: the value's display text as a
     /// string. This is a form of its own rather than a `Call`, so a user
     /// function named `str` cannot shadow what interpolation means.

@@ -1,0 +1,23 @@
+# null_builtin.akk -- a builtin that needs a number raises the value model's
+# no-line `E110` for a `null`, so a clause for `E110` catches it.
+x သည် null ဖြစ်၏။
+စမ်းရန်
+    print(abs(x));
+E110 ကို ဖမ်းပါ။
+    print("abs caught");
+ပြီး။
+စမ်းရန်
+    print(sqrt(x));
+E110 ကို ဖမ်းပါ။
+    print("sqrt caught");
+ပြီး။
+စမ်းရန်
+    print(round(x));
+E110 ကို ဖမ်းပါ။
+    print("round caught");
+ပြီး။
+စမ်းရန်
+    print(sum(x));
+E110 ကို ဖမ်းပါ။
+    print("sum caught");
+ပြီး။

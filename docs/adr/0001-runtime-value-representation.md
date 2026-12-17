@@ -494,20 +494,19 @@ shape across the call:
   collection records its shape on the function, and a caller indexing the
   call's result learns its element kind -- including through a function that
   only returns its parameter, and through two calls in a row.
-- The shape has to settle to one value, the way a kind does. A body that
-  reads or writes one element kind while its call sites pass another is
-  refused by name, and so are two call sites with different element shapes.
-  That is the static slice's price; the interpreter answers from the value at
-  run time.
+- Element shapes that disagree no longer refuse: a body that reads one kind
+  while its call sites pass another, or two call sites with different
+  shapes, widen to `Mixed` (step 8F). A read out of such a parameter has no
+  static kind -- `Kind::Dynamic` -- and the runtime answers it from the
+  element's tag, the way the interpreter does. Where a use needs one static
+  kind (arithmetic, ordering, iteration) the read is still refused by name.
 - `tests/native/fixtures/collection_params.akk` covers a list, tuple, nested
   list and dict passed as parameters, a write and an iteration through a
   parameter, a returned literal indexed by the caller, and a shape crossing
-  two calls (`identity`). `collection_param_mismatch` pins the two-call-site
-  refusal, and the analyzer unit test
-  `a_collection_shape_crosses_a_call_in_both_directions` pins the settled
-  parameter and result shapes. Parity stays 9 match / 47 refuse: no corpus
-  fixture passes a collection to a function before refusing for another
-  construct.
+  two calls (`identity`). `collection_param.akk` covers one parameter
+  receiving a list of text, int, float and a nested list, and the analyzer
+  unit test `a_collection_shape_crosses_a_call_in_both_directions` pins the
+  settled parameter and result shapes for a single-shape call.
 
 ### Step 8, float remainder slice (landed)
 

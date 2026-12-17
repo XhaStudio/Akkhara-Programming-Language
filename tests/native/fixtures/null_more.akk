@@ -1,0 +1,14 @@
+# null_more.akk -- a `null` condition is the interpreter's `E043` at run time,
+# with the condition's line, and a clause for `E043` catches it.
+x သည် null ဖြစ်၏။
+print("before");
+စမ်းရန်
+    အကယ်၍ (x) ဖြစ်လျှင်
+        print("yes");
+    မဟုတ်လျှင်
+        print("no");
+    ပြီး။
+E043 ကို ဖမ်းပါ။
+    print("condition caught");
+ပြီး။
+print("after");

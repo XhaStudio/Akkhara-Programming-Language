@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """Cross-check the compiled `request` client with the interpreter's.
 
-`probe_request.akk` sends two GETs and one POST to a server this driver
+`probe_request.akk` sends two GETs and two POSTs to a server this driver
 starts on `127.0.0.1:8795` and prints what the library answered: the status,
-the body and `အောင်မြင်မှု`, for `200`, `404` and `201`. Its last request goes
+the body and `အောင်မြင်မှု`, for `200`, `404` and `201`. The second POST's
+body is the number `42`, so the server sees the text `42` (two bytes): a
+body that is not text is sent as the text `str(body)` writes. Its last request goes
 to a port nothing answers, so both engines stop with `E080` and exit 1 -- the
 network's own failure path. A second program POSTs to that closed port and
 must stop with `E081`.
 
-The program is run twice: once by the interpreter, once built with
+The program is run twice: once straight from source, once built with
 `akk build`. The two runs must print exactly the same lines, so a compiled
 request reads an answer the interpreter reads, and both failures name
 `E080`.
+
+`probe_dns.akk` sends the same GET to `http://localhost:8795/hello`: the
+host name is resolved where the request is sent, on the platform whose
+runtime links a resolver (Windows). Another platform must refuse the name
+at build time with `E177`.
 
 Not part of `cargo test`: it needs a real server and a free port:
 
@@ -43,12 +50,17 @@ PORT = 8795
 # Nothing listens here: the failing request is a refused connection.
 CLOSED_PORT = 8796
 SCRIPT = "probe_request.akk"
+DNS_SCRIPT = "probe_dns.akk"
 
 GREETING = "မင်္ဂလာပါ"
 NOT_FOUND = "မရှိပါ"
 # `/submit` answers 201 with the body it read, so both engines show the server
 # took the whole body (24 UTF-8 bytes) and the library's own content type.
 CREATED = "created 24 application/x-www-form-urlencoded"
+# The number body `42` is two bytes of text.
+NUMBER_BODY = "created 2 application/x-www-form-urlencoded"
+# `user:pass` in the URL becomes this Basic token, for a GET and a POST.
+AUTHED = "Basic dXNlcjpwYXNz"
 EXPECTED = [
     "200",
     GREETING,
@@ -59,7 +71,14 @@ EXPECTED = [
     "201",
     CREATED,
     "True",
+    "201",
+    NUMBER_BODY,
+    "200",
+    AUTHED,
+    "auth " + AUTHED,
 ]
+# The same answers, read through a host name instead of a dotted address.
+DNS_EXPECTED = ["200", GREETING, "True", "201", CREATED, "True"]
 
 # The POST's failure path is checked with its own program: the first failing
 # GET above stops the run before a second request could be made.
@@ -99,7 +118,10 @@ class Handler(BaseHTTPRequestHandler):
     """`/hello` answers 200, anything else 404, both with a body."""
 
     def do_GET(self):
-        if self.path == "/hello":
+        if self.path == "/auth":
+            body = self.headers.get("Authorization", "-").encode("utf-8")
+            self.send_response(200)
+        elif self.path == "/hello":
             body = GREETING.encode("utf-8")
             self.send_response(200)
         else:
@@ -113,6 +135,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
+        if self.path == "/auth":
+            answer = ("auth %s" % self.headers.get("Authorization", "-")).encode(
+                "utf-8"
+            )
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+            return
         kind = self.headers.get("Content-Type", "-")
         answer = ("created %d %s" % (len(body), kind)).encode("utf-8")
         self.send_response(201)
@@ -212,6 +243,43 @@ def main():
                     "%s: the failure should name E080, stderr was %r"
                     % (label, result.stderr)
                 )
+
+        # A host name: resolved where the request is sent on Windows, and
+        # refused at build time where the runtime links no resolver.
+        dns_source = os.path.join(directory, DNS_SCRIPT)
+        shutil.copyfile(os.path.join(HERE, DNS_SCRIPT), dns_source)
+        built_dns = run([binary, "build", dns_source], directory)
+        if sys.platform == "win32":
+            if built_dns.returncode != 0:
+                failures.append(
+                    "dns: `akk build` refused a host name: %s"
+                    % (built_dns.stderr or built_dns.stdout)
+                )
+            else:
+                dns_executable = os.path.splitext(dns_source)[0]
+                if os.path.exists(dns_executable + ".exe"):
+                    dns_executable += ".exe"
+                named = run([dns_executable], directory)
+                printed = lines(named.stdout)
+                if printed != DNS_EXPECTED:
+                    failures.append(
+                        "dns: stdout is %r, expected %r" % (printed, DNS_EXPECTED)
+                    )
+                if named.returncode != 0:
+                    failures.append(
+                        "dns: the named request should exit 0, got %d: %r"
+                        % (named.returncode, named.stderr)
+                    )
+        else:
+            if built_dns.returncode == 0:
+                failures.append(
+                    "dns: a Linux build should refuse a host name (no resolver)"
+                )
+            elif "E177" not in built_dns.stderr or "DNS" not in built_dns.stderr:
+                failures.append(
+                    "dns: the refusal should carry E177 and name DNS, got %r"
+                    % built_dns.stderr
+                )
     finally:
         server.shutdown()
         server.server_close()
@@ -223,8 +291,12 @@ def main():
             print("  - " + failure)
         return 1
     print(
-        "requestcheck: %d lines, both engines alike, and the failures are E080 "
-        "and E081" % len(EXPECTED)
+        "requestcheck: %d lines, both runs alike, the failures are E080 and "
+        "E081, and a host name %s"
+        % (
+            len(EXPECTED),
+            "resolves" if sys.platform == "win32" else "is refused at build time",
+        )
     )
     return 0
 

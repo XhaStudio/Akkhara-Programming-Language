@@ -2401,7 +2401,7 @@ fn numeric_op(a: f64, b: f64, op: char, line: usize) -> Result<Value, String> {
 
 /// Human-readable type family name for eng error messages: `int` and
 /// `float` both accept any number, so they share one phrasing.
-fn eng_type_expectation(type_name: &str) -> &'static str {
+pub(crate) fn eng_type_expectation(type_name: &str) -> &'static str {
     match type_name {
         "int" | "float" => "ကိန်း",
         "str" => "စာသား",
@@ -2547,6 +2547,14 @@ fn convert_target(name: &str) -> Option<&'static str> {
         "စာ" | "စာသား" | "str" => Some(TYPE_STR),
         _ => None,
     }
+}
+
+/// The `<value> သည် ကိန်း` test on text: the same rule as `ကိန်း(text)`,
+/// so trimmed text that reads as an int or a float (sign, digits or a
+/// fraction, an exponent, `inf`/`infinity`/`nan` in any case) is accepted.
+pub(crate) fn is_number_text(text: &str) -> bool {
+    let t = text.trim();
+    t.parse::<i64>().is_ok() || t.parse::<f64>().is_ok()
 }
 
 /// Enforce an eng declaration's type rule on a value and coerce an int to

@@ -25,9 +25,13 @@ use std::collections::{HashMap, HashSet};
 use super::analyze;
 use super::encode::*;
 use super::unsupported;
+use crate::backend::request_url::Endpoint;
 use super::{builtin, Builtin, Kind, Shape, TypedProgram, MAX_ARGS};
 use crate::ir::mir::*;
-use crate::runtime::value::TAG_OBJECT;
+use crate::runtime::value::{
+    TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_FUNCTION, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT, TAG_SET,
+    TAG_STR, TAG_TUPLE,
+};
 use crate::runtime::{self, Target};
 use crate::scope::symbol::VarId;
 
@@ -249,6 +253,7 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
             callees: typed.clone_indexes(),
             site,
             function: index,
+            target,
             error_prefix,
             error_identity,
             error_payload,
@@ -288,8 +293,21 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
                     cond,
                     then_block,
                     else_block,
+                    line,
+                    target,
                 }) => {
                     gen.load(&mut code, &mut data, cond);
+                    if gen.kind(cond)? == Kind::Null {
+                        // A `null` is the value model's `E043` at run time, at
+                        // the condition's own line; the raise leaves through
+                        // the same handler a call's error check uses (step 8H).
+                        let message = format!(
+                            "E043 လိုင်း {} တွင် null တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
+                            line
+                        );
+                        gen.raise_static(&mut code, &mut data, "E043", &message);
+                        code.jmp(&block_label(index, *target));
+                    }
                     code.test_rr(RAX, RAX);
                     code.jcc(CC_NE, &block_label(index, *then_block));
                     code.jmp(&block_label(index, *else_block));
@@ -608,6 +626,25 @@ fn dest_of(instruction: &MirInst) -> Option<Temp> {
     }
 }
 
+/// The runtime tag each settled kind carries, for a check that has to name
+/// the value's kind in its sentence. `Dynamic` has no single tag.
+fn kind_tag(kind: Kind) -> Option<u64> {
+    match kind {
+        Kind::Int => Some(TAG_INT),
+        Kind::Float => Some(TAG_FLOAT),
+        Kind::Bool => Some(TAG_BOOL),
+        Kind::Str => Some(TAG_STR),
+        Kind::List => Some(TAG_LIST),
+        Kind::Tuple => Some(TAG_TUPLE),
+        Kind::Set => Some(TAG_SET),
+        Kind::Dict => Some(TAG_DICT),
+        Kind::Object => Some(TAG_OBJECT),
+        Kind::Null => Some(TAG_NULL),
+        Kind::Fn => Some(TAG_FUNCTION),
+        Kind::Dynamic => None,
+    }
+}
+
 fn operands_of(instruction: &MirInst) -> Vec<&Operand> {
     match instruction {
         MirInst::Binary { lhs, rhs, .. } | MirInst::Compare { lhs, rhs, .. } => vec![lhs, rhs],
@@ -755,6 +792,9 @@ struct Gen {
     site: u32,
     /// The function being emitted, for a `check_error` jump's label.
     function: usize,
+    /// The platform this image is for: a host name is resolved only where the
+    /// runtime links a resolver (Windows).
+    target: Target,
     /// The `.data` slots the raise runtime keeps its state in.
     error_prefix: u32,
     error_identity: u32,
@@ -1095,12 +1135,99 @@ impl Gen {
         Ok(())
     }
 
+    /// Load `operand` as a `{ tag, word }` pair: the tag in `r9` and the word
+    /// in `r10`. A dynamic value already is such a pair; a settled one is
+    /// boxed by its own kind.
+    fn load_pair(
+        &self,
+        code: &mut Code,
+        data: &mut Data,
+        operand: &Operand,
+    ) -> Result<(), String> {
+        let kind = self.kind(operand)?;
+        self.load(code, data, operand);
+        if kind == Kind::Dynamic {
+            code.mov_rr(R11, RAX);
+            code.load_ptr_disp32(R9, R11, 0);
+            code.load_ptr_disp32(R10, R11, 8);
+        } else {
+            code.mov_rr(R10, RAX);
+            code.mov_imm32(R9, kind.tag() as i32);
+        }
+        Ok(())
+    }
+
+    /// Raise a run-time error whose whole sentence is written here. The caller's
+    /// `CheckError` unwinds the failure after the instruction finishes.
+    fn raise_static(&self, code: &mut Code, data: &mut Data, identity: &str, message: &str) {
+        let message = data.intern(message);
+        code.mov_data_address(RAX, message);
+        let identity = data.intern(identity);
+        code.mov_data_address(RCX, identity);
+        code.call("rt_raise_panic");
+        code.mov_imm32_zero(RAX, 0);
+    }
+
+    /// Raise the value model's no-line `E110` for a builtin given a `null`: its
+    /// sentence is `E110 <name>() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်` (or the
+    /// builtin's own wording, which the caller passes through `name`).
+    fn raise_e110_null(&self, code: &mut Code, data: &mut Data, name: &str) {
+        let message = crate::shared::errors::builtin_error(
+            None,
+            name,
+            &crate::shared::errors::number_needed_detail("null"),
+        );
+        self.raise_static(code, data, "E110", &message);
+    }
+
+    /// Raise `E110` for the value whose tag is in `r9`: `prefix` + the kind's
+    /// Myanmar name + `suffix`, the sentence the value model writes.
+    fn raise_e110_kind(&self, code: &mut Code, data: &mut Data, prefix: &str, suffix: &str) {
+        let prefix = data.intern(prefix);
+        code.mov_data_address(RDI, prefix);
+        let suffix = data.intern(suffix);
+        code.mov_data_address(RSI, suffix);
+        code.mov_rr(RDX, R9);
+        code.call("rt_e110_builtin");
+    }
+
     fn store(&self, code: &mut Code, operand: &Operand) {
         match operand {
             Operand::Temp(temp) => code.store(self.slots[temp], RAX),
             Operand::Var(var) => code.store(self.var_slots[var], RAX),
             _ => {}
         }
+    }
+
+    /// Leave the address `rt_net_connect` takes in `rax`: the sixteen bytes of
+    /// a dotted address, from the image's data, or the address `rt_net_lookup`
+    /// resolves where the request is sent. A Linux program links no resolver,
+    /// so a host name is refused before a byte is written.
+    fn endpoint_address(
+        &self,
+        code: &mut Code,
+        data: &mut Data,
+        endpoint: &Endpoint,
+    ) -> Result<(), String> {
+        if let Some(bytes) = endpoint.sockaddr() {
+            let offset = data.blob(&bytes);
+            code.mov_data_address(RAX, offset);
+            return Ok(());
+        }
+        let name = endpoint
+            .name()
+            .expect("a host that is not an address is a name");
+        if self.target != Target::WindowsX86_64 {
+            return Err(unsupported(&format!(
+                "an HTTP request to the host \"{}\" (a compiled Linux program has no DNS resolver, so the URL has to name a dotted IPv4 address such as 127.0.0.1)",
+                name
+            )));
+        }
+        let text = data.intern(name);
+        code.mov_data_address(RDI, text);
+        code.mov_imm32_zero(RSI, u32::from(endpoint.port()));
+        code.call("rt_net_lookup");
+        Ok(())
     }
 
     /// Load the value of one raise state slot into `rax`.
@@ -1476,6 +1603,41 @@ impl Gen {
                 }
                 self.store(code, &Operand::Temp(*dest));
             }
+            // `<value> သည် ကိန်း`: an int or a float, or text that reads as
+            // a number; a dynamic value's tag decides which test applies.
+            MirInst::IsNumber { dest, value } => {
+                match self.kind(value)? {
+                    Kind::Int | Kind::Float => code.mov_imm32(RAX, 1),
+                    Kind::Str => {
+                        self.load(code, data, value);
+                        code.call("rt_is_num_text");
+                    }
+                    Kind::Dynamic => {
+                        let site = self.next_site();
+                        let text = format!("isnum_text_{site}");
+                        let yes = format!("isnum_yes_{site}");
+                        let done = format!("isnum_done_{site}");
+                        self.load_pair(code, data, value)?;
+                        code.cmp_imm32(R9, TAG_INT as i32);
+                        code.jcc(CC_E, &yes);
+                        code.cmp_imm32(R9, TAG_FLOAT as i32);
+                        code.jcc(CC_E, &yes);
+                        code.cmp_imm32(R9, TAG_STR as i32);
+                        code.jcc(CC_E, &text);
+                        code.mov_imm32_zero(RAX, 0);
+                        code.jmp(&done);
+                        code.label(&text);
+                        code.mov_rr(RAX, R10);
+                        code.call("rt_is_num_text");
+                        code.jmp(&done);
+                        code.label(&yes);
+                        code.mov_imm32(RAX, 1);
+                        code.label(&done);
+                    }
+                    _ => code.mov_imm32_zero(RAX, 0),
+                }
+                self.store(code, &Operand::Temp(*dest));
+            }
             MirInst::Not { dest, value } => {
                 self.load(code, data, value);
                 code.mov_imm32(RCX, 1);
@@ -1498,6 +1660,7 @@ impl Gen {
                 var,
                 op: None,
                 value,
+                ..
             } => {
                 self.load(code, data, value);
                 self.store(code, &Operand::Var(*var));
@@ -1506,8 +1669,101 @@ impl Gen {
                 var,
                 op: Some(op),
                 value,
+                line,
+                target,
             } => {
                 let held = self.var_kinds[var];
+                if self.kind(value)? == Kind::Dynamic {
+                    // A dynamic right-hand side: its tag decides whether the
+                    // arithmetic can run in the binding's own kind; any other
+                    // tag raises the value model's `E040` with the line.
+                    let site = self.next_site();
+                    let fail = format!("compound_fail_{site}");
+                    let done = format!("compound_done_{site}");
+                    let op_code = match op {
+                        '+' => 0,
+                        '-' => 1,
+                        '*' => 2,
+                        '%' => 4,
+                        other => {
+                            return Err(unsupported(&format!("the operator '{}='", other)))
+                        }
+                    };
+                    self.load_pair(code, data, value)?;
+                    if held == Kind::Float {
+                        let from_int = format!("compound_fint_{site}");
+                        let from_float = format!("compound_ffloat_{site}");
+                        let have = format!("compound_fhave_{site}");
+                        code.cmp_imm32(R9, TAG_INT as i32);
+                        code.jcc(CC_E, &from_int);
+                        code.cmp_imm32(R9, TAG_FLOAT as i32);
+                        code.jcc(CC_E, &from_float);
+                        code.jmp(&fail);
+                        code.label(&from_int);
+                        code.cvtsi2sd(XMM1, R10);
+                        code.jmp(&have);
+                        code.label(&from_float);
+                        code.movq_gpr_xmm(XMM1, R10);
+                        code.label(&have);
+                        code.load(RAX, self.var_slots[var]);
+                        code.movq_xmm_gpr(XMM0, RAX);
+                        match op {
+                            '+' => code.addsd(XMM0, XMM1),
+                            '-' => code.subsd(XMM0, XMM1),
+                            '*' => code.mulsd(XMM0, XMM1),
+                            '%' => {
+                                code.movq_gpr_xmm(RAX, XMM0);
+                                code.movq_gpr_xmm(RCX, XMM1);
+                                code.call("rt_rem_float");
+                                self.store(code, &Operand::Var(*var));
+                                code.jmp(&done);
+                            }
+                            other => {
+                                return Err(unsupported(&format!(
+                                    "the operator '{}='",
+                                    other
+                                )))
+                            }
+                        }
+                        code.movq_gpr_xmm(RAX, XMM0);
+                        self.store(code, &Operand::Var(*var));
+                        code.jmp(&done);
+                    } else {
+                        code.cmp_imm32(R9, TAG_INT as i32);
+                        code.jcc(CC_NE, &fail);
+                        code.mov_rr(RCX, R10);
+                        code.load(RAX, self.var_slots[var]);
+                        match op {
+                            '+' => code.add_rr(RAX, RCX),
+                            '-' => code.sub_rr(RAX, RCX),
+                            '*' => code.imul_rr(RAX, RCX),
+                            '%' => self.remainder(code, true),
+                            other => {
+                                return Err(unsupported(&format!(
+                                    "the operator '{}='",
+                                    other
+                                )))
+                            }
+                        }
+                        self.store(code, &Operand::Var(*var));
+                        code.jmp(&done);
+                    }
+                    code.label(&fail);
+                    // The tag compares jumped here before any call, so `r9`
+                    // still holds the right-hand tag.
+                    code.mov_imm32(RDI, held.tag() as i32);
+                    code.mov_rr(RSI, R9);
+                    code.mov_imm32(RDX, op_code as i32);
+                    code.mov_imm32(RCX, *line as i32);
+                    code.call("rt_dyn_e040");
+                    let identity = data.intern("E040");
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_raise_panic");
+                    code.mov_imm32_zero(RAX, 0);
+                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    code.label(&done);
+                    return Ok(());
+                }
                 if held == Kind::Float {
                     // `x += 1` on a float adds the int as a double.
                     self.load_number(code, data, value, XMM1)?;
@@ -1662,6 +1918,71 @@ impl Gen {
                 let identity = data.intern(identity);
                 code.mov_data_address(RCX, identity);
                 code.call("rt_raise_panic");
+            }
+            // `<name> :<type> = <value>`: the declaration's type rule runs
+            // where the value was stored. A settled kind is decided here; a
+            // dynamic value's tag is read at run time. A mismatch calls the
+            // runtime's sentence builder, which raises the interpreter's
+            // `E103` with the value's kind name, and then unwinds to `target`.
+            MirInst::EngDeclCheck {
+                var,
+                name,
+                type_name,
+                line,
+                target,
+            } => {
+                // A callable is accepted under any type, as the value model
+                // does: the annotation describes the value it returns.
+                let accepted: &[u64] = match type_name.as_str() {
+                    "int" | "float" => &[TAG_INT, TAG_FLOAT, TAG_FUNCTION],
+                    "str" => &[TAG_STR, TAG_FUNCTION],
+                    "bool" => &[TAG_BOOL, TAG_FUNCTION],
+                    other => {
+                        return Err(unsupported(&format!(
+                            "the declared type \"{}\"",
+                            other
+                        )))
+                    }
+                };
+                let kind = self.var_kinds.get(var).copied().ok_or_else(|| {
+                    unsupported(&format!("the declared binding {}", var))
+                })?;
+                let slot = self.var_slots.get(var).copied().ok_or_else(|| {
+                    unsupported(&format!("the declared binding {}", var))
+                })?;
+                let site = self.next_site();
+                let ok = format!("decl_ok_{site}");
+                let dynamic = kind == Kind::Dynamic;
+                if dynamic {
+                    // The pair's first word is the tag the runtime stored.
+                    code.load(RAX, slot);
+                    code.load_ptr_disp32(RAX, RAX, 0);
+                    for tag in accepted {
+                        code.cmp_imm32(RAX, *tag as i32);
+                        code.jcc(CC_E, &ok);
+                    }
+                    code.mov_rr(RDI, RAX);
+                } else {
+                    let tag = kind_tag(kind).ok_or_else(|| {
+                        unsupported(&format!("the value of `{}`", name))
+                    })?;
+                    if accepted.contains(&tag) {
+                        return Ok(());
+                    }
+                    code.mov_imm32(RDI, tag as i32);
+                }
+                let interned = data.intern(name);
+                code.mov_data_address(RSI, interned);
+                let interned = data.intern(type_name);
+                code.mov_data_address(RDX, interned);
+                let interned = data.intern(crate::value::eng_type_expectation(type_name));
+                code.mov_data_address(RCX, interned);
+                code.mov_imm32(R8, *line as i32);
+                code.call("rt_dyn_decl_err");
+                code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                if dynamic {
+                    code.label(&ok);
+                }
             }
             // A catch filter: `E178` takes every raise, any other name only
             // the raise whose identity is exactly that text. The identities
@@ -2029,11 +2350,11 @@ impl Gen {
                         };
                         let endpoint = crate::backend::request_url::check(url)?;
                         let request = data.intern(&endpoint.request_text());
-                        let address = data.blob(&endpoint.sockaddr());
                         let message = data.intern(&endpoint.failure(*line));
                         let identity = data.intern("E080");
+                        self.endpoint_address(code, data, &endpoint)?;
+                        code.mov_rr(RSI, RAX);
                         code.mov_data_address(RDI, request);
-                        code.mov_data_address(RSI, address);
                         code.mov_data_address(RDX, message);
                         code.mov_data_address(RCX, identity);
                         code.call("rt_http_get");
@@ -2323,17 +2644,24 @@ impl Gen {
                         let endpoint = crate::backend::request_url::check_post(url)?;
                         let head = data.intern(&endpoint.post_head());
                         let tail = data.intern(endpoint.post_tail());
-                        let address = data.blob(&endpoint.sockaddr());
                         let message = data.intern(&endpoint.post_failure(*line));
                         let identity = data.intern("E081");
-                        // The body text arrived in `rsi` with the other
-                        // arguments; it travels to the builder in `rdx`.
+                        // The body's text is `str(body)`: a number's digits,
+                        // `True`/`False`, `null`, or whatever a value read at
+                        // run time displays as.
+                        self.to_str(code, data, &args[1])?;
                         code.mov_data_address(RDI, head);
-                        code.mov_rr(RDX, RSI);
+                        code.mov_rr(RDX, RAX);
                         code.mov_data_address(RSI, tail);
                         code.call("rt_http_post_request");
-                        code.mov_rr(RDI, RAX);
-                        code.mov_data_address(RSI, address);
+                        // The request text waits in the destination's slot
+                        // while the address is built: a host name is looked up
+                        // now, and that lookup clobbers the registers.
+                        let slot = self.slots[dest];
+                        code.store(slot, RAX);
+                        self.endpoint_address(code, data, &endpoint)?;
+                        code.mov_rr(RSI, RAX);
+                        code.load(RDI, slot);
                         code.mov_data_address(RDX, message);
                         code.mov_data_address(RCX, identity);
                         code.call("rt_http_get");
@@ -2370,11 +2698,11 @@ impl Gen {
             } => {
                 let endpoint = crate::backend::request_url::check(url)?;
                 let request = data.intern(&endpoint.request_text());
-                let address = data.blob(&endpoint.sockaddr());
                 let message = data.intern(&endpoint.failure(*line));
                 let identity = data.intern("E080");
+                self.endpoint_address(code, data, &endpoint)?;
+                code.mov_rr(RSI, RAX);
                 code.mov_data_address(RDI, request);
-                code.mov_data_address(RSI, address);
                 code.mov_data_address(RDX, message);
                 code.mov_data_address(RCX, identity);
                 code.call("rt_http_get");
@@ -2866,6 +3194,11 @@ impl Gen {
                         code.shl_imm(RAX, 1);
                         code.shr_imm(RAX, 1);
                     }
+                    // A `null` is the value model's no-line `E110` at run
+                    // time, raised so a clause for `E110` catches it (8H).
+                    Kind::Null => {
+                        self.raise_e110_null(code, data, name);
+                    }
                     other => {
                         return Err(unsupported(&format!("`abs` on a {} value", other.name())))
                     }
@@ -2875,7 +3208,11 @@ impl Gen {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported(&format!("`{}` with no argument", name)))?;
-                self.round_call(code, data, arg, builtin)?;
+                if self.kind(arg)? == Kind::Null {
+                    self.raise_e110_null(code, data, name);
+                } else {
+                    self.round_call(code, data, arg, builtin)?;
+                }
             }
             // `sqrt(x)` is the double's square root, and the answer is always a
             // float: an int is converted to a double first, exactly as the
@@ -2913,7 +3250,12 @@ impl Gen {
                         code.call("rt_sqrt_neg_float");
                         code.label(&root);
                     }
-                    // `analyze` refuses a non-numeric argument before this runs.
+                    // A `null` is the value model's no-line `E110` at run
+                    // time (8H); the raise stands until the check after the
+                    // call unwinds it.
+                    Kind::Null => self.raise_e110_null(code, data, name),
+                    // `analyze` refuses every other non-numeric argument
+                    // before this runs.
                     other => {
                         return Err(unsupported(&format!("`sqrt` of a {} value", other.name())))
                     }
@@ -3004,6 +3346,14 @@ impl Gen {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported("`sum` with no argument"))?;
+                // A `null` is the value model's no-line `E110` at run time,
+                // in that builtin's own wording (step 8H).
+                if self.kind(arg)? == Kind::Null {
+                    let message =
+                        "E110 sum() ကိန်းများ ပါသော စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်";
+                    self.raise_static(code, data, "E110", message);
+                    return Ok(());
+                }
                 // A heterogeneous collection totals at run time: each tag
                 // decides whether it is a number, and a non-number raises the
                 // value model's `E110`.
@@ -3109,22 +3459,133 @@ impl Gen {
                     .get(1)
                     .ok_or_else(|| unsupported("`contains` with no needle"))?;
                 let kind = self.kind(hay)?;
-                self.load(code, data, hay);
-                code.mov_rr(R11, RAX);
-                if kind == Kind::Str {
-                    self.load(code, data, needle);
-                    code.mov_rr(RDX, RAX);
-                } else {
+                let needle_dynamic = self.kind(needle)? == Kind::Dynamic;
+                if kind == Kind::Dynamic {
+                    // The haystack's tag decides the rule: text scans its
+                    // bytes (the needle must be text), a collection compares
+                    // by equality, a dict looks for the key; anything else is
+                    // the value model's `E110`.
+                    let site = self.next_site();
+                    let str_label = format!("contains_str_{site}");
+                    let seq_label = format!("contains_seq_{site}");
+                    let dict_label = format!("contains_dict_{site}");
+                    let fail_hay = format!("contains_fail_hay_{site}");
+                    let fail_needle = format!("contains_fail_needle_{site}");
+                    let done = format!("contains_done_{site}");
+                    self.load_pair(code, data, hay)?;
+                    code.cmp_imm32(R9, TAG_STR as i32);
+                    code.jcc(CC_E, &str_label);
+                    code.cmp_imm32(R9, TAG_DICT as i32);
+                    code.jcc(CC_E, &dict_label);
+                    code.cmp_imm32(R9, TAG_LIST as i32);
+                    code.jcc(CC_E, &seq_label);
+                    code.cmp_imm32(R9, TAG_TUPLE as i32);
+                    code.jcc(CC_E, &seq_label);
+                    code.cmp_imm32(R9, TAG_SET as i32);
+                    code.jcc(CC_E, &seq_label);
+                    code.jmp(&fail_hay);
+
+                    code.label(&str_label);
+                    code.mov_rr(R8, R10);
+                    if needle_dynamic {
+                        self.load_pair(code, data, needle)?;
+                        code.cmp_imm32(R9, TAG_STR as i32);
+                        code.jcc(CC_NE, &fail_needle);
+                        code.mov_rr(RDX, R10);
+                        code.mov_rr(RAX, R8);
+                        code.call("rt_contains_str");
+                        code.jmp(&done);
+                    } else {
+                        let needle_kind = self.kind(needle)?;
+                        if needle_kind == Kind::Str {
+                            self.load(code, data, needle);
+                            code.mov_rr(RDX, RAX);
+                            code.mov_rr(RAX, R8);
+                            code.call("rt_contains_str");
+                            code.jmp(&done);
+                        } else {
+                            code.mov_imm32(R9, needle_kind.tag() as i32);
+                            code.jmp(&fail_needle);
+                        }
+                    }
+
+                    code.label(&seq_label);
+                    code.mov_rr(R8, R10);
                     self.load_tagged(code, data, needle)?;
-                    // The equality helper wants the right tag in `rsi` as well.
                     code.mov_rr(RSI, RDI);
+                    code.mov_rr(RAX, R8);
+                    code.call("rt_contains_seq");
+                    code.jmp(&done);
+
+                    code.label(&dict_label);
+                    code.mov_rr(R8, R10);
+                    self.load_tagged(code, data, needle)?;
+                    code.mov_rr(RSI, RDI);
+                    code.mov_rr(RAX, R8);
+                    code.call("rt_contains_dict");
+                    code.jmp(&done);
+
+                    code.label(&fail_hay);
+                    self.raise_e110_kind(
+                        code,
+                        data,
+                        &format!(
+                            "E110 {}() ပထမ အချက်သည် စာသား သို့မဟုတ် စုစည်းမှု ဖြစ်ရပါမည်၊ ",
+                            name
+                        ),
+                        " ရပါသည်",
+                    );
+                    code.jmp(&done);
+                    code.label(&fail_needle);
+                    self.raise_e110_kind(
+                        code,
+                        data,
+                        &format!("E110 {}() ရှာဖွေမည့် စာသား လိုအပ်ပါသည်၊ ", name),
+                        " ရပါသည်",
+                    );
+                    code.label(&done);
+                } else {
+                    self.load(code, data, hay);
+                    code.mov_rr(R8, RAX);
+                    if kind == Kind::Str {
+                        if needle_dynamic {
+                            // The needle's tag decides whether it is text; a
+                            // non-text needle is the value model's `E110`.
+                            let site = self.next_site();
+                            let fail = format!("contains_fail_{site}");
+                            let done = format!("contains_done_{site}");
+                            self.load_pair(code, data, needle)?;
+                            code.cmp_imm32(R9, TAG_STR as i32);
+                            code.jcc(CC_NE, &fail);
+                            code.mov_rr(RDX, R10);
+                            code.mov_rr(RAX, R8);
+                            code.call("rt_contains_str");
+                            code.jmp(&done);
+                            code.label(&fail);
+                            self.raise_e110_kind(
+                                code,
+                                data,
+                                &format!("E110 {}() ရှာဖွေမည့် စာသား လိုအပ်ပါသည်၊ ", name),
+                                " ရပါသည်",
+                            );
+                            code.label(&done);
+                        } else {
+                            self.load(code, data, needle);
+                            code.mov_rr(RDX, RAX);
+                            code.mov_rr(RAX, R8);
+                            code.call("rt_contains_str");
+                        }
+                    } else {
+                        self.load_tagged(code, data, needle)?;
+                        // The equality helper wants the right tag in `rsi` as well.
+                        code.mov_rr(RSI, RDI);
+                        code.mov_rr(RAX, R8);
+                        code.call(match kind {
+                            Kind::Dict => "rt_contains_dict",
+                            _ => "rt_contains_seq",
+                        });
+                    }
                 }
-                code.mov_rr(RAX, R11);
-                code.call(match kind {
-                    Kind::Str => "rt_contains_str",
-                    Kind::Dict => "rt_contains_dict",
-                    _ => "rt_contains_seq",
-                });
             }
             // `join(xs, sep)`: the runtime walks the descriptor and spells each
             // element by its stored tag -- an int, float, bool or string, the
@@ -3138,12 +3599,80 @@ impl Gen {
                 let sep = args
                     .get(1)
                     .ok_or_else(|| unsupported("`join` with no separator"))?;
-                self.load(code, data, coll);
-                code.mov_rr(R11, RAX);
-                self.load(code, data, sep);
-                code.mov_rr(RDX, RAX);
-                code.mov_rr(RAX, R11);
-                code.call("rt_join_seq");
+                let coll_dynamic = self.kind(coll)? == Kind::Dynamic;
+                let sep_dynamic = self.kind(sep)? == Kind::Dynamic;
+                if !coll_dynamic && !sep_dynamic {
+                    self.load(code, data, coll);
+                    code.mov_rr(R11, RAX);
+                    self.load(code, data, sep);
+                    code.mov_rr(RDX, RAX);
+                    code.mov_rr(RAX, R11);
+                    code.call("rt_join_seq");
+                } else {
+                    // A run-time separator must be text and a run-time
+                    // collection must be a list, tuple or set; the value model
+                    // checks the separator first, and writes one `E110` each.
+                    let site = self.next_site();
+                    let fail_sep = format!("join_fail_sep_{site}");
+                    let fail_coll = format!("join_fail_coll_{site}");
+                    let ok = format!("join_ok_{site}");
+                    let done = format!("join_done_{site}");
+                    let area = 32u32;
+                    code.sub_rsp(area);
+                    if coll_dynamic {
+                        self.load_pair(code, data, coll)?;
+                        code.store_rsp(0, R9);
+                        code.store_rsp(8, R10);
+                    } else {
+                        let coll_kind = self.kind(coll)?;
+                        self.load(code, data, coll);
+                        code.store_rsp(8, RAX);
+                        code.mov_imm32(RAX, coll_kind.tag() as i32);
+                        code.store_rsp(0, RAX);
+                    }
+                    if sep_dynamic {
+                        self.load_pair(code, data, sep)?;
+                        code.cmp_imm32(R9, TAG_STR as i32);
+                        code.jcc(CC_NE, &fail_sep);
+                        code.store_rsp(16, R10);
+                    } else {
+                        self.load(code, data, sep);
+                        code.store_rsp(16, RAX);
+                    }
+                    code.load_rsp(RAX, 0);
+                    code.cmp_imm32(RAX, TAG_LIST as i32);
+                    code.jcc(CC_E, &ok);
+                    code.cmp_imm32(RAX, TAG_TUPLE as i32);
+                    code.jcc(CC_E, &ok);
+                    code.cmp_imm32(RAX, TAG_SET as i32);
+                    code.jcc(CC_E, &ok);
+                    code.mov_rr(R9, RAX);
+                    code.jmp(&fail_coll);
+                    code.label(&ok);
+                    code.load_rsp(RAX, 8);
+                    code.load_rsp(RDX, 16);
+                    code.add_rsp(area);
+                    code.call("rt_join_seq");
+                    code.jmp(&done);
+                    code.label(&fail_sep);
+                    code.add_rsp(area);
+                    self.raise_e110_kind(
+                        code,
+                        data,
+                        &format!("E110 {}() ခွဲခြားမည့် စာသား လိုအပ်ပါသည်၊ ", name),
+                        " ရပါသည်",
+                    );
+                    code.jmp(&done);
+                    code.label(&fail_coll);
+                    code.add_rsp(area);
+                    self.raise_e110_kind(
+                        code,
+                        data,
+                        &format!("E110 {}() ပထမ အချက်သည် စုစည်းမှု ဖြစ်ရပါမည်၊ ", name),
+                        " ရပါသည်",
+                    );
+                    code.label(&done);
+                }
             }
             // `split(text, sep)`: the runtime scans for the separator's bytes
             // and builds one string per piece, exactly the interpreter's
@@ -3161,12 +3690,57 @@ impl Gen {
                 // An empty separator splits into grapheme clusters, which the
                 // runtime builds through `rt_clusters_list`; the literal case
                 // needs no special handling any more.
-                self.load(code, data, text);
-                code.mov_rr(R11, RAX);
-                self.load(code, data, sep);
-                code.mov_rr(RDX, RAX);
-                code.mov_rr(RAX, R11);
-                code.call("rt_split_str");
+                let mut dynamic = false;
+                for arg in [text, sep] {
+                    if self.kind(arg)? == Kind::Dynamic {
+                        dynamic = true;
+                    }
+                }
+                if !dynamic {
+                    self.load(code, data, text);
+                    code.mov_rr(R11, RAX);
+                    self.load(code, data, sep);
+                    code.mov_rr(RDX, RAX);
+                    code.mov_rr(RAX, R11);
+                    code.call("rt_split_str");
+                } else {
+                    // Both arguments must be text at run time; the value model
+                    // matches the pair together and writes one `E110`.
+                    let site = self.next_site();
+                    let fail = format!("split_fail_{site}");
+                    let done = format!("split_done_{site}");
+                    let area = 32u32;
+                    code.sub_rsp(area);
+                    for (position, arg) in [text, sep].iter().enumerate() {
+                        if self.kind(arg)? == Kind::Dynamic {
+                            self.load_pair(code, data, arg)?;
+                            code.cmp_imm32(R9, TAG_STR as i32);
+                            code.jcc(CC_NE, &fail);
+                            code.store_rsp((position * 8) as u8, R10);
+                        } else {
+                            self.load(code, data, arg);
+                            code.store_rsp((position * 8) as u8, RAX);
+                        }
+                    }
+                    code.load_rsp(RAX, 0);
+                    code.load_rsp(RDX, 8);
+                    code.add_rsp(area);
+                    code.call("rt_split_str");
+                    code.jmp(&done);
+                    code.label(&fail);
+                    code.add_rsp(area);
+                    self.raise_static(
+                        code,
+                        data,
+                        "E110",
+                        &format!(
+                            "E110 {}() {}",
+                            name,
+                            crate::shared::errors::SPLIT_PAIR_NEEDED
+                        ),
+                    );
+                    code.label(&done);
+                }
             }
             // `starts_with(text, part)` / `ends_with(text, part)`: the runtime
             // compares the part's bytes with the text's at offset 0 or at
@@ -3181,15 +3755,59 @@ impl Gen {
                 let part = args
                     .get(1)
                     .ok_or_else(|| unsupported("`starts_with` with no part"))?;
-                self.load(code, data, text);
-                code.mov_rr(R11, RAX);
-                self.load(code, data, part);
-                code.mov_rr(RDX, RAX);
-                code.mov_rr(RAX, R11);
-                code.call(match builtin {
+                let routine = match builtin {
                     Builtin::StartsWith => "rt_starts_str",
                     _ => "rt_ends_str",
-                });
+                };
+                let text_dynamic = self.kind(text)? == Kind::Dynamic;
+                let part_dynamic = self.kind(part)? == Kind::Dynamic;
+                if !text_dynamic && !part_dynamic {
+                    self.load(code, data, text);
+                    code.mov_rr(R11, RAX);
+                    self.load(code, data, part);
+                    code.mov_rr(RDX, RAX);
+                    code.mov_rr(RAX, R11);
+                    code.call(routine);
+                } else {
+                    // Both run-time values have to be text: the value model
+                    // matches the pair together and writes one `E110`.
+                    let site = self.next_site();
+                    let fail = format!("text_pair_fail_{site}");
+                    let done = format!("text_pair_done_{site}");
+                    if text_dynamic {
+                        self.load_pair(code, data, text)?;
+                        code.cmp_imm32(R9, TAG_STR as i32);
+                        code.jcc(CC_NE, &fail);
+                        code.mov_rr(R8, R10);
+                    } else {
+                        self.load(code, data, text);
+                        code.mov_rr(R8, RAX);
+                    }
+                    if part_dynamic {
+                        self.load_pair(code, data, part)?;
+                        code.cmp_imm32(R9, TAG_STR as i32);
+                        code.jcc(CC_NE, &fail);
+                        code.mov_rr(RDX, R10);
+                    } else {
+                        self.load(code, data, part);
+                        code.mov_rr(RDX, RAX);
+                    }
+                    code.mov_rr(RAX, R8);
+                    code.call(routine);
+                    code.jmp(&done);
+                    code.label(&fail);
+                    self.raise_static(
+                        code,
+                        data,
+                        "E110",
+                        &format!(
+                            "E110 {}() {}",
+                            name,
+                            crate::shared::errors::TEXT_PAIR_NEEDED
+                        ),
+                    );
+                    code.label(&done);
+                }
             }
             // `replace(text, from, to)`: the runtime counts the non-overlapping
             // occurrences of `from`, allocates the exact result and copies the
@@ -3206,14 +3824,60 @@ impl Gen {
                 let to = args
                     .get(2)
                     .ok_or_else(|| unsupported("`replace` with nothing to put in"))?;
-                self.load(code, data, text);
-                code.mov_rr(R11, RAX);
-                self.load(code, data, from);
-                code.mov_rr(RDX, RAX);
-                self.load(code, data, to);
-                code.mov_rr(RCX, RAX);
-                code.mov_rr(RAX, R11);
-                code.call("rt_replace_str");
+                let mut dynamic = false;
+                for arg in [text, from, to] {
+                    if self.kind(arg)? == Kind::Dynamic {
+                        dynamic = true;
+                    }
+                }
+                if dynamic {
+                    // All three have to be text at run time; the value model
+                    // matches the triple together and writes one `E110`.
+                    let site = self.next_site();
+                    let fail = format!("replace_fail_{site}");
+                    let done = format!("replace_done_{site}");
+                    let area = 32u32;
+                    code.sub_rsp(area);
+                    for (position, arg) in [text, from, to].iter().enumerate() {
+                        if self.kind(arg)? == Kind::Dynamic {
+                            self.load_pair(code, data, arg)?;
+                            code.cmp_imm32(R9, TAG_STR as i32);
+                            code.jcc(CC_NE, &fail);
+                            code.store_rsp((position * 8) as u8, R10);
+                        } else {
+                            self.load(code, data, arg);
+                            code.store_rsp((position * 8) as u8, RAX);
+                        }
+                    }
+                    code.load_rsp(RAX, 0);
+                    code.load_rsp(RDX, 8);
+                    code.load_rsp(RCX, 16);
+                    code.add_rsp(area);
+                    code.call("rt_replace_str");
+                    code.jmp(&done);
+                    code.label(&fail);
+                    code.add_rsp(area);
+                    self.raise_static(
+                        code,
+                        data,
+                        "E110",
+                        &format!(
+                            "E110 {}() {}",
+                            name,
+                            crate::shared::errors::REPLACE_TEXT_NEEDED
+                        ),
+                    );
+                    code.label(&done);
+                } else {
+                    self.load(code, data, text);
+                    code.mov_rr(R11, RAX);
+                    self.load(code, data, from);
+                    code.mov_rr(RDX, RAX);
+                    self.load(code, data, to);
+                    code.mov_rr(RCX, RAX);
+                    code.mov_rr(RAX, R11);
+                    code.call("rt_replace_str");
+                }
             }
             // `enumerate(xs)`: the runtime builds one `(index, value)` tuple per
             // element, copying each element's stored tag, and answers the list
@@ -3254,12 +3918,54 @@ impl Gen {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported("`enumerate` with no argument"))?;
-                let text = self.kind(arg)? == Kind::Str;
-                self.load(code, data, arg);
-                if text {
+                let kind = self.kind(arg)?;
+                if kind == Kind::Dynamic {
+                    // Text enumerates its clusters; a list, tuple or set
+                    // enumerates its elements; anything else is the value
+                    // model's `E110`.
+                    let site = self.next_site();
+                    let text_label = format!("enumerate_text_{site}");
+                    let coll_label = format!("enumerate_coll_{site}");
+                    let fail = format!("enumerate_fail_{site}");
+                    let done = format!("enumerate_done_{site}");
+                    self.load_pair(code, data, arg)?;
+                    code.cmp_imm32(R9, TAG_STR as i32);
+                    code.jcc(CC_E, &text_label);
+                    code.cmp_imm32(R9, TAG_LIST as i32);
+                    code.jcc(CC_E, &coll_label);
+                    code.cmp_imm32(R9, TAG_TUPLE as i32);
+                    code.jcc(CC_E, &coll_label);
+                    code.cmp_imm32(R9, TAG_SET as i32);
+                    code.jcc(CC_E, &coll_label);
+                    code.jmp(&fail);
+                    code.label(&text_label);
+                    code.mov_rr(RAX, R10);
                     code.call("rt_clusters_list");
+                    code.call("rt_enumerate_seq");
+                    code.jmp(&done);
+                    code.label(&coll_label);
+                    code.mov_rr(RAX, R10);
+                    code.call("rt_enumerate_seq");
+                    code.jmp(&done);
+                    code.label(&fail);
+                    self.raise_e110_kind(
+                        code,
+                        data,
+                        &format!(
+                            "E110 {}() စုစည်းမှု သို့မဟုတ် စာသား လိုအပ်ပါသည်၊ ",
+                            name
+                        ),
+                        " ရပါသည်",
+                    );
+                    code.label(&done);
+                } else {
+                    let text = kind == Kind::Str;
+                    self.load(code, data, arg);
+                    if text {
+                        code.call("rt_clusters_list");
+                    }
+                    code.call("rt_enumerate_seq");
                 }
-                code.call("rt_enumerate_seq");
             }
             // `find(text, needle)` / `index_of`: the runtime finds the needle's
             // bytes and answers the cluster index of the text before them, or
@@ -3480,6 +4186,86 @@ impl Gen {
                         name,
                         kind.name()
                     )));
+                }
+                let mixed = args
+                    .iter()
+                    .skip(1)
+                    .any(|arg| self.kind(arg).map(|other| other != kind).unwrap_or(false));
+                if mixed {
+                    // An int and a float together: the candidates are compared
+                    // as doubles, but the answer is the winning argument
+                    // itself, so its original tag and word are what the program
+                    // sees. The pair is built once the winner is known, which
+                    // is why this arm answers a run-time pair rather than a
+                    // single settled kind.
+                    let site = self.next_site();
+                    let area = (((args.len() as u32) * 16 + 15) / 16) * 16;
+                    code.sub_rsp(area);
+                    for (position, arg) in args.iter().enumerate() {
+                        let arg_kind = self.kind(arg)?;
+                        if !arg_kind.is_number() {
+                            return Err(unsupported(&format!(
+                                "`{}` over {} values",
+                                name,
+                                arg_kind.name()
+                            )));
+                        }
+                        self.load(code, data, arg);
+                        let tag = arg_kind.tag() as i32;
+                        code.mov_rr(RCX, RAX);
+                        code.mov_imm32(RAX, tag);
+                        code.store_rsp((position * 16) as u8, RAX);
+                        code.store_rsp((position * 16 + 8) as u8, RCX);
+                    }
+                    for position in 1..args.len() {
+                        let replace = format!("minmax_dyn_replace_{site}_{position}");
+                        let skip = format!("minmax_dyn_skip_{site}_{position}");
+                        let best_float = format!("minmax_dyn_best_float_{site}_{position}");
+                        let best_ok = format!("minmax_dyn_best_ok_{site}_{position}");
+                        let cand_float = format!("minmax_dyn_cand_float_{site}_{position}");
+                        let cand_ok = format!("minmax_dyn_cand_ok_{site}_{position}");
+                        code.load_rsp(RAX, 0);
+                        code.load_rsp(RCX, 8);
+                        code.load_rsp(R9, (position * 16) as u8);
+                        code.load_rsp(R10, (position * 16 + 8) as u8);
+                        code.cmp_imm32(RAX, TAG_FLOAT as i32);
+                        code.jcc(CC_E, &best_float);
+                        code.cvtsi2sd(XMM0, RCX);
+                        code.jmp(&best_ok);
+                        code.label(&best_float);
+                        code.movq_xmm_gpr(XMM0, RCX);
+                        code.label(&best_ok);
+                        code.cmp_imm32(R9, TAG_FLOAT as i32);
+                        code.jcc(CC_E, &cand_float);
+                        code.cvtsi2sd(XMM1, R10);
+                        code.jmp(&cand_ok);
+                        code.label(&cand_float);
+                        code.movq_xmm_gpr(XMM1, R10);
+                        code.label(&cand_ok);
+                        code.ucomisd(XMM0, XMM1);
+                        // A NaN compares Equal in the value model, so the
+                        // earlier candidate stays; unordered never wins.
+                        code.jcc(CC_P, &skip);
+                        if keep {
+                            // `max`: replace when the kept value is below.
+                            code.jcc(CC_B, &replace);
+                        } else {
+                            // `min`: replace when the kept value is above.
+                            code.jcc(CC_A, &replace);
+                        }
+                        code.jmp(&skip);
+                        code.label(&replace);
+                        code.store_rsp(0, R9);
+                        code.store_rsp(8, R10);
+                        code.label(&skip);
+                    }
+                    code.load_rsp(RAX, 0);
+                    code.load_rsp(RCX, 8);
+                    code.add_rsp(area);
+                    code.mov_rr(RDI, RAX);
+                    code.mov_rr(RAX, RCX);
+                    code.call("rt_pair_make");
+                    return Ok(());
                 }
                 let area = (((args.len() as u32) * 8 + 15) / 16) * 16;
                 code.sub_rsp(area);

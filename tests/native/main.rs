@@ -22,6 +22,84 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    // A catch clause for a code this program never produces builds now: the
+    // clause simply never matches, as the interpreter's did.
+    Case {
+        name: "catch_code",
+        stdout: &["ok"],
+    },
+    // A `null` condition is the value model's `E043` at run time, and a clause
+    // for `E043` catches it: the else side never runs (step 8H).
+    Case {
+        name: "null_more",
+        stdout: &["before", "condition caught", "after"],
+    },
+    // A builtin that needs a number raises the no-line `E110` for a `null`.
+    Case {
+        name: "null_builtin",
+        stdout: &["abs caught", "sqrt caught", "round caught", "sum caught"],
+    },
+    // `min`/`max` over an int and a float: compared as doubles, answered as
+    // the winning argument (so `min(2.0, 2)` prints `2.0`).
+    Case {
+        name: "min_mixed",
+        stdout: &["1", "2.5", "1", "3", "2.0", "2"],
+    },
+    // A text builtin whose argument's kind is only known at run time: the tag
+    // is checked where the program runs.
+    Case {
+        name: "dyn_text",
+        stdout: &["True", "True", "False", "xbc"],
+    },
+    // A run-time non-text argument is the value model's `E110`, catchable.
+    Case {
+        name: "dyn_text_err",
+        stdout: &["before", "caught", "after"],
+    },
+    // Run-time values in the remaining text builtins: `contains`'s haystack,
+    // `join`'s collection and separator, `split`, and `enumerate` dispatch on
+    // the tag they carry.
+    Case {
+        name: "dyn_text_ops",
+        stdout: &["True", "True", "1-2", "a,b", "a|b", "2", "2"],
+    },
+    // A run-time value of the wrong kind in those builtins is `E110`.
+    Case {
+        name: "dyn_text_ops_err",
+        stdout: &[
+            "contains caught",
+            "join sep caught",
+            "join coll caught",
+            "split caught",
+            "enumerate caught",
+            "after",
+        ],
+    },
+    // A mixed element added into a typed binding: the matching tag does the
+    // arithmetic and any other tag is the value model's `E040`, catchable,
+    // with the binding left unchanged.
+    Case {
+        name: "dyn_into_int",
+        stdout: &[
+            "12",
+            "3.0",
+            "3.0",
+            "int caught",
+            "12",
+            "float into int caught",
+            "12",
+            "float caught",
+            "3.0",
+        ],
+    },
+    // `(x သည် ကိန်း)`: int/float are numbers, text counts when it reads as
+    // one, other kinds do not, and a dynamic element follows its tag.
+    Case {
+        name: "is_number",
+        stdout: &[
+            "n", "f", "s", "not w", "not b", "d0", "d1", "not d2", "d3", "not d4",
+        ],
+    },
     // Arithmetic that has to be computed: `6 * 7`, then `- 2`, then `* 3`,
     // then `% 40`, then `9 - 5`.
     Case {
@@ -355,6 +433,27 @@ const CASES: &[Case] = &[
     Case {
         name: "collection_params",
         stdout: &["10", "5", "3", "[9, 8]", "2", "a", "11", "5", "4", "5"],
+    },
+    // One parameter, several element shapes: a list of text, int, float and a
+    // nested list all describe the same parameter, and the element read is a
+    // dynamic value the runtime tags.
+    Case {
+        name: "collection_param",
+        stdout: &["a", "1", "2.5", "[1, 2]", "2", "2"],
+    },
+    // A default fills when the call goes through a value: a named function
+    // stored in a binding, a binding of that binding, and a lambda. Every
+    // argument given still wins over the default.
+    Case {
+        name: "fn_value_default",
+        stdout: &["Hi, An!", "Hi, An?", "Hi, Zin!", "12", "40"],
+    },
+    // A receiver's class arrives from a call (`q = make()`) and from a
+    // parameter (`twice_of(Point(3))`), so `q.twice()` and `p.twice()` name
+    // `Point.twice` without a constructor written at the call (step 8G-2).
+    Case {
+        name: "method_param",
+        stdout: &["8", "6", "8", "5"],
     },
     // `push`/`append` and `reverse`: the returned length, the growth of the
     // list, a second binding keeping its own contents (value semantics), a
@@ -1062,6 +1161,11 @@ const CASES: &[Case] = &[
         name: "methods",
         stdout: &["6", "6", "10", "7", "6"],
     },
+    // `grid[row, column]` reads, writes and adds through the table form.
+    Case {
+        name: "multi_index",
+        stdout: &["2", "3", "20", "20", "8", "[[1, 20], [8, 4]]"],
+    },
     Case {
         name: "break_finally",
         stdout: &[
@@ -1298,6 +1402,71 @@ fn the_server_library_builds_a_serving_program() {
             ));
         } else if !executable_for(&source).exists() {
             failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // A POST body that is not text is sent as the text `str(body)` writes:
+    // a number's digits, `True`/`False`. Built only, never run.
+    {
+        let name = "request_body_any";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a non-text POST body: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // A URL with `user:pass@` builds: the credentials travel as
+    // `Authorization: Basic ...`, for a GET and a POST. Built only.
+    {
+        let name = "request_userinfo_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a URL with a user name: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // A host name builds where the runtime links a resolver (Windows); the
+    // address is looked up where the request is sent. A Linux build refuses
+    // the name instead, because its runtime is syscalls only.
+    {
+        let name = "request_name_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        let stderr = text(&built.stderr);
+        if cfg!(windows) {
+            if !built.status.success() {
+                failures.push(format!(
+                    "{name}: `akk build` refused a host name: {stderr}"
+                ));
+            } else if !executable_for(&source).exists() {
+                failures.push(format!("{name}: the build wrote no executable"));
+            }
+        } else if built.status.success() {
+            failures.push(format!(
+                "{name}: a Linux build should refuse a host name (no resolver)"
+            ));
+        } else if !stderr.contains("E177") || !stderr.contains("DNS resolver") {
+            failures.push(format!(
+                "{name}: the refusal should carry E177 and name the DNS resolver, got: {stderr}"
+            ));
         }
     }
     // `https://` and a URL known only at run time are the documented
@@ -1941,76 +2110,10 @@ const REFUSED: &[Refused] = &[
     // `clusters.akk`), not refusals.
     // `sort` and `sum` over a heterogeneous collection now work (see
     // `dyn_arith.akk`); the comments below are about the remaining refusals.
-    // `contains` compares a value with an element through the runtime's
-    // equality, which needs each side's tag. A value that only carries a tag
-    // at run time cannot be told apart as text from a collection, and a text
-    // needle has to be text, so both are refused by name instead of lowered
-    // under a guessed rule.
-    Refused {
-        name: "contains_dynamic_value",
-        mentions: "contains",
-        source: "xs မှာ [\"ab\", 1] ဖြစ်၏။\nprint(contains(xs[0], \"a\"));\n",
-    },
-    Refused {
-        name: "contains_dynamic_needle",
-        mentions: "contains",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(contains(\"abc\", xs[1]));\n",
-    },
-    // A part that only carries a tag at run time cannot be promised to be
-    // text, so the build refuses it by name.
-    Refused {
-        name: "starts_with_dynamic_part",
-        mentions: "starts_with",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(starts_with(\"abc\", xs[1]));\n",
-    },
-    // The same rule for `replace`: a piece whose kind is only known at run
-    // time cannot be promised to be text.
-    Refused {
-        name: "replace_dynamic_from",
-        mentions: "replace",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nprint(replace(\"abc\", xs[1], \"x\"));\n",
-    },
-    // `enumerate` of a string counts grapheme clusters, which needs the
-    // syllable table; a value that only carries a tag at run time is refused
-    // by name too.
-    Refused {
-        name: "enumerate_dynamic",
-        mentions: "enumerate",
-        source: "xs မှာ [[1, 2], \"a\"] ဖြစ်၏။\nprint(enumerate(xs[0]));\n",
-    },
 
-    // One function's parameter sees one element shape: a caller passing a
-    // list of strings and another passing a list of ints cannot both describe
-    // the same statically typed parameter.
-    Refused {
-        name: "collection_param_mismatch",
-        mentions: "where its parameter #1 is a",
-        source: "fn pick(xs) {\n    return xs[0];\n}\nprint(pick([\"a\", \"b\"]));\nprint(pick([1, 2]));\n",
-    },
-    // `min`/`max` take one numeric kind in the slice: the interpreter would
-    // compare across int and float, but then the result's kind depends on the
-    // values.
-    Refused {
-        name: "min_mixed",
-        mentions: "min",
-        source: "m သည် min(1, 2.5) ဖြစ်၏။\nm ကို ဖော်ပြပါ။\n",
-    },
-    // A compiled program raises only the errors it writes; a clause for one
-    // of the interpreter's own codes could never match, so it is refused
-    // instead of building a program that silently differs.
-    Refused {
-        name: "catch_code",
-        mentions: "E036",
-        source: "စမ်းရန်\n    print(\"ok\");\nE036 ကို ဖမ်းပါ။\n    print(\"never\");\nပြီး။\n",
-    },
-    // A heterogeneous collection cannot be totaled into one static kind when
-    // the total feeds a binding declared with one: the binding is what the
-    // analyzer refuses, by name.
-    Refused {
-        name: "dynamic_arithmetic_into_int",
-        mentions: "as a dynamic and as a",
-        source: "xs မှာ [1, \"a\"] ဖြစ်၏။\nt သည် 0 ဖြစ်၏။\nt += xs[0];\nprint(t);\n",
-    },
+    // A parameter that receives several element shapes is no longer refused:
+    // the shapes widen to a dynamic element and the tag decides each read
+    // (see `collection_param.akk`).
     // `sum` totals numbers only, and `keys` reads a dict only: the interpreter
 ];
 
@@ -2978,16 +3081,10 @@ fn null_is_refused_where_the_language_has_no_meaning() {
     if !cfg!(target_arch = "x86_64") {
         return;
     }
+    // A `null` condition is no longer here: it compiles and is the value
+    // model's `E043` at run time (step 8H), checked by
+    // `null_operators_fail_at_run_time`.
     let cases = [
-        (
-            "null_condition",
-            "x = null;
-if (x) {
-    print(1);
-}
-",
-            "a condition that is a null",
-        ),
         (
             "null_dynamic",
             "ys = [null, 1];
@@ -3055,6 +3152,31 @@ fn null_operators_fail_at_run_time() {
             "null_len",
             "x = null;\nprint(len(x));\n",
             "E110 len() စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_condition",
+            "x = null;\nif (x) {\n    print(1);\n}\n",
+            "E043 လိုင်း 2 တွင် null တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
+        ),
+        (
+            "null_abs",
+            "x = null;\nprint(abs(x));\n",
+            "E110 abs() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_round",
+            "x = null;\nprint(round(x));\n",
+            "E110 round() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_sqrt",
+            "x = null;\nprint(sqrt(x));\n",
+            "E110 sqrt() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_sum",
+            "x = null;\nprint(sum(x));\n",
+            "E110 sum() ကိန်းများ ပါသော စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်",
         ),
     ];
     let mut failures = Vec::new();

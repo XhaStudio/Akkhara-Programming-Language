@@ -1,0 +1,7 @@
+# A clause for a code this program never produces: it never matches, so the
+# body runs and the clause's body does not.
+စမ်းရန်
+    print("ok");
+E036 ကို ဖမ်းပါ။
+    print("never");
+ပြီး။

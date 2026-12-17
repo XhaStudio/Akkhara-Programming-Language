@@ -354,8 +354,23 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
             }
             let _ = writeln!(out, "{}}}", pad);
         }
+        HirStmt::DeclCheck {
+            var,
+            name,
+            type_name,
+            line,
+        } => {
+            let _ = writeln!(
+                out,
+                "{}decl_check {} :{} \"{}\"  (line {})",
+                pad, var, type_name, name, line
+            );
+        }
         HirStmt::PinWrite { message, line } => {
             let _ = writeln!(out, "{}pin_write {:?}  (line {})", pad, message, line);
+        }
+        HirStmt::PinRedeclare { message, line } => {
+            let _ = writeln!(out, "{}pin_redeclare {:?}  (line {})", pad, message, line);
         }
         HirStmt::Opaque { what, line } => {
             let _ = writeln!(out, "{}todo {}  (line {})", pad, what, line);
@@ -436,6 +451,7 @@ fn expr(value: &HirExpr) -> String {
             format!("({} in {})", expr(needle), expr(haystack))
         }
         HirExpr::IsType { value, ty } => format!("({} is {})", expr(value), ty.name_en()),
+        HirExpr::IsNumber(value) => format!("({} is number)", expr(value)),
         HirExpr::ToStr(value) => format!("str({})", expr(value)),
         HirExpr::LibFnRef { lib, func } => format!("{}.{}", lib, func),
         HirExpr::HttpGet { lib, url } => format!("{} get {}", lib, expr(url)),
@@ -561,10 +577,13 @@ fn inst_text(inst: &MirInst) -> String {
         MirInst::IsType { dest, value, ty } => {
             format!("t{} = ({} is {})", dest, value, ty.name_en())
         }
+        MirInst::IsNumber { dest, value } => format!("t{} = ({} is number)", dest, value),
         MirInst::Items { dest, value } => format!("t{} = items({})", dest, value),
         MirInst::Len { dest, value } => format!("t{} = len({})", dest, value),
         MirInst::ToStr { dest, value } => format!("t{} = str({})", dest, value),
-        MirInst::StoreVar { var, op, value } => match op {
+        MirInst::StoreVar {
+            var, op, value, ..
+        } => match op {
             Some(op) => format!("{} {}= {}", var, op, value),
             None => format!("{} = {}", var, value),
         },
@@ -586,6 +605,16 @@ fn inst_text(inst: &MirInst) -> String {
         MirInst::Print(value) => format!("print {}", value),
         MirInst::Eval(value) => format!("eval {}", value),
         MirInst::Panic { identity, .. } => format!("panic [{}]", identity),
+        MirInst::EngDeclCheck {
+            var,
+            name,
+            type_name,
+            line,
+            target,
+        } => format!(
+            "decl_check {} :{} \"{}\" line {} -> bb{}",
+            var, type_name, name, line, target
+        ),
         MirInst::SetError {
             identity, value, ..
         } => format!("set_error [{}] {}", identity, value),

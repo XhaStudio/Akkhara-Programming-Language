@@ -10,9 +10,13 @@
 //!
 //! * `http://` only. `https://` would need a TLS stack, which no compiled
 //!   program links in, so it is refused with `E177`.
-//! * a dotted IPv4 address only. There is no resolver to turn a name into an
-//!   address -- the refusal `Step.md` allows instead of writing one -- so
-//!   `localhost` and every DNS name are refused with `E177`.
+//! * a dotted IPv4 address, whose sixteen `sockaddr_in` bytes are built here,
+//!   or a host name, whose address `rt_net_lookup` resolves where the request
+//!   is sent (`gethostbyname` on Windows, step 8I). A Linux program links no
+//!   resolver, so a name is refused with `E177` there.
+//! * a URL may name `user:pass@`: the userinfo travels as
+//!   `Authorization: Basic <base64>`, so the `Host` header keeps only the
+//!   host (step 8I-3).
 //! * one `GET`, with `Connection: close`, so the answer is read until the
 //!   server closes the connection. The answer is the interpreter's
 //!   `request-response` object: its status, its body, and whether the status
@@ -30,48 +34,90 @@ const HTTP_PORT: u16 = 80;
 pub(crate) struct Endpoint {
     /// The URL exactly as written, so a failure quotes it.
     url: String,
-    /// The dotted IPv4 address's four bytes, in the order they are written.
-    address: [u8; 4],
+    host: Host,
     port: u16,
     /// The request target: the path and the query, always starting with `/`.
     target: String,
+    /// The `Authorization: Basic` token a URL with `user:pass@` names, already
+    /// in base64: the userinfo as it was written, without the `@`.
+    authorization: Option<String>,
+}
+
+/// Where the URL points: the four bytes of an address, or the name a resolver
+/// has to read where the request is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Host {
+    Address([u8; 4]),
+    Name(String),
 }
 
 impl Endpoint {
     /// The `Host` header value: the port only when it is not 80.
     fn host(&self) -> String {
-        let address = format!(
-            "{}.{}.{}.{}",
-            self.address[0], self.address[1], self.address[2], self.address[3]
-        );
+        let host = match &self.host {
+            Host::Address(address) => format!(
+                "{}.{}.{}.{}",
+                address[0], address[1], address[2], address[3]
+            ),
+            Host::Name(name) => name.clone(),
+        };
         if self.port == HTTP_PORT {
-            address
+            host
         } else {
-            format!("{}:{}", address, self.port)
+            format!("{}:{}", host, self.port)
+        }
+    }
+
+    /// The `Authorization` header a URL with `user:pass@` names, or nothing:
+    /// the credentials are the userinfo written before the `@`, sent as
+    /// Basic authentication.
+    fn authorization(&self) -> String {
+        match &self.authorization {
+            Some(token) => format!("Authorization: Basic {}\r\n", token),
+            None => String::new(),
         }
     }
 
     /// The whole request, written out where the call is: one `GET`, one
-    /// `Host`, `Connection: close` so the answer ends where the server
-    /// closes the connection, and then the blank line that ends the head.
+    /// `Host`, the credentials when the URL names them, `Connection: close`
+    /// so the answer ends where the server closes the connection, and then
+    /// the blank line that ends the head.
     pub(crate) fn request_text(&self) -> String {
         format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            "GET {} HTTP/1.1\r\nHost: {}\r\n{}Connection: close\r\n\r\n",
             self.target,
-            self.host()
+            self.host(),
+            self.authorization()
         )
     }
 
     /// The sixteen bytes of the `sockaddr_in` a `connect` takes: the family,
     /// the port in network order, the four address bytes in network order,
-    /// then the eight zero bytes the structure pads with.
-    pub(crate) fn sockaddr(&self) -> [u8; 16] {
+    /// then the eight zero bytes the structure pads with. `None` when the URL
+    /// names a host, whose address is only known where the request is sent.
+    pub(crate) fn sockaddr(&self) -> Option<[u8; 16]> {
+        let Host::Address(address) = &self.host else {
+            return None;
+        };
         let mut bytes = [0u8; 16];
         // `AF_INET` in the machine's own byte order: `sin_family`'s 16 bits.
         bytes[0..2].copy_from_slice(&2u16.to_ne_bytes());
         bytes[2..4].copy_from_slice(&self.port.to_be_bytes());
-        bytes[4..8].copy_from_slice(&self.address);
-        bytes
+        bytes[4..8].copy_from_slice(address);
+        Some(bytes)
+    }
+
+    /// The host name a resolver has to read, when the URL names one.
+    pub(crate) fn name(&self) -> Option<&str> {
+        match &self.host {
+            Host::Name(name) => Some(name),
+            Host::Address(_) => None,
+        }
+    }
+
+    /// The port the connection goes to.
+    pub(crate) fn port(&self) -> u16 {
+        self.port
     }
 
     /// What a failed request reports: the interpreter's `E080` sentence,
@@ -90,9 +136,10 @@ impl Endpoint {
     /// `Content-Length` label the runtime fills in.
     pub(crate) fn post_head(&self) -> String {
         format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ",
+            "POST {} HTTP/1.1\r\nHost: {}\r\n{}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: ",
             self.target,
-            self.host()
+            self.host(),
+            self.authorization()
         )
     }
 
@@ -142,14 +189,20 @@ fn read(url: &str, method: &str) -> Result<Endpoint, String> {
         Some(at) => (&rest[..at], &rest[at..]),
         None => (rest, ""),
     };
-    if authority.contains('@') {
-        return Err(unsupported(method, "a URL with a user name or a password"));
-    }
+    // The userinfo is everything before the last `@`. It travels as Basic
+    // authentication, so the `Host` header still names only the host.
+    let (authorization, authority) = match authority.rsplit_once('@') {
+        Some((userinfo, host)) if !userinfo.is_empty() => {
+            (Some(base64(userinfo)), host)
+        }
+        Some((_, host)) => (None, host),
+        None => (None, authority),
+    };
     let (host, port) = match authority.rfind(':') {
         Some(at) => (&authority[..at], Some(&authority[at + 1..])),
         None => (authority, None),
     };
-    let address = address(host, method)?;
+    let host = host_value(host, method)?;
     let port = match port {
         None | Some("") => HTTP_PORT,
         Some(digits) => digits.parse::<u16>().map_err(|_| {
@@ -171,37 +224,74 @@ fn read(url: &str, method: &str) -> Result<Endpoint, String> {
     };
     Ok(Endpoint {
         url: url.to_string(),
-        address,
+        host,
         port,
         target,
+        authorization,
     })
 }
 
-/// A dotted IPv4 address's four bytes, or `E177` for anything that would
-/// need a resolver.
-fn address(host: &str, method: &str) -> Result<[u8; 4], String> {
+/// `text` in base64, the encoding `Authorization: Basic` names. The whole
+/// userinfo is encoded as written, so `user:pass` becomes `dXNlcjpwYXNz`; a
+/// user name alone (no colon) is sent as itself.
+fn base64(text: &str) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let second = chunk.get(1).copied().unwrap_or(0);
+        let third = chunk.get(2).copied().unwrap_or(0);
+        let bits = (u32::from(chunk[0]) << 16) | (u32::from(second) << 8) | u32::from(third);
+        out.push(ALPHABET[(bits >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(bits >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(bits >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[bits as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// The host half of the URL: a dotted address's four bytes, or the name a
+/// resolver reads where the request is sent. An IPv6 address and an empty
+/// host are refused with `E177`, because neither can become a connection.
+fn host_value(host: &str, method: &str) -> Result<Host, String> {
+    if host.is_empty() {
+        return Err(unsupported(method, "a URL with no host"));
+    }
+    if host.starts_with('[') {
+        return Err(unsupported(
+            method,
+            "an IPv6 address (a compiled client sends over IPv4 only)",
+        ));
+    }
     let parts: Vec<&str> = host.split('.').collect();
     if parts.len() == 4 {
         let mut bytes = [0u8; 4];
+        let mut dotted = true;
         for (index, part) in parts.iter().enumerate() {
             match part.parse::<u8>() {
                 Ok(value) => bytes[index] = value,
-                // One part that is not a byte is an address a resolver
-                // would have to read, so the whole host is refused.
-                Err(_) => break,
-            }
-            if index == 3 {
-                return Ok(bytes);
+                // One part that is not a byte is a name a resolver reads, so
+                // the whole host goes to the resolver.
+                Err(_) => {
+                    dotted = false;
+                    break;
+                }
             }
         }
+        if dotted {
+            return Ok(Host::Address(bytes));
+        }
     }
-    Err(unsupported(
-        method,
-        &format!(
-            "the host \"{}\" (a compiled program has no DNS resolver, so the URL has to name a dotted IPv4 address such as 127.0.0.1)",
-            host
-        ),
-    ))
+    Ok(Host::Name(host.to_string()))
 }
 
 fn unsupported(method: &str, what: &str) -> String {
@@ -219,7 +309,8 @@ mod tests {
     #[test]
     fn a_dotted_address_and_its_target_are_read_out_of_the_url() {
         let endpoint = endpoint("http://127.0.0.1:8795/users/42?x=1");
-        assert_eq!(endpoint.address, [127, 0, 0, 1]);
+        let bytes = endpoint.sockaddr().expect("a dotted address is an address");
+        assert_eq!(&bytes[4..8], &[127, 0, 0, 1]);
         assert_eq!(endpoint.port, 8795);
         assert_eq!(endpoint.target, "/users/42?x=1");
     }
@@ -246,7 +337,9 @@ mod tests {
 
     #[test]
     fn the_sockaddr_is_the_family_the_port_and_the_address_in_network_order() {
-        let bytes = endpoint("http://127.0.0.1:8795/a").sockaddr();
+        let bytes = endpoint("http://127.0.0.1:8795/a")
+            .sockaddr()
+            .expect("a dotted address is an address");
         assert_eq!(&bytes[0..2], &[2, 0], "AF_INET in the machine's order");
         assert_eq!(&bytes[2..4], &(8795u16).to_be_bytes());
         assert_eq!(&bytes[4..8], &[127, 0, 0, 1]);
@@ -266,12 +359,28 @@ mod tests {
     }
 
     #[test]
-    fn a_dns_name_is_refused_with_e177() {
-        let refused = check("http://localhost:8795/a").expect_err("no resolver");
-        assert!(refused.starts_with("E177"), "{}", refused);
-        assert!(refused.contains("DNS resolver"), "{}", refused);
-        let bad = check("http://1.2.3.400/a").expect_err("not a dotted address");
-        assert!(bad.contains("DNS resolver"), "{}", bad);
+    fn a_host_name_is_kept_for_the_resolver_where_the_request_is_sent() {
+        let named = endpoint("http://localhost:8795/a");
+        assert_eq!(named.name(), Some("localhost"));
+        assert_eq!(named.port(), 8795);
+        assert_eq!(named.sockaddr(), None, "the address is not known yet");
+        assert_eq!(
+            named.request_text(),
+            "GET /a HTTP/1.1\r\nHost: localhost:8795\r\nConnection: close\r\n\r\n"
+        );
+        // Four parts that are not bytes are a name, not a refusal: the
+        // resolver decides whether the name exists.
+        assert_eq!(endpoint("http://1.2.3.400/a").name(), Some("1.2.3.400"));
+    }
+
+    #[test]
+    fn an_ipv6_address_and_a_url_without_a_host_are_refused_with_e177() {
+        let ipv6 = check("http://[::1]:8795/a").expect_err("IPv6 is not in the slice");
+        assert!(ipv6.starts_with("E177"), "{}", ipv6);
+        assert!(ipv6.contains("IPv6"), "{}", ipv6);
+        let empty = check("http:///a").expect_err("no host");
+        assert!(empty.starts_with("E177"), "{}", empty);
+        assert!(empty.contains("no host"), "{}", empty);
     }
 
     #[test]
@@ -298,7 +407,9 @@ mod tests {
 
     #[test]
     fn the_post_spelling_checks_the_same_url_and_names_post() {
-        let refused = check_post("http://localhost/a").expect_err("no resolver");
+        let named = check_post("http://localhost/a").expect("a host name is one endpoint");
+        assert_eq!(named.name(), Some("localhost"));
+        let refused = check_post("http://[::1]/a").expect_err("IPv6 is not in the slice");
         assert!(refused.starts_with("E177"), "{}", refused);
         assert!(refused.contains("an HTTP post"), "{}", refused);
         assert!(check_post("https://127.0.0.1/a")
@@ -310,6 +421,38 @@ mod tests {
                 .target,
             "/a?x=1"
         );
+    }
+
+    #[test]
+    fn a_user_name_and_password_become_basic_authorization() {
+        let authed = endpoint("http://user:pass@127.0.0.1:8795/a");
+        assert_eq!(
+            authed.request_text(),
+            "GET /a HTTP/1.1\r\nHost: 127.0.0.1:8795\r\nAuthorization: Basic dXNlcjpwYXNz\r\nConnection: close\r\n\r\n"
+        );
+        assert_eq!(
+            authed.post_head(),
+            "POST /a HTTP/1.1\r\nHost: 127.0.0.1:8795\r\nAuthorization: Basic dXNlcjpwYXNz\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "
+        );
+    }
+
+    #[test]
+    fn a_url_without_userinfo_sends_no_authorization_header() {
+        let plain = endpoint("http://127.0.0.1/a");
+        assert!(!plain.request_text().contains("Authorization"));
+        // An empty userinfo names no credentials at all.
+        let empty = endpoint("http://@127.0.0.1/a");
+        assert!(!empty.request_text().contains("Authorization"));
+        assert_eq!(empty.host(), "127.0.0.1");
+    }
+
+    #[test]
+    fn the_base64_token_is_the_standard_encoding() {
+        assert_eq!(base64(""), "");
+        assert_eq!(base64("a"), "YQ==");
+        assert_eq!(base64("ab"), "YWI=");
+        assert_eq!(base64("abc"), "YWJj");
+        assert_eq!(base64("user:pass"), "dXNlcjpwYXNz");
     }
 
     #[test]

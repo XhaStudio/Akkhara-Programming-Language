@@ -1,0 +1,10 @@
+# Run-time values in the remaining text builtins: the tag decides the rule.
+ys မှာ [[1, 2], "ab"] ဖြစ်၏။
+print(contains(ys[0], 2));
+print(contains(ys[1], "a"));
+print(join(ys[0], "-"));
+seps မှာ [",", 1] ဖြစ်၏။
+print(join(["a", "b"], seps[0]));
+print(join(split("a,b", seps[0]), "|"));
+print(len(enumerate(ys[0])));
+print(len(enumerate(ys[1])));

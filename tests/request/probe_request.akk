@@ -25,4 +25,18 @@ post ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
 post ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
 post ၏ အောင်မြင်မှု ကို ဖော်ပြပါ။
 
+# Text မ ဟုတ် body: `42` သည် စာသား `42` အဖြစ် ပို့သည် (byte ၂)။
+count သည် 6 * 7 ဖြစ်၏။
+counted သည် request.post("http://127.0.0.1:8795/submit", count) ဖြစ်၏။
+counted ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+counted ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
+
+# URL ထဲ user/pass: `Authorization: Basic` header အဖြစ် ပို့သည်။
+authed သည် request ၏ "http://user:pass@127.0.0.1:8795/auth" ဖြစ်၏။
+authed ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+authed ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
+
+auth_posted သည် request.post("http://user:pass@127.0.0.1:8795/auth", "x=1") ဖြစ်၏။
+auth_posted ၏ အကြောင်းအရာ ကို ဖော်ပြပါ။
+
 request ၏ "http://127.0.0.1:8796/none" ကို ဖော်ပြပါ။

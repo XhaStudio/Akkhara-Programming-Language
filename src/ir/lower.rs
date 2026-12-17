@@ -36,6 +36,9 @@ pub(crate) fn hir_with_units(main: &[Stmt], units: &[(&str, &[Stmt])]) -> HirPro
     for (name, _) in units {
         lower.script_libraries.insert((*name).to_string());
     }
+    // Step 8G-2: a receiver's class can arrive from a call or a parameter. The
+    // scan runs first so `p.twice()` is nameable while `p`'s body is lowered.
+    lower.class_flow = class_flow(units, main);
     let mut body = Vec::new();
     for (_, stmts) in units {
         body.extend(lower.stmts(stmts));
@@ -53,10 +56,496 @@ pub(crate) fn hir_with_units(main: &[Stmt], units: &[(&str, &[Stmt])]) -> HirPro
     HirProgram {
         main,
         functions: lower.functions,
+        var_fn: lower.var_fn,
         symbols,
         unresolved,
         script_libraries: lower.script_libraries.into_iter().collect(),
     }
+}
+
+/// The class each function answers and the class each call site passes, worked
+/// out from the syntax tree before any body is lowered (step 8G-2). A receiver
+/// whose class arrives through a call (`q = make()`) or a parameter
+/// (`fn twice_of(p)`) is then nameable, so `q.method(...)` compiles the way it
+/// does for a receiver a constructor here built.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct ClassFlow {
+    /// A named function whose every `return` answers one class.
+    result: std::collections::BTreeMap<String, String>,
+    /// A named function's parameter, by position, when every call site passes
+    /// an object of one class.
+    params: std::collections::BTreeMap<(String, usize), String>,
+}
+
+/// The names of the classes the program declares, in every unit and the
+/// top-level statements.
+fn class_names(units: &[(&str, &[Stmt])], main: &[Stmt]) -> std::collections::HashSet<String> {
+    fn collect(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::ClassDef { name, body, .. } => {
+                    out.insert(name.clone());
+                    collect(body, out);
+                }
+                Stmt::FuncDef { body, .. }
+                | Stmt::While { body, .. }
+                | Stmt::ForLoop { body, .. }
+                | Stmt::EngLoop { body }
+                | Stmt::EngLoopAssign { body, .. } => collect(body, out),
+                Stmt::If { branches } => {
+                    for branch in branches {
+                        collect(&branch.body, out);
+                    }
+                }
+                Stmt::EngFor {
+                    init, step, body, ..
+                } => {
+                    collect(std::slice::from_ref(init), out);
+                    collect(std::slice::from_ref(step), out);
+                    collect(body, out);
+                }
+                Stmt::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    collect(try_body, out);
+                    if let Some(body) = catch_body {
+                        collect(body, out);
+                    }
+                    if let Some(body) = finally_body {
+                        collect(body, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for (_, stmts) in units {
+        collect(stmts, &mut out);
+    }
+    collect(main, &mut out);
+    out
+}
+
+/// One walk of the syntax tree that records what each function returns and what
+/// each call site passes. `known` is the previous round's answer, so a class
+/// that travels through two calls settles after a round or two.
+struct ClassScan<'a> {
+    classes: &'a std::collections::HashSet<String>,
+    known: &'a ClassFlow,
+    locals: std::collections::HashMap<String, String>,
+    returns: std::collections::HashMap<String, Vec<Option<String>>>,
+    calls: Vec<(String, Vec<Option<String>>)>,
+    /// Names used as values, so a call through a value could reach them: their
+    /// entries are not trusted.
+    escaped: std::collections::HashSet<String>,
+    function: String,
+}
+
+impl<'a> ClassScan<'a> {
+    fn class_of(&self, value: &Expr) -> Option<String> {
+        match value {
+            Expr::NewObj(name, _, _) if self.classes.contains(name.as_str()) => {
+                Some(name.clone())
+            }
+            Expr::NewObj(name, _, _) => self.known.result.get(name.as_str()).cloned(),
+            Expr::Ident(name) => self.locals.get(name.as_str()).cloned(),
+            _ => None,
+        }
+    }
+
+    fn cond(&mut self, chain: &CondChain) {
+        self.atom(&chain.first);
+        for (_, atom) in &chain.rest {
+            self.atom(atom);
+        }
+    }
+
+    fn atom(&mut self, atom: &CondAtom) {
+        self.expr(&atom.lhs);
+        if let Some(rhs) = &atom.rhs {
+            self.expr(rhs);
+        }
+    }
+
+    fn expr(&mut self, value: &Expr) {
+        match value {
+            Expr::Binary(left, _, right, _) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            Expr::Compare(left, _, right, _) | Expr::Contains(left, right, _) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            Expr::Logical(left, _, right, _) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            Expr::Ternary(cond, then_value, else_value, _) => {
+                self.expr(cond);
+                self.expr(then_value);
+                self.expr(else_value);
+            }
+            Expr::Not(inner, _) | Expr::Neg(inner, _) => self.expr(inner),
+            Expr::ListLit(items) | Expr::TupleLit(items) | Expr::SetLit(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            Expr::DictLit(pairs) => {
+                for (key, item) in pairs {
+                    self.expr(key);
+                    self.expr(item);
+                }
+            }
+            Expr::Index(base, indices) => {
+                self.expr(base);
+                for index in indices {
+                    self.expr(index);
+                }
+            }
+            Expr::NewObj(name, args, _) => {
+                if !self.classes.contains(name.as_str()) {
+                    let classes: Vec<Option<String>> =
+                        args.iter().map(|arg| self.class_of(arg)).collect();
+                    self.calls.push((name.clone(), classes));
+                }
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            Expr::Lambda { params, body, .. } => self.function_body("<lambda>", params, body),
+            Expr::LibCall(_, _, args, _) => {
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            Expr::FieldAccess(object, _, _) => self.expr(object),
+            Expr::HttpGet(_, url, _) => self.expr(url),
+            Expr::Ident(name) => {
+                if !self.locals.contains_key(name.as_str()) {
+                    self.escaped.insert(name.to_string());
+                }
+            }
+            Expr::NumLit(_)
+            | Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::StrLit(_, _)
+            | Expr::BoolLit(_)
+            | Expr::NullLit
+            | Expr::LibFnRef(_, _, _) => {}
+        }
+    }
+
+    fn function_body(&mut self, name: &str, params: &[String], body: &[Stmt]) {
+        let saved_locals = std::mem::take(&mut self.locals);
+        let saved_function = std::mem::replace(&mut self.function, name.to_string());
+        for (position, param) in params.iter().enumerate() {
+            let class = self
+                .known
+                .params
+                .get(&(name.to_string(), position))
+                .cloned();
+            if let Some(class) = class {
+                self.locals.insert(param.clone(), class);
+            }
+        }
+        self.stmts(body);
+        self.locals = saved_locals;
+        self.function = saved_function;
+    }
+
+    fn set_local(&mut self, name: &str, class: Option<String>) {
+        match class {
+            Some(class) => {
+                self.locals.insert(name.to_string(), class);
+            }
+            None => {
+                self.locals.remove(name);
+            }
+        }
+    }
+
+    fn stmts(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::VarDecl { name, value, .. } | Stmt::EngDecl { name, value, .. } => {
+                    let class = self.class_of(value);
+                    self.expr(value);
+                    self.set_local(name.as_str(), class);
+                }
+                Stmt::EngAssign { name, value, .. } => {
+                    let class = self.class_of(value);
+                    self.expr(value);
+                    self.set_local(name.as_str(), class);
+                }
+                Stmt::FuncCallAssign {
+                    name,
+                    fn_name,
+                    args,
+                    ..
+                } => {
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                    let class = self.known.result.get(fn_name.as_str()).cloned();
+                    self.set_local(name, class);
+                }
+                Stmt::FuncDef { name, params, body, .. } => {
+                    self.function_body(name, params, body)
+                }
+                Stmt::EngReturn { value, .. } => {
+                    let class = value.as_ref().and_then(|value| self.class_of(value));
+                    if let Some(value) = value {
+                        self.expr(value);
+                    }
+                    if !self.function.is_empty() {
+                        self.returns
+                            .entry(self.function.clone())
+                            .or_default()
+                            .push(class);
+                    }
+                }
+                Stmt::If { branches } => {
+                    for branch in branches {
+                        if let Some(cond) = &branch.cond {
+                            self.cond(cond);
+                        }
+                        self.stmts(&branch.body);
+                    }
+                }
+                Stmt::While { cond, body, .. } => {
+                    self.cond(cond);
+                    self.stmts(body);
+                }
+                Stmt::ForLoop {
+                    var_name,
+                    source,
+                    body,
+                    ..
+                } => {
+                    self.set_local(var_name, None);
+                    match source {
+                        ForSource::Range {
+                            start, end, step, ..
+                        } => {
+                            if let Some(start) = start {
+                                self.expr(start);
+                            }
+                            self.expr(end);
+                            self.expr(step);
+                        }
+                        ForSource::RangeSigned { start, end, step } => {
+                            self.expr(start);
+                            self.expr(end);
+                            self.expr(step);
+                        }
+                        ForSource::Auto(iter) => self.expr(iter),
+                    }
+                    self.stmts(body);
+                }
+                Stmt::EngLoop { body } => self.stmts(body),
+                Stmt::EngLoopAssign { name, body, .. } => {
+                    self.set_local(name, None);
+                    self.stmts(body);
+                }
+                Stmt::EngFor {
+                    init, cond, step, body, ..
+                } => {
+                    self.stmts(std::slice::from_ref(init));
+                    self.cond(cond);
+                    self.stmts(std::slice::from_ref(step));
+                    self.stmts(body);
+                }
+                Stmt::Switch { subject, arms, .. } => {
+                    self.expr(subject);
+                    for arm in arms {
+                        if let Some(case) = &arm.case {
+                            self.expr(case);
+                        }
+                        self.stmts(&arm.body);
+                    }
+                }
+                Stmt::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    self.stmts(try_body);
+                    if let Some(body) = catch_body {
+                        self.stmts(body);
+                    }
+                    if let Some(body) = finally_body {
+                        self.stmts(body);
+                    }
+                }
+                Stmt::Destructure { names, value, .. } => {
+                    self.expr(value);
+                    for name in names {
+                        self.set_local(name, None);
+                    }
+                }
+                Stmt::MathAssign { target, amount, .. } => {
+                    if let Expr::Ident(name) = target {
+                        self.set_local(name.as_str(), None);
+                    }
+                    self.expr(amount);
+                }
+                Stmt::EngMathAssign { name, amount, .. } => {
+                    self.set_local(name.as_str(), None);
+                    self.expr(amount);
+                }
+                Stmt::IndexAssign { target, value, .. } => {
+                    self.expr(target);
+                    self.expr(value);
+                }
+                Stmt::Print { value, .. }
+                | Stmt::EngPrint { value, .. }
+                | Stmt::InputNoAssign { value, .. }
+                | Stmt::ExprStmt { value, .. }
+                | Stmt::Wait { amount: value, .. }
+                | Stmt::Raise { value, .. } => self.expr(value),
+                Stmt::InputAssign { name, value, .. } => {
+                    self.set_local(name, None);
+                    self.expr(value);
+                }
+                Stmt::EngInput { prompt, .. } => self.expr(prompt),
+                Stmt::EngInputAssign { name, prompt, .. } => {
+                    self.set_local(name, None);
+                    self.expr(prompt);
+                }
+                Stmt::RandomDecl { name, min, max, .. } => {
+                    self.set_local(name, None);
+                    self.expr(min);
+                    self.expr(max);
+                }
+                Stmt::LibCall { args, .. } => {
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                }
+                Stmt::LibCallAssign { name, args, .. } => {
+                    self.set_local(name, None);
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                }
+                Stmt::HttpSend {
+                    name, url, data, ..
+                } => {
+                    self.set_local(name, None);
+                    self.expr(url);
+                    self.expr(data);
+                }
+                Stmt::SelfFieldSet { value, .. } | Stmt::EngBreak { value: Some(value), .. } => {
+                    self.expr(value)
+                }
+                Stmt::EngExprCall { name, args, .. } => {
+                    let classes: Vec<Option<String>> =
+                        args.iter().map(|arg| self.class_of(arg)).collect();
+                    self.calls.push((name.clone(), classes));
+                    for arg in args {
+                        self.expr(arg);
+                    }
+                }
+                // A class's methods are lowered only when called, and their
+                // `return` answers the object the constructor built.
+                Stmt::ClassDef { .. }
+                | Stmt::FuncCall { .. }
+                | Stmt::FuncAlias { .. }
+                | Stmt::UseLibrary { .. }
+                | Stmt::Continue { .. }
+                | Stmt::EngBreak { value: None, .. } => {}
+            }
+        }
+    }
+
+    fn derive(&self) -> ClassFlow {
+        let mut result = std::collections::BTreeMap::new();
+        for (name, values) in &self.returns {
+            if self.escaped.contains(name) {
+                continue;
+            }
+            let mut found: Option<&String> = None;
+            let mut agree = !values.is_empty();
+            for value in values {
+                match value {
+                    Some(class) if found.is_none() => found = Some(class),
+                    Some(class) if found == Some(class) => {}
+                    _ => agree = false,
+                }
+            }
+            if agree {
+                if let Some(class) = found {
+                    result.insert(name.clone(), class.clone());
+                }
+            }
+        }
+        let mut by_param: std::collections::HashMap<(String, usize), Vec<Option<String>>> =
+            std::collections::HashMap::new();
+        for (callee, args) in &self.calls {
+            for (position, class) in args.iter().enumerate() {
+                by_param
+                    .entry((callee.clone(), position))
+                    .or_default()
+                    .push(class.clone());
+            }
+        }
+        let mut params = std::collections::BTreeMap::new();
+        for ((callee, position), values) in by_param {
+            if self.escaped.contains(&callee) {
+                continue;
+            }
+            let mut found: Option<&String> = None;
+            let mut agree = !values.is_empty();
+            for value in &values {
+                match value {
+                    Some(class) if found.is_none() => found = Some(class),
+                    Some(class) if found == Some(class) => {}
+                    _ => agree = false,
+                }
+            }
+            if agree {
+                if let Some(class) = found {
+                    params.insert((callee, position), class.clone());
+                }
+            }
+        }
+        ClassFlow { result, params }
+    }
+}
+
+/// Work out the classes a call answers and a parameter receives, with a few
+/// rounds so a class that travels through two calls settles.
+fn class_flow(units: &[(&str, &[Stmt])], main: &[Stmt]) -> ClassFlow {
+    let classes = class_names(units, main);
+    let mut flow = ClassFlow::default();
+    for _ in 0..4 {
+        let mut scan = ClassScan {
+            classes: &classes,
+            known: &flow,
+            locals: std::collections::HashMap::new(),
+            returns: std::collections::HashMap::new(),
+            calls: Vec::new(),
+            escaped: std::collections::HashSet::new(),
+            function: String::new(),
+        };
+        for (_, stmts) in units {
+            scan.stmts(stmts);
+        }
+        scan.stmts(main);
+        let next = scan.derive();
+        if next == flow {
+            return flow;
+        }
+        flow = next;
+    }
+    flow
 }
 
 struct Lower {
@@ -95,6 +584,13 @@ struct Lower {
     /// `p.method(...)` can name the method and check its argument count at
     /// build time. A binding with no entry holds something else.
     var_class: std::collections::HashMap<VarId, String>,
+    /// The routine each binding holds (`f = greet;`), so a call through the
+    /// value (`f(1)`) can fill the defaults that routine declares. A binding
+    /// with no entry may hold any routine, and its call passes every argument.
+    var_fn: std::collections::HashMap<VarId, usize>,
+    /// The classes a call answers and a parameter receives (see
+    /// [`class_flow`]), so a receiver from either is nameable.
+    class_flow: ClassFlow,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -117,6 +613,8 @@ impl Lower {
             builtin_fns: std::collections::HashSet::new(),
             pinned: std::collections::HashSet::new(),
             var_class: std::collections::HashMap::new(),
+            var_fn: std::collections::HashMap::new(),
+            class_flow: ClassFlow::default(),
         }
     }
 
@@ -193,11 +691,13 @@ impl Lower {
             Stmt::VarDecl { name, value, line } => {
                 let var = self.declare(name, SymbolKind::Var, *line, None);
                 self.note_class(var, value);
+                let value = self.expr(value);
+                self.note_fn(var, &value);
                 out.push(HirStmt::Store {
                     var,
                     ty: None,
                     op: None,
-                    value: self.expr(value),
+                    value,
                     line: *line,
                 });
             }
@@ -208,9 +708,20 @@ impl Lower {
                 line,
                 is_const,
             } => {
+                // A `pin` name that already exists is the interpreter's
+                // `E105`, raised where the declaration is written.
+                if *is_const && self.resolver.resolve(name).is_some() {
+                    out.push(HirStmt::PinRedeclare {
+                        message: crate::value::eng_pin_redeclare_err(name, *line),
+                        line: *line,
+                    });
+                    return;
+                }
                 let ty = Type::named(type_name);
                 let var = self.declare(name, SymbolKind::Var, *line, ty);
                 self.note_class(var, value);
+                let lowered = self.expr(value);
+                self.note_fn(var, &lowered);
                 // A `pin` binding stays immutable: a later write raises the
                 // interpreter's `E104` where it is written.
                 if *is_const {
@@ -220,7 +731,16 @@ impl Lower {
                     var,
                     ty,
                     op: None,
-                    value: self.expr(value),
+                    value: lowered,
+                    line: *line,
+                });
+                // The declaration's type rule is checked where the program
+                // runs: the value is stored first, then the check raises the
+                // interpreter's `E103` when its kind does not match.
+                out.push(HirStmt::DeclCheck {
+                    var,
+                    name: name.to_string(),
+                    type_name: type_name.clone(),
                     line: *line,
                 });
             }
@@ -303,12 +823,17 @@ impl Lower {
                         line: *line,
                     });
                 }
-                Expr::Index(base, indices) => {
-                    let target = self.expr(base);
-                    let indices = self.exprs(indices);
+                Expr::Index(base, indices) if !indices.is_empty() => {
+                    // `grid[row, column] += n` writes the cell `grid[row][column]`
+                    // through the same nested target a chained index uses.
+                    let (last, parents) = indices.split_last().expect("the guard checked it");
+                    let mut target = self.expr(base);
+                    for index in parents {
+                        target = HirExpr::Index(Box::new(target), vec![self.expr(index)]);
+                    }
                     out.push(HirStmt::SetIndexOp {
                         target,
-                        indices,
+                        indices: vec![self.expr(last)],
                         op: *op,
                         amount: self.expr(amount),
                         line: *line,
@@ -321,12 +846,16 @@ impl Lower {
                 value,
                 line,
             } => match target {
-                Expr::Index(base, indices) => {
-                    let target = self.expr(base);
-                    let indices = self.exprs(indices);
+                Expr::Index(base, indices) if !indices.is_empty() => {
+                    // `grid[row, column] = v` writes the cell `grid[row][column]`.
+                    let (last, parents) = indices.split_last().expect("the guard checked it");
+                    let mut target = self.expr(base);
+                    for index in parents {
+                        target = HirExpr::Index(Box::new(target), vec![self.expr(index)]);
+                    }
                     out.push(HirStmt::SetIndex {
                         target,
-                        indices,
+                        indices: vec![self.expr(last)],
                         value: self.expr(value),
                         line: *line,
                     });
@@ -337,11 +866,19 @@ impl Lower {
                 let mut lowered = Vec::with_capacity(branches.len());
                 for branch in branches {
                     let cond = branch.cond.as_ref().map(|chain| self.cond(chain));
+                    // The condition's own line: a `null` condition is the
+                    // value model's `E043` at run time, and its sentence names
+                    // the line (step 8H).
+                    let line = branch
+                        .cond
+                        .as_ref()
+                        .map(|chain| chain.first.line)
+                        .unwrap_or(0);
                     lowered.push(HirBranch {
                         cond,
                         negate: branch.negate,
                         body: self.stmts(&branch.body),
-                        line: 0,
+                        line,
                     });
                 }
                 out.push(HirStmt::If { branches: lowered });
@@ -451,6 +988,15 @@ impl Lower {
                 line,
             } => {
                 let var = self.declare(name, SymbolKind::Var, *line, None);
+                // The result may be an object the build can name (step 8G-2).
+                match self.class_flow.result.get(fn_name.as_str()).cloned() {
+                    Some(class) => {
+                        self.var_class.insert(var, class);
+                    }
+                    None => {
+                        self.var_class.remove(&var);
+                    }
+                }
                 out.push(HirStmt::Store {
                     var,
                     ty: None,
@@ -658,8 +1204,14 @@ impl Lower {
                 // same name is not this brand-new binding: `n = n + 1` with no
                 // `n` anywhere is a read of an unknown name, not of the slot
                 // being created.
-                let value = self.expr(value);
+                let source = value;
+                let value = self.expr(source);
                 let var = self.resolver.declare_or_resolve(name, *line);
+                // The binding holds whatever this value is: a routine it names
+                // keeps its defaults reachable through the call, and any other
+                // value clears that.
+                self.note_class(var, source);
+                self.note_fn(var, &value);
                 if self.pinned.contains(&var) {
                     // The value still runs for its side effects, then the write
                     // raises `E104` exactly where the interpreter does.
@@ -899,7 +1451,14 @@ impl Lower {
                     .collect(),
             ),
             Expr::Index(base, indices) => {
-                HirExpr::Index(Box::new(self.expr(base)), self.exprs(indices))
+                // `grid[row, column]` is the table form of `grid[row][column]`:
+                // every part after the first indexes the element before it, so
+                // it lowers to the same nested reads a chained index gives.
+                let mut node = self.expr(base);
+                for index in indices {
+                    node = HirExpr::Index(Box::new(node), vec![self.expr(index)]);
+                }
+                node
             }
             Expr::NewObj(name, args, _) => self.call_expr(name, args),
             Expr::Lambda {
@@ -1046,6 +1605,10 @@ impl Lower {
 
     fn atom(&mut self, atom: &CondAtom) -> HirExpr {
         let mut value = match (&atom.type_check, &atom.op) {
+            // `ကိန်း` is the broad number test, not one of the `Type` values.
+            (Some(type_name), _) if type_name == "ကိန်း" => {
+                HirExpr::IsNumber(Box::new(self.expr(&atom.lhs)))
+            }
             (Some(type_name), _) => match Type::named(type_name) {
                 Some(ty) => HirExpr::IsType {
                     value: Box::new(self.expr(&atom.lhs)),
@@ -1114,14 +1677,48 @@ impl Lower {
         }
     }
 
-    /// Remember the class a variable was built from, so a later `p.method(...)`
-    /// can name the method. A value that is not a constructor call clears it.
-    fn note_class(&mut self, var: VarId, value: &Expr) {
-        match value {
-            Expr::NewObj(class, _, _) if self.classes.contains_key(class) => {
-                self.var_class.insert(var, class.clone());
+    /// Remember the routine a binding holds, so a call through it can fill the
+    /// defaults that routine declares. A value that is not a function clears
+    /// it, and a binding of another function value keeps the routine it names.
+    fn note_fn(&mut self, var: VarId, value: &HirExpr) {
+        let held = match value {
+            HirExpr::Lambda(index) => Some(*index),
+            HirExpr::Var(other) => self.var_fn.get(other).copied(),
+            _ => None,
+        };
+        match held {
+            Some(index) => {
+                self.var_fn.insert(var, index);
             }
-            _ => {
+            None => {
+                self.var_fn.remove(&var);
+            }
+        }
+    }
+
+    /// The class a value answers, when this build knows it: a constructor
+    /// call, a binding that holds one, or a call to a function whose every
+    /// `return` answers one class.
+    fn expr_class(&mut self, value: &Expr) -> Option<String> {
+        match value {
+            Expr::NewObj(class, _, _) if self.classes.contains_key(class) => Some(class.clone()),
+            Expr::NewObj(name, _, _) => self.class_flow.result.get(name.as_str()).cloned(),
+            Expr::Ident(name) => self
+                .resolver
+                .resolve(name)
+                .and_then(|var| self.var_class.get(&var).cloned()),
+            _ => None,
+        }
+    }
+
+    /// Remember the class a variable holds, so a later `p.method(...)` can name
+    /// the method. A value of another class (or none) clears it.
+    fn note_class(&mut self, var: VarId, value: &Expr) {
+        match self.expr_class(value) {
+            Some(class) => {
+                self.var_class.insert(var, class);
+            }
+            None => {
                 self.var_class.remove(&var);
             }
         }
@@ -1206,6 +1803,20 @@ impl Lower {
         line: usize,
     ) -> usize {
         self.resolver.enter(params, line);
+        // A parameter whose every call site passes one class names that class,
+        // so `p.method(...)` inside the body compiles (step 8G-2).
+        for (position, param) in params.iter().enumerate() {
+            let class = self
+                .class_flow
+                .params
+                .get(&(name.to_string(), position))
+                .cloned();
+            if let Some(class) = class {
+                if let Some(var) = self.resolver.resolve(param) {
+                    self.var_class.insert(var, class);
+                }
+            }
+        }
         // A default is evaluated in the call's own frame, so it can read the
         // parameters before it (`fn f(a, b = a + 1)`). It is resolved after
         // the frame is entered for exactly that reason.
@@ -1329,6 +1940,11 @@ fn opaque(what: &str, line: usize) -> HirStmt {
 /// How a call fills the trailing parameters a default gives a function.
 #[derive(Debug, Clone)]
 struct DefaultInfo {
+    /// The function's index in `HirProgram.functions`, which a call through a
+    /// value knows from the binding it holds.
+    index: usize,
+    /// The function's own name, for a refusal message.
+    name: String,
     /// The parameters without a default: the fewest a call may supply. A call
     /// below that keeps its own count, so the analyzer refuses it.
     required: usize,
@@ -1339,10 +1955,21 @@ struct DefaultInfo {
     helpers: Vec<Option<String>>,
 }
 
-/// The name of the helper that computes `function`'s parameter `position`.
-/// `#` cannot appear in a name a program writes, so it cannot collide.
-fn default_helper_name(function: &str, position: usize) -> String {
-    format!("{}#default#{}", function, position)
+/// The defaults of every function, by name and by index.
+#[derive(Debug, Clone, Default)]
+struct Defaults {
+    /// By function name. A lambda is written `<lambda>` more than once, so only
+    /// a named function has an entry here -- a named call knows only the name.
+    by_name: std::collections::HashMap<String, DefaultInfo>,
+    /// By function index, which a call through a function value uses.
+    by_index: std::collections::HashMap<usize, DefaultInfo>,
+}
+
+/// The name of the helper that computes the parameter `position` of the
+/// function at `index`. `#` cannot appear in a name a program writes, so it
+/// cannot collide; the index keeps two lambdas' helpers apart.
+fn default_helper_name(function: &str, index: usize, position: usize) -> String {
+    format!("{}#default#{}#{}", function, index, position)
 }
 
 /// Lower every HIR function to basic blocks, top-level statements first.
@@ -1351,9 +1978,8 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
     // leaves one off computes it with a helper first, so the call itself
     // still passes every argument and the defaults run in the callee's own
     // frame, where they can read the parameters before them.
-    let mut defaults: std::collections::HashMap<String, DefaultInfo> =
-        std::collections::HashMap::new();
-    for function in &program.functions {
+    let mut defaults = Defaults::default();
+    for (index, function) in program.functions.iter().enumerate() {
         if function.constructor {
             continue;
         }
@@ -1363,30 +1989,46 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
             .filter(|param| param.default.is_none())
             .count();
         if required < function.params.len() {
-            defaults.insert(
-                function.name.clone(),
-                DefaultInfo {
-                    required,
-                    total: function.params.len(),
-                    helpers: (0..function.params.len())
-                        .map(|position| {
-                            function.params[position]
-                                .default
-                                .as_ref()
-                                .map(|_| default_helper_name(&function.name, position))
-                        })
-                        .collect(),
-                },
-            );
+            let info = DefaultInfo {
+                index,
+                name: function.name.clone(),
+                required,
+                total: function.params.len(),
+                helpers: (0..function.params.len())
+                    .map(|position| {
+                        function.params[position]
+                            .default
+                            .as_ref()
+                            .map(|_| default_helper_name(&function.name, index, position))
+                    })
+                    .collect(),
+            };
+            defaults.by_index.insert(index, info.clone());
+            if function.name != "<lambda>" {
+                defaults.by_name.insert(function.name.clone(), info);
+            }
         }
     }
+    let var_fn = &program.var_fn;
     let mut functions = Vec::with_capacity(program.functions.len() + 1);
     let mut needed = Vec::new();
-    let (main, more) = lower_fn(&program.main, true, &program.script_libraries, &defaults)?;
+    let (main, more) = lower_fn(
+        &program.main,
+        true,
+        &program.script_libraries,
+        &defaults,
+        var_fn,
+    )?;
     functions.push(main);
     needed.extend(more);
     for function in &program.functions {
-        let (lowered, more) = lower_fn(function, false, &program.script_libraries, &defaults)?;
+        let (lowered, more) = lower_fn(
+            function,
+            false,
+            &program.script_libraries,
+            &defaults,
+            var_fn,
+        )?;
         functions.push(lowered);
         needed.extend(more);
     }
@@ -1394,18 +2036,19 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
     // defaulted one, and its body returns the default. Only the helpers a
     // call actually needs are built, so an unused default costs nothing.
     let mut made = std::collections::HashSet::new();
-    while let Some((name, position)) = needed.pop() {
-        if !made.insert((name.clone(), position)) {
+    while let Some((index, position)) = needed.pop() {
+        if !made.insert((index, position)) {
             continue;
         }
-        let Some(function) = program.functions.iter().find(|f| f.name == name) else {
+        let Some(function) = program.functions.get(index) else {
             continue;
         };
         let Some(default) = function.params[position].default.clone() else {
             continue;
         };
+        let name = function.name.clone();
         let helper = HirFn {
-            name: default_helper_name(&name, position),
+            name: default_helper_name(&name, index, position),
             params: function.params[..position].to_vec(),
             body: vec![HirStmt::Return {
                 value: Some(default),
@@ -1415,7 +2058,7 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
             captures: function.captures.clone(),
             constructor: false,
         };
-        let (lowered, more) = lower_fn(&helper, false, &program.script_libraries, &defaults)?;
+        let (lowered, more) = lower_fn(&helper, false, &program.script_libraries, &defaults, var_fn)?;
         functions.push(lowered);
         needed.extend(more);
     }
@@ -1441,8 +2084,9 @@ fn lower_fn(
     function: &HirFn,
     is_main: bool,
     libraries: &[String],
-    defaults: &std::collections::HashMap<String, DefaultInfo>,
-) -> Result<(MirFn, Vec<(String, usize)>), String> {
+    defaults: &Defaults,
+    var_fn: &std::collections::HashMap<VarId, usize>,
+) -> Result<(MirFn, Vec<(usize, usize)>), String> {
     let mut builder = Builder::new();
     let mut ctx = Ctx {
         loops: Vec::new(),
@@ -1453,6 +2097,7 @@ fn lower_fn(
         finallys: Vec::new(),
         script_libraries: libraries.to_vec(),
         defaults: defaults.clone(),
+        var_fn: var_fn.clone(),
         needed: Vec::new(),
     };
     // A function body's last expression is its value: `fn(x) { x * x; }`
@@ -1499,6 +2144,32 @@ fn lower_fn(
     Ok((mir, ctx.needed))
 }
 
+/// Fill the trailing parameters a default gives a function. The helper for
+/// each one takes the arguments before it, so a default can read the
+/// parameters before it, and the call then passes every argument.
+fn fill_defaults(builder: &mut Builder, ctx: &mut Ctx, args: &mut Vec<Operand>, info: &DefaultInfo) {
+    if args.len() < info.required || args.len() >= info.total {
+        return;
+    }
+    for position in args.len()..info.total {
+        let Some(helper) = info.helpers[position].clone() else {
+            break;
+        };
+        if !ctx.needed.contains(&(info.index, position)) {
+            ctx.needed.push((info.index, position));
+        }
+        let dest = builder.temp();
+        builder.emit(MirInst::Call {
+            dest,
+            name: helper,
+            args: args.clone(),
+        });
+        let target = raise_target(builder, ctx);
+        builder.emit(MirInst::CheckError { target });
+        args.push(Operand::Temp(dest));
+    }
+}
+
 fn unsupported(line: usize, what: &str) -> String {
     format!("E176 လိုင်း {} တွင် {} ကို MIR ဖြင့် မထောက်ပံ့သေးပါ။", line, what)
 }
@@ -1534,10 +2205,13 @@ struct Ctx {
     script_libraries: Vec<String>,
     /// How a call fills the trailing parameters a default gives a function
     /// (see `mir`).
-    defaults: std::collections::HashMap<String, DefaultInfo>,
-    /// The default helpers this function's calls need, as `(function,
+    defaults: Defaults,
+    /// The routine each binding holds, so a call through one can fill that
+    /// routine's defaults (see `Lower::var_fn`).
+    var_fn: std::collections::HashMap<VarId, usize>,
+    /// The default helpers this function's calls need, as `(function index,
     /// parameter)`. `mir` builds each one after the program's own functions.
-    needed: Vec<(String, usize)>,
+    needed: Vec<(usize, usize)>,
 }
 
 /// Where a raise (or a call that may raise) goes when no try in this function
@@ -1739,10 +2413,28 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             ..
         } => {
             let value = operand(builder, ctx, value, *line)?;
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::StoreVar {
                 var: *var,
                 op: *op,
                 value,
+                line: *line,
+                target,
+            });
+        }
+        HirStmt::DeclCheck {
+            var,
+            name,
+            type_name,
+            line,
+        } => {
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::EngDeclCheck {
+                var: *var,
+                name: name.clone(),
+                type_name: type_name.clone(),
+                line: *line,
+                target,
             });
         }
         HirStmt::SetIndex {
@@ -1808,8 +2500,9 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 line: *line,
             });
         }
-        HirStmt::NewObject { var, class, .. } => {
+        HirStmt::NewObject { var, class, line } => {
             let dest = builder.temp();
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::NewObject {
                 dest,
                 class: class.clone(),
@@ -1818,6 +2511,8 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 var: *var,
                 op: None,
                 value: Operand::Temp(dest),
+                line: *line,
+                target,
             });
         }
         HirStmt::SetField {
@@ -1855,10 +2550,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                         } else {
                             (body, next)
                         };
+                        let target = raise_target(builder, ctx);
                         builder.terminate(Terminator::Branch {
                             cond,
                             then_block,
                             else_block,
+                            line: branch.line,
+                            target,
                         });
                         builder.switch(body);
                         stmts(builder, ctx, &branch.body)?;
@@ -1904,10 +2602,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                     target,
                 });
                 let next = builder.block();
+                let target = raise_target(builder, ctx);
                 builder.terminate(Terminator::Branch {
                     cond: Operand::Temp(matched),
                     then_block: bodies[index],
                     else_block: next,
+                    line: arm.line,
+                    target,
                 });
                 builder.switch(next);
             }
@@ -1949,10 +2650,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             } else {
                 (body_block, end)
             };
+            let target = raise_target(builder, ctx);
             builder.terminate(Terminator::Branch {
                 cond,
                 then_block,
                 else_block,
+                line: *line,
+                target,
             });
             builder.switch(body_block);
             ctx.loops.push((end, step_block, ctx.finallys.len()));
@@ -2007,10 +2711,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             line,
         } => {
             let start = operand(builder, ctx, start, *line)?;
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::StoreVar {
                 var: *var,
                 op: None,
                 value: start,
+                line: *line,
+                target,
             });
             // `interp` evaluates the bound and the step once, before the loop.
             let end = operand(builder, ctx, end, *line)?;
@@ -2036,6 +2743,8 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 cond: Operand::Temp(dest),
                 then_block: body_block,
                 else_block: exit,
+                line: *line,
+                target,
             });
             builder.switch(body_block);
             ctx.loops.push((exit, next, ctx.finallys.len()));
@@ -2045,10 +2754,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             ctx.loops.pop();
             builder.terminate(Terminator::Goto(next));
             builder.switch(next);
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::StoreVar {
                 var: *var,
                 op: Some(*op),
                 value: step,
+                line: *line,
+                target,
             });
             builder.terminate(Terminator::Goto(head));
             builder.switch(exit);
@@ -2095,6 +2807,8 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 cond: Operand::Temp(dest),
                 then_block: body_block,
                 else_block: exit,
+                line: *line,
+                target,
             });
             builder.switch(body_block);
             let item = builder.temp();
@@ -2104,10 +2818,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 indices: vec![Operand::Temp(index)],
                 line: *line,
             });
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::StoreVar {
                 var: *var,
                 op: None,
                 value: Operand::Temp(item),
+                line: *line,
+                target,
             });
             ctx.loops.push((exit, next, ctx.finallys.len()));
             ctx.breaks.push((exit, ctx.finallys.len(), None));
@@ -2145,10 +2862,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 if let Some(value) = value {
                     let value = operand(builder, ctx, value, *line)?;
                     if let Some(var) = value_var {
+                        let target = raise_target(builder, ctx);
                         builder.emit(MirInst::StoreVar {
                             var,
                             op: None,
                             value,
+                            line: *line,
+                            target,
                         });
                     }
                 }
@@ -2227,10 +2947,13 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                         dest,
                         identity: name.to_string(),
                     });
+                    let target = raise_target(builder, ctx);
                     builder.terminate(Terminator::Branch {
                         cond: Operand::Temp(dest),
                         then_block: catch_block,
                         else_block: no_match,
+                        line: 0,
+                        target,
                     });
                 }
             } else {
@@ -2287,6 +3010,17 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
         HirStmt::PinWrite { message, line } => {
             builder.emit(MirInst::Panic {
                 identity: "E104".to_string(),
+                message: message.clone(),
+            });
+            let target = raise_target(builder, ctx);
+            builder.terminate(Terminator::Goto(target));
+        }
+        // A `pin` declaration that redeclares an existing name: the sentence
+        // is already written and the runtime raises it as `E105`.
+        HirStmt::PinRedeclare { message, line } => {
+            let _ = line;
+            builder.emit(MirInst::Panic {
+                identity: "E105".to_string(),
                 message: message.clone(),
             });
             let target = raise_target(builder, ctx);
@@ -2385,10 +3119,13 @@ fn operand(
                 LogicalOp::And => (rhs_block, short_block, Const::Bool(false)),
                 LogicalOp::Or => (short_block, rhs_block, Const::Bool(true)),
             };
+            let target = raise_target(builder, ctx);
             builder.terminate(Terminator::Branch {
                 cond: lhs,
                 then_block,
                 else_block,
+                line,
+                target,
             });
             builder.switch(rhs_block);
             let rhs = operand(builder, ctx, right, line)?;
@@ -2501,26 +3238,8 @@ fn operand(
             // A call that leaves a default off computes it first, in order, so
             // one default can read an earlier one; the call then passes every
             // argument, exactly as the interpreter's frame does.
-            if let Some(info) = ctx.defaults.get(name).cloned() {
-                if args.len() >= info.required && args.len() < info.total {
-                    for position in args.len()..info.total {
-                        let Some(helper) = info.helpers[position].clone() else {
-                            break;
-                        };
-                        if !ctx.needed.contains(&(name.clone(), position)) {
-                            ctx.needed.push((name.clone(), position));
-                        }
-                        let dest = builder.temp();
-                        builder.emit(MirInst::Call {
-                            dest,
-                            name: helper,
-                            args: args.clone(),
-                        });
-                        let target = raise_target(builder, ctx);
-                        builder.emit(MirInst::CheckError { target });
-                        args.push(Operand::Temp(dest));
-                    }
-                }
+            if let Some(info) = ctx.defaults.by_name.get(name).cloned() {
+                fill_defaults(builder, ctx, &mut args, &info);
             }
             let dest = builder.temp();
             builder.emit(MirInst::Call {
@@ -2536,7 +3255,17 @@ fn operand(
         }
         HirExpr::CallValue(var, args) => {
             let callee = Operand::Var(*var);
-            let args = operands(builder, ctx, args, line)?;
+            let mut args = operands(builder, ctx, args, line)?;
+            // A binding whose routine this build knows (`f = greet;`) fills the
+            // defaults that routine declares, exactly like a named call.
+            let info = ctx
+                .var_fn
+                .get(var)
+                .and_then(|index| ctx.defaults.by_index.get(index))
+                .cloned();
+            if let Some(info) = info {
+                fill_defaults(builder, ctx, &mut args, &info);
+            }
             let dest = builder.temp();
             builder.emit(MirInst::CallValue { dest, callee, args });
             // A call through a value may raise exactly where a named one does.
@@ -2573,10 +3302,13 @@ fn operand(
             let then_block = builder.block();
             let else_block = builder.block();
             let end = builder.block();
+            let target = raise_target(builder, ctx);
             builder.terminate(Terminator::Branch {
                 cond,
                 then_block,
                 else_block,
+                line,
+                target,
             });
             builder.switch(then_block);
             let value = operand(builder, ctx, then_value, line)?;
@@ -2609,6 +3341,12 @@ fn operand(
                 value,
                 ty: *ty,
             });
+            Operand::Temp(dest)
+        }
+        HirExpr::IsNumber(value) => {
+            let value = operand(builder, ctx, value, line)?;
+            let dest = builder.temp();
+            builder.emit(MirInst::IsNumber { dest, value });
             Operand::Temp(dest)
         }
         HirExpr::ToStr(value) => {
