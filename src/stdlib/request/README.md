@@ -124,9 +124,11 @@ supports only part of what an interpreted run does:
 - a dotted IPv4 address, or a host name that the Windows runtime resolves
   where the request is sent (`gethostbyname`). A Linux program links no
   resolver, so a Linux build refuses a host name
-- the URL has to be a constant written where the call is, so the request
-  line and the address are built before the program runs; a URL computed
-  at run time is refused
+- the URL may be a constant (its request line and address are built before
+  the program runs) or a value computed at run time (`base + "/a"`), which
+  is parsed where the request is sent. A run-time `https://` URL fails with
+  `E080`/`E081`; a run-time URL with a bad scheme raises `E079`; a run-time
+  host name needs the Windows resolver (on Linux it fails with `E080`)
 - a URL that names `user:pass@` sends the credentials as
   `Authorization: Basic ...`, for a GET and a POST alike
 - A GET is written `<var> သည် request ၏ "http://127.0.0.1/a" ဖြစ်၏။` or

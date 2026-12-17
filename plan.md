@@ -134,8 +134,10 @@
 | 8I-1 | `request`: DNS အမည်ကို run time တွင် (Windows `gethostbyname`) | အလယ် | **ပြီး** |
 | 8I-2 | `request.post` ၏ text မ ဟုတ် body (`str(body)`) | သေး | **ပြီး** |
 | 8I-3 | `request` ၏ URL ထဲ user/pass (`Authorization: Basic`) | သေး | **ပြီး** |
-| 8I | `request`: `https` (TLS)၊ run-time URL | အလွန်ကြီး | မလုပ် |
-| 8J | `server`: run-time route နှင့် ဒုတိယ window | ကြီး | မလုပ် |
+| 8I-4 | `request` ၏ run time တွင် တွက်သော URL | ကြီး | **ပြီး** |
+| 8I | `request`: `https` (TLS) | အလွန်ကြီး | မလုပ် |
+| 8J-1 | `server`: run-time route path (route table ကို run time တွင် ဆောက်) | ကြီး | **ပြီး** |
+| 8J-2 | `App`: ဒုတိယ window | ကြီး | မလုပ် |
 | 8K | `App`: `table`၊ `image`၊ `canvas`၊ `choice`၊ `listbox`၊ `items`၊ `cell`၊ `number`၊ `color`၊ `font`၊ `on_key`၊ `every`၊ `dialog` | အလွန်ကြီး | မလုပ် |
 | 8L | Linux လမ်းကြောင်းကို တကယ် run စစ်ခြင်း | အလယ် | မလုပ် |
 
@@ -287,11 +289,49 @@
 - မှတ်ချက်: userinfo ကို percent-decode မ လုပ်။ `https`၊ run-time URL က
   `E177` ဆဲ။
 
-### 8J — `server`
+#### 8I-4 — run time တွင် တွက်သော URL (ပြီး)
 
-- run-time path ဖြင့် route မှတ်ခြင်း (route table ကို run time တွင် ဆောက်);
-  ဒုတိယ window ကို `App` တွင် ခွင့်ပြု။
-- စစ်: `nativecheck.py`။
+- လုပ်: `runtime/http_url.rs` အသစ် — `rt_http_url_get`/`rt_http_url_post` က
+  URL ကို request ပို့သည့်နေရာတွင် ခွဲ (`http://`၊ `#`၊ `/`/`?`၊ `@`၊ `:`၊
+  port၊ ဂဏန်း IPv4 / host name)၊ base64 token နှင့် request text ကို
+  `rt_sb_*`/`rt_concat_str` ဖြင့် ဆောက်သည်။ `MirInst::HttpGet.url` ကို
+  `Operand` ဖြစ်စေ; analyzer/gen က Const(Str) မဟုတ်သော URL ကို `Str`/
+  `Dynamic` သာ လက်ခံ။
+- စစ်: `request_dynamic_ok.akk` (build); `probe_dynamic.akk` (GET/POST/query/
+  auth); `requestcheck.py` တွင် run-time `ftp://` → `E079` (URL quote) နှင့်
+  run-time `https://` → `E080`။
+- မှတ်ချက်: run-time `https://` က `E080`/`E081` (constant က `E177`); Linux
+  runtime တွင် resolver မ ရှိ၍ run-time host name က `E080`။ `Dynamic` URL
+  က text မ ဟုတ်လျှင် run time `E079`; static int စသည် build-time `E177`။
+
+#### 8J-1 — run-time route path (ပြီး)
+
+- လုပ်: route table ကို `.data` arena (count ၁ + route တစ်ခုလျှင် ၅ လုံး၊
+  `MAX_ROUTES = 256`) အဖြစ် သတ်မှတ်၍ registration statement တိုင်း
+  `rt_route_add` (`runtime/route_add.rs`) ကို ခေါ်သည် — path သည် စာသား
+  ဟုတ်မဟုတ်၊ `/` ဖြင့် စမစ၊ `:name` အလွတ်/ထပ်နေမနေ၊ (method, shape)
+  ထပ်နေမနေ၊ capacity ကို registration run သည့်အခါ interpreter ၏ `E130`
+  စာကြောင်းများဖြင့် စစ်သည်။ Literal path ကို `routes::collect` က build time
+  တွင် ဆဲ စစ်သည်။ Handler အမည်က literal ဖြစ်ရမည် (မ ဟုတ်လျှင် `E177`);
+  `routes::handlers` က handler အားလုံးကို first-seen order ဖြင့် ပေးသည်
+  (analyzer ၏ `request_params` နှင့် dispatch အတွက်)။
+- `native_match`/`native_dispatch` (`dispatch.rs`) သည် run-time table ပေါ်တွင်
+  literal route → pattern route အစဉ်အတိုင်း ရှာ၍ table entry ၏ handler
+  အမည်ကို compiled function နှင့် ချိတ်သည်။ `Allow` buffer ကို
+  `MAX_ROUTES + 2` slot ချဲ့သည်။
+- စစ်: `server_dynamic_route_ok.akk` (build); `probe_dynamic.akk` (5 request);
+  `nativecheck.py` တွင် run-time bad path / duplicate / non-text → exit 1 +
+  `E130`; `routes::table_check` unit test ၇ ခု။
+- မှတ်ချက်: run-time table သည် route ၂၅၆ ခုအထိ; path ကို percent-decode
+  မ လုပ် (interpreter အတိုင်း)။ `Allow` ၏ pattern စစ်ချက်တွင် `:` byte ကို
+  ယခင် interned descriptor ဖြင့် ပေးခဲ့သဖြင့် pattern မ မှန်ခဲ့သည်ကို raw
+  blob ဖြင့် ပြင်သည်။
+
+### 8J-2 — `App` ဒုတိယ window
+
+- `App` တွင် window တစ်ခုထက်ပို ခွင့်ပြု (လက်ရှိ single-window ငြင်းချက်ကို
+  ဖယ်၍ handle တစ်ခုစီ၏ hwnd ကို သုံး)။
+- စစ်: `tests/app/appcheck.py` တွင် probe အသစ်။
 
 ### 8K — `App` widget များ
 

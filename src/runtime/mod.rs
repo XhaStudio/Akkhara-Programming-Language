@@ -19,6 +19,7 @@ pub(crate) mod file;
 pub(crate) mod float;
 pub(crate) mod heap;
 pub(crate) mod http;
+pub(crate) mod http_url;
 pub(crate) mod input;
 pub(crate) mod json;
 pub(crate) mod json_parse;
@@ -31,6 +32,7 @@ pub(crate) mod random;
 pub(crate) mod rem;
 pub(crate) mod request;
 pub(crate) mod request_client;
+pub(crate) mod route_add;
 pub(crate) mod serve;
 pub(crate) mod server;
 pub(crate) mod strconv;
@@ -143,6 +145,7 @@ pub(crate) fn emit(
     http::emit(code, data);
     request::emit(code, data);
     request_client::emit(code, data);
+    http_url::emit(code, data);
     object::emit(code, data);
     server::emit(code, data);
     // The window a compiled `App` program opens, its controls and the loop

@@ -562,7 +562,7 @@ fn inst_text(inst: &MirInst) -> String {
             format!("t{} = new {}", dest, class)
         }
         MirInst::HttpGet { dest, lib, url, .. } => {
-            format!("t{} = {} get {:?}", dest, lib, url)
+            format!("t{} = {} get {}", dest, lib, url)
         }
         MirInst::List { dest, items } => format!("t{} = [{}]", dest, operands(items)),
         MirInst::Tuple { dest, items } => format!("t{} = ({})", dest, operands(items)),

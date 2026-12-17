@@ -3362,20 +3362,14 @@ fn operand(
             ))
         }
         HirExpr::HttpGet { lib, url } => {
-            // The request line and the socket address are built before the
-            // program runs, so the URL has to be the text written where the
-            // call is -- the same rule `json.parse` has for its text.
-            let HirExpr::Str(text) = url.as_ref() else {
-                return Err(unsupported(
-                    line,
-                    "an HTTP URL known only at run time (the request line and the address are built before the program runs)",
-                ));
-            };
+            // A URL written as a constant is read here; any other value is
+            // read where the request is sent (`rt_http_url_get`).
+            let value = operand(builder, ctx, url, line)?;
             let dest = builder.temp();
             builder.emit(MirInst::HttpGet {
                 dest,
                 lib: lib.clone(),
-                url: text.clone(),
+                url: value,
                 line,
             });
             // A request nothing answers is the interpreter's `E080`, so the

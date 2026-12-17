@@ -2602,3 +2602,117 @@ argument အားလုံး ပေးရသည် (ဆဲ ငြင်းသ�
 **ကန့်သတ်ချက်:** userinfo ကို URL တွင် ရေးထားသည့်အတိုင်း encode သည် —
 percent-decode မ လုပ်ပါ (`user%3Aname` ကို ထိုစာသားအတိုင်း ပို့)။ `https`
 နှင့် run-time URL က `E177` ဆဲ။
+
+### check — 8I-4: run time တွင် တွက်သော URL
+
+**စစ်မည့်အချက်**
+
+1. `run သည် "http://127.0.0.1:8795" + "/hello" ဖြစ်၏။` ကဲ့သို့ variable
+   URL ကို `request ၏ run` နှင့် `request.get(run)` နှစ်မျိုးလုံး build အောင်;
+   run တွင် `200`၊ body နှင့် `True`။
+2. Run-time POST: `request.post(base + "/submit", "a=1&b=...")` → `201`၊
+   `created 24 application/x-www-form-urlencoded` (body ၂၄ byte ကဲ့သို့)။
+3. Run-time URL တွင် user/pass၊ query နှင့် port မပါ URL → header/port က
+   compile-time လမ်းကြောင်းနှင့် တူ။
+4. Run-time URL မ မှန်လျှင် (`"ftp" + "://x"`) run time `E079`; run-time
+   `https://` နှင့် မ ချိတ်နိုင်သော port/host သည် run time `E080`/`E081`။
+5. Constant URL လမ်းကြောင်း မ ပြောင်း (`https://` literal → `E177`);
+   `request.get(5)` ကဲ့သို့ text မ ဟုတ်သော URL → `E177`။
+6. `cargo build --bin akk`၊ `cargo test --bin akk backend::request_url`၊
+   `cargo test --test native the_server_library_builds_a_serving_program`၊
+   `python tests/request/requestcheck.py` အောင်။
+
+**ပြင်ဆင်ချက်**
+
+- `runtime/http_url.rs` အသစ်: `rt_http_url_get`/`rt_http_url_post` — URL ကို
+  run time တွင် ခွဲ (`http://`၊ `#`၊ `/`/`?`၊ `@`၊ `:`၊ port၊ ဂဏန်း IPv4
+  သို့မဟုတ် host name)၊ `Authorization: Basic` token ကို run time တွင် base64၊
+  request text နှင့် `E079`/`E080`/`E081` စာသားကို string builder ဖြင့်
+  တည်ဆောက်။
+- `ir/mir.rs`, `ir/lower.rs`, `ir/dump.rs`: `HttpGet.url` ကို `Operand` ဖြစ်
+  စေ; URL ကို မည့်သည့် expression မဆို ခွင့်ပြု။
+- `backend/x86_64/mod.rs`: `HttpGet` နှင့် `request.get`/`post` ၏ URL ကို
+  Const(Str) မဟုတ်လျှင် `Str`/`Dynamic` သာ လက်ခံ (အခြား kind → `E177`)။
+- `backend/x86_64/gen.rs`: Const(Str) မဟုတ်သော URL ကို runtime helper သို့။
+- Fixture: `request_dynamic_refused.akk` → `request_dynamic_ok.akk` (build);
+  `probe_request.akk` နှင့် `probe_dynamic.akk` တွင် case။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 245/0 | ၅၃.၂ စက္ကန့်; `http_url` sentence unit test အသစ် ၁ |
+| `cargo test --test build` | 42/0 | ၇၃.၄ စက္ကန့် |
+| `cargo test --test parity` | 3/0 | ၈၈.၅ စက္ကန့် |
+| `cargo test --test native the_server_library_builds_a_serving_program` | 1/0 | ၂၃.၉ စက္ကန့်; `request_dynamic_ok` ပါ |
+| `python tests/request/requestcheck.py` | အောင် | ၁၄ လိုင်း + run-time URL ၁၀ လိုင်း; `E079` quote၊ `E080` |
+
+**ရလဒ်**
+
+- Run-time URL ဖြင့် GET (`request ၏ url` နှင့် `request.get(base + …)` နှစ်မျိုးလုံး) က
+  `200`၊ body နှင့် `True` ရသည်; run-time POST က `201`၊
+  `created 24 application/x-www-form-urlencoded` ရသည်။
+- Run-time URL ထဲ user/pass က `Authorization: Basic dXNlcjpwYXNz` အဖြစ်
+  GET/POST နှစ်ခုလုံးတွင် ပို့သည်။
+- Raw socket ဖြင့် စစ်ထားသည့် request bytes:
+  `GET /hello HTTP/1.1\r\nHost: 127.0.0.1:8797\r\nConnection: close\r\n\r\n`,
+  `POST /auth HTTP/1.1\r\nHost: 127.0.0.1:8797\r\nAuthorization: Basic …\r\nContent-Type: …\r\nContent-Length: 3\r\nConnection: close\r\n\r\nx=1`။
+- Run-time URL `ftp://127.0.0.1:8795/a` က `E079` (URL quote ပါ); run-time
+  `https://…` က `E080`; dynamic တန်ဖိုးက text မ ဟုတ်လျှင် `E079`
+  "စာသား မဟုတ်ပါ"။
+- `request_dynamic_ok.akk` build အောင်; `https://` constant က `E177` ဆဲ။
+
+**ကန့်သတ်ချက် (ရိုးသားစွာ):** Linux ကို run မ စစ်နိုင်ပါ — Linux runtime တွင်
+resolver မ ရှိသဖြင့် run-time host name က `E080` ဖြင့် ကျရှုံးမည် (ကုဒ်ထဲတွင်သာ)။
+userinfo ကို percent-decode မ လုပ်ပါ။
+
+## 8J-1 — run-time route path
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --bin akk` — `routes::table_check`:
+   - run-time path (variable) ကို static `Route` မှတ်မ ထည့်; handler ကို `handlers()` ပါ။
+   - run-time handler → build-time `E177` "computed at run time"။
+   - literal path ၏ `E130` စာကြောင်းများ မပြောင်း။
+3. `cargo test --test native the_server_library_builds_a_serving_program` —
+   `server_routes_ok` (literal routes, no serve) အောင်;
+   `server_dynamic_route_ok.akk` (run-time path ဖြင့် register) build အောင်။
+4. `python tests/server/nativecheck.py` — probe နှစ်ခု (literal routes) ၄၂ စစ်
+   အားလုံး အောင် + run-time route probe အသစ်:
+   - `base = "/dyn"`: `GET base + "/hello"` → 200 "မင်္ဂလာပါ";
+     `GET base + "/users/:id"` → 200 "အသုံးပြုသူ 42"; `POST base + "/only"` →
+     201 echo; `GET /dyn/only` → 405 `Allow: POST`; `GET /nope` → 404။
+   - run-time bad path (`"/"` မ ပါ) → exit 1, stderr တွင် `E130` နှင့်
+     `လမ်းကြောင်း လမ်းကြောင်း "..." သည် "/" ဖြင့် စရပါမည်။`
+   - run-time duplicate (method+shape တူ) → exit 1, stderr တွင် `E130` နှင့်
+     `နှစ်ခါ မှတ်ထားပါသည် (...)`။
+   - run-time non-text path (dynamic int) → exit 1, stderr တွင် `E130` နှင့်
+     `စာသား မဟုတ်ပါ။`
+5. `cargo test --test parity` နှင့် `--test build` — မပျက်။
+
+**ရလဒ်**
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 246/0 | ၆၄.၉ စက္ကန့်; `routes::table_check` ၇ ခု |
+| `cargo test --test native the_server_library_builds_a_serving_program` | 1/0 | ၂၄.၃ စက္ကန့်; `server_dynamic_route_ok` ပါ |
+| `cargo test --test build` | 42/0 | ၆၀.၇ စက္ကန့် |
+| `cargo test --test parity` | 3/0 | ၇၄.၉ စက္ကန့် |
+| `python tests/server/nativecheck.py` | အောင် | 47 request (21 shapes × 2 + 5 run-time route); `E130` ၃ မျိုး exit 1 |
+
+**ရလဒ်**
+
+- Run-time path (`base = "/dyn"`; `base + "/hello"`, `base + "/users/:id"`,
+  `POST base + "/only"`) ကို register လုပ်၍ serve လုပ်သည် — GET/POST/param/
+  405 `Allow: POST`/404 အားလုံး မှန်။ Literal route ၄၂ စစ်လည်း မ ပျက်။
+- Run-time bad path (`"dyn"`), duplicate (`GET /d/a` နှစ်ခါ), non-text (dynamic
+  int) သည် build အောင်၍ run တွင် exit 1 နှင့် `E130` စာကြောင်း မှန်စွာ
+  ရေးသည်။
+- `Allow` ၏ pattern စစ်ချက်တွင် colon byte ကို interned descriptor (အလျား
+  ဘိုက်) ဖြင့် ပေးခဲ့သော အမှားကို raw blob ဖြင့် ပြင်ပြီး literal probe ၄၂ စစ်
+  အားလုံး အောင်။
+
+**ကန့်သတ်ချက်:** `cargo test --test native` အပြည့်ကို မ run ပါ (server test
+တစ်ခုသာ); 8J-2 ဒုတိယ window မ လုပ်ရသေး။
+

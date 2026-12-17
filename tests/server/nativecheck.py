@@ -57,6 +57,37 @@ PROBES = [
     ("probe_native_eng", "probe_native_eng.akk", 8794, "english"),
 ]
 
+# The run-time route table probe (step 8J-1): its paths are built while the
+# program runs, so it has its own requests and its own port.
+DYNAMIC_PORT = 8797
+DYNAMIC_SCRIPT = "probe_dynamic.akk"
+# Programs whose computed registration is refused when it runs: the build
+# succeeds, and the running program prints the interpreter's `E130` sentence.
+DYNAMIC_REFUSED = [
+    (
+        "bad_path",
+        "ဆာဗာ ကို သုံးပါ။\n\nfn hello(req) {\n    return \"ok\";\n}\n\n"
+        "base သည် \"\" ဖြစ်၏။\np သည် base + \"dyn\" ဖြစ်၏။\n"
+        "ဆာဗာ ၏ ရယူ(p, \"hello\") ကို လုပ်ပါ။\n",
+        ["E130", "လမ်းကြောင်း လမ်းကြောင်း \"dyn\" သည် \"/\" ဖြင့် စရပါမည်။"],
+    ),
+    (
+        "duplicate",
+        "ဆာဗာ ကို သုံးပါ။\n\nfn hello(req) {\n    return \"ok\";\n}\n\n"
+        "base သည် \"/d\" ဖြစ်၏။\n"
+        "ဆာဗာ ၏ ရယူ(base + \"/a\", \"hello\") ကို လုပ်ပါ။\n"
+        "ဆာဗာ ၏ ရယူ(base + \"/a\", \"hello\") ကို လုပ်ပါ။\n",
+        ["E130", "GET /d/a လမ်းကြောင်းကို နှစ်ခါ မှတ်ထားပါသည် (/d/a)။"],
+    ),
+    (
+        "non_text",
+        "ဆာဗာ ကို သုံးပါ။\n\nfn hello(req) {\n    return \"ok\";\n}\n\n"
+        "values သည် [1, \"/x\"] ဖြစ်၏။\np သည် values[0] ဖြစ်၏။\n"
+        "ဆာဗာ ၏ ရယူ(p, \"hello\") ကို လုပ်ပါ။\n",
+        ["E130", "စာသား မဟုတ်ပါ။"],
+    ),
+]
+
 
 def akk_binary():
     named = os.environ.get("AKK")
@@ -260,6 +291,88 @@ def check_logs(probe, failures):
             failures.append("%s: log lacks %r" % (probe.label, want))
 
 
+def run_dynamic(binary, failures):
+    """The run-time route probe (step 8J-1). Returns how many requests were checked."""
+    probe = Probe(binary, "probe_dynamic", DYNAMIC_SCRIPT, DYNAMIC_PORT)
+    checked = 0
+    try:
+        if not probe.wait_until_listening():
+            failures.append("probe_dynamic: the server never reported that it was listening")
+            return checked
+        default_type = "text/plain; charset=utf-8"
+        shapes = [
+            dict(name="dynamic_hello", method="GET", target="/dyn/hello",
+                 status=200, ctype=default_type, text="မင်္ဂလာပါ"),
+            dict(name="dynamic_user", method="GET", target="/dyn/users/42",
+                 status=200, ctype=default_type, text="အသုံးပြုသူ 42"),
+            dict(name="dynamic_post", method="POST", target="/dyn/only", body="ping",
+                 status=200, ctype=default_type, text="echo: ping"),
+            dict(name="dynamic_405", method="GET", target="/dyn/only",
+                 status=405, ctype=default_type, allow=["POST"],
+                 prefix="method not allowed: GET /dyn/only (allowed: ",
+                 contains=["POST"]),
+            dict(name="dynamic_404", method="GET", target="/nope",
+                 status=404, ctype=default_type, text="no route: GET /nope"),
+        ]
+        for shape in shapes:
+            try:
+                status, headers, body = send(DYNAMIC_PORT, shape)
+            except (OSError, http.client.HTTPException) as error:
+                failures.append(
+                    "probe_dynamic: %s (%s %s) -- no response: %s"
+                    % (shape["name"], shape["method"], shape["target"], error)
+                )
+                continue
+            checked += 1
+            check_shape(shape, status, headers, body, failures, "probe_dynamic")
+    finally:
+        probe.stop()
+    return checked
+
+
+def check_dynamic_refused(binary, failures):
+    """A computed registration that breaks a rule fails when the program runs."""
+    for name, source, sentences in DYNAMIC_REFUSED:
+        directory = tempfile.mkdtemp(prefix="akk-nativecheck-refuse-%s-" % name)
+        try:
+            path = os.path.join(directory, name + ".akk")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(source)
+            built = subprocess.run(
+                [binary, "build", path], cwd=directory, capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+            )
+            if built.returncode != 0:
+                failures.append(
+                    "%s: `akk build` refused a run-time registration: %s"
+                    % (name, (built.stderr or built.stdout).strip())
+                )
+                continue
+            executable = os.path.splitext(path)[0]
+            if os.path.exists(executable + ".exe"):
+                executable += ".exe"
+            if not os.path.exists(executable):
+                failures.append("%s: the build wrote no executable" % name)
+                continue
+            ran = subprocess.run(
+                [executable], cwd=directory, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=20,
+            )
+            if ran.returncode != 1:
+                failures.append(
+                    "%s: exit %d, expected 1 (stderr: %r)"
+                    % (name, ran.returncode, ran.stderr)
+                )
+                continue
+            for sentence in sentences:
+                if sentence not in ran.stderr:
+                    failures.append(
+                        "%s: stderr lacks %r, got %r" % (name, sentence, ran.stderr)
+                    )
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
 def run():
     binary = akk_binary()
     busy = [port for _, _, port, _ in PROBES if not port_is_free(port)]
@@ -272,6 +385,7 @@ def run():
     failures = []
     results = {}
     probes = []
+    dynamic_requests = 0
     try:
         for label, script, port, shown in PROBES:
             probe = Probe(binary, label, script, port)
@@ -326,6 +440,10 @@ def run():
                         "%s -- body differs: မြန်မာ %r, english %r"
                         % (name, a["body"], b["body"])
                     )
+
+        # The run-time route table (step 8J-1) and its refusals.
+        dynamic_requests = run_dynamic(binary, failures)
+        check_dynamic_refused(binary, failures)
     finally:
         for probe in probes:
             probe.stop()
@@ -337,8 +455,8 @@ def run():
             print("  - " + failure)
         return 1
     print(
-        "nativecheck: %d requests (%d shapes x %d compiled spellings), every check passed"
-        % (requests, len(SHAPES), len(PROBES))
+        "nativecheck: %d requests (%d shapes x %d compiled spellings + %d run-time route), every check passed"
+        % (requests + dynamic_requests, len(SHAPES), len(PROBES), dynamic_requests)
     )
     return 0
 

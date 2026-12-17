@@ -20,6 +20,12 @@ host name is resolved where the request is sent, on the platform whose
 runtime links a resolver (Windows). Another platform must refuse the name
 at build time with `E177`.
 
+`probe_dynamic.akk` computes every URL at run time (`base + "/hello"`): a
+GET through `request ၏ url` and `request.get(...)`, a query target, a POST
+and a URL with `user:pass@`. Two small programs check the run-time failures:
+a URL whose scheme is not http/https stops with `E079` and quotes the URL,
+and a run-time `https://` URL stops with `E080` (no TLS stack is linked).
+
 Not part of `cargo test`: it needs a real server and a free port:
 
     cargo build
@@ -51,6 +57,7 @@ PORT = 8795
 CLOSED_PORT = 8796
 SCRIPT = "probe_request.akk"
 DNS_SCRIPT = "probe_dns.akk"
+DYNAMIC_SCRIPT = "probe_dynamic.akk"
 
 GREETING = "မင်္ဂလာပါ"
 NOT_FOUND = "မရှိပါ"
@@ -79,6 +86,20 @@ EXPECTED = [
 ]
 # The same answers, read through a host name instead of a dotted address.
 DNS_EXPECTED = ["200", GREETING, "True", "201", CREATED, "True"]
+# A URL computed at run time (`probe_dynamic.akk`): GET via `request ၏ url`
+# and `request.get`, a query target, a POST, and a URL with `user:pass@`.
+DYNAMIC_EXPECTED = [
+    "200",
+    GREETING,
+    "True",
+    GREETING,
+    "404",
+    NOT_FOUND,
+    "201",
+    CREATED,
+    "200",
+    AUTHED,
+]
 
 # The POST's failure path is checked with its own program: the first failing
 # GET above stops the run before a second request could be made.
@@ -86,6 +107,23 @@ FAILING_POST = """request ကို သုံးပါ။
 
 answer သည် request.post("http://127.0.0.1:8796/none", "x=1") ဖြစ်၏။
 answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+"""
+
+# A URL built at run time whose scheme is not http/https: the library's
+# `E079` sentence, with the URL quoted, where the build cannot see it.
+BAD_SCHEME = """request ကို သုံးပါ။
+
+scheme သည် "ftp" ဖြစ်၏။
+url သည် scheme + "://127.0.0.1:8795/a" ဖြစ်၏။
+request ၏ url ကို ဖော်ပြပါ။
+"""
+
+# A run-time `https://` URL: no TLS stack is linked, so the request fails the
+# way any request that could not be sent fails.
+DYNAMIC_HTTPS = """request ကို သုံးပါ။
+
+url သည် "https" + "://127.0.0.1:8795/a" ဖြစ်၏။
+request ၏ url ကို ဖော်ပြပါ။
 """
 
 
@@ -280,6 +318,65 @@ def main():
                     "dns: the refusal should carry E177 and name DNS, got %r"
                     % built_dns.stderr
                 )
+        # A run-time URL: the same answers as a constant URL.
+        dynamic_source = os.path.join(directory, DYNAMIC_SCRIPT)
+        shutil.copyfile(os.path.join(HERE, DYNAMIC_SCRIPT), dynamic_source)
+        built_dynamic = run([binary, "build", dynamic_source], directory)
+        if built_dynamic.returncode != 0:
+            failures.append(
+                "dynamic: `akk build` refused a run-time URL: %s"
+                % (built_dynamic.stderr or built_dynamic.stdout)
+            )
+        else:
+            dynamic_executable = os.path.splitext(dynamic_source)[0]
+            if os.path.exists(dynamic_executable + ".exe"):
+                dynamic_executable += ".exe"
+            computed = run([dynamic_executable], directory)
+            printed = lines(computed.stdout)
+            if printed != DYNAMIC_EXPECTED:
+                failures.append(
+                    "dynamic: stdout is %r, expected %r"
+                    % (printed, DYNAMIC_EXPECTED)
+                )
+            if computed.returncode != 0:
+                failures.append(
+                    "dynamic: the run-time URL should exit 0, got %d: %r"
+                    % (computed.returncode, computed.stderr)
+                )
+
+        # The run-time failures: a bad scheme is E079 (quoted), https is E080.
+        for label, program, code, wanted in (
+            ("bad scheme", BAD_SCHEME, "E079", "ftp://127.0.0.1:8795/a"),
+            ("dynamic https", DYNAMIC_HTTPS, "E080", None),
+        ):
+            path = os.path.join(directory, "runtime_" + code.lower() + ".akk")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(program)
+            built_program = run([binary, "build", path], directory)
+            if built_program.returncode != 0:
+                failures.append(
+                    "%s: `akk build` refused the program: %s"
+                    % (label, built_program.stderr or built_program.stdout)
+                )
+                continue
+            program_exe = os.path.splitext(path)[0]
+            if os.path.exists(program_exe + ".exe"):
+                program_exe += ".exe"
+            stopped = run([program_exe], directory)
+            if stopped.returncode != 1:
+                failures.append(
+                    "%s: should exit 1, got %d" % (label, stopped.returncode)
+                )
+            if code not in stopped.stderr:
+                failures.append(
+                    "%s: stderr should name %s, was %r"
+                    % (label, code, stopped.stderr)
+                )
+            if wanted is not None and wanted not in stopped.stderr:
+                failures.append(
+                    "%s: stderr should quote %s, was %r"
+                    % (label, wanted, stopped.stderr)
+                )
     finally:
         server.shutdown()
         server.server_close()
@@ -292,10 +389,11 @@ def main():
         return 1
     print(
         "requestcheck: %d lines, both runs alike, the failures are E080 and "
-        "E081, and a host name %s"
+        "E081, a host name %s, and run-time URLs (%d lines)"
         % (
             len(EXPECTED),
             "resolves" if sys.platform == "win32" else "is refused at build time",
+            len(DYNAMIC_EXPECTED),
         )
     )
     return 0

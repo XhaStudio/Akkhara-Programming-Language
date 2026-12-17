@@ -70,6 +70,13 @@ constructor၊ function နှင့် class method တို့၏ argument �
   `E177` (`request_body_any.akk`, `probe_request.akk`)။
 - `request` ၏ URL တွင် `user:pass@` ပါလျှင် `Authorization: Basic …` header
   အဖြစ် ပို့ပြီ — GET/POST နှစ်ခုလုံး (`request_userinfo_ok.akk`)။
+- `request` ၏ URL ကို run time တွင် တွက်နိုင်ပြီ (variable၊ `+`) — GET/POST
+  နှစ်ခုလုံး; `https://` (run time) က `E080`/`E081`, မ မှန်သော scheme က
+  `E079` (`request_dynamic_ok.akk`, `probe_dynamic.akk`)။
+- `server` ၏ route path ကို run time တွင် တွက်နိုင်ပြီ (variable၊ `+`) — route
+  table ကို ပရိုဂရမ်ကိုယ်တိုင် `rt_route_add` ဖြင့် ဆောက်သည်; မ မှန်သော path၊
+  ထပ်သော route၊ စာသား မ ဟုတ်သော path ကို registration run သည့်အခါ `E130`
+  ပစ်သည် (`server_dynamic_route_ok.akk`, `probe_dynamic.akk`)။
 
 ## ၃။ Argument အရေအတွက်ကို build အချိန်တွင် စစ်ခြင်း
 
@@ -140,8 +147,11 @@ run ဖြစ်သည်။
 - Native run-test များကို Windows host ပေါ်တွင်သာ run သည်; Linux လမ်းကြောင်းကို
   compile သာ စစ်သည်။
 - `request` ၏ host name (DNS) ကို Windows တွင်သာ တကယ် resolve လုပ်သည်
-  (အဆင့် 8I-1); Linux build တွင် resolver မ ရှိသဖြင့် `E177`။ `https` နှင့်
-  run-time URL က `E177` ဆဲ။
+  (အဆင့် 8I-1); Linux build တွင် resolver မ ရှိသဖြင့် `E177`။ Run-time URL ထဲက
+  host name က Linux တွင် `E080` ဖြင့် ကျရှုံးသည် (resolver မ ရှိ)။ `https`
+  (constant) က `E177`၊ run-time `https://` က `E080`/`E081` ဆဲ။
+- `server` route table သည် run time တွင် ဆောက်ပြီး route ၂၅၆ ခုအထိ ထည့်နိုင်သည်;
+  handler အမည်ကို route မှတ်သည့်နေရာတွင် literal ရေးရမည် (`E177`)။
 
 ---
 

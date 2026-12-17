@@ -106,6 +106,8 @@ struct Ids {
     headers: u32,
     reason_fallback: u32,
     colon: u32,
+    /// The raw `:` byte, for `rt_http_find` (which reads bytes, not a descriptor).
+    colon_raw: u32,
     head: u32,
     get: u32,
 }
@@ -153,6 +155,7 @@ fn make_ids(data: &mut Data) -> Ids {
         headers: data.intern("headers"),
         reason_fallback: data.intern("Status"),
         colon: data.intern(":"),
+        colon_raw: data.blob(b":"),
         head: data.intern("HEAD"),
         get: data.intern("GET"),
     }
@@ -589,7 +592,7 @@ fn emit_allow(code: &mut Code, ids: &Ids) {
     code.mov_rr(RDI, R11);
     code.add_imm32(RDI, 8);
     code.mov_rr(RSI, RCX);
-    code.mov_data_address(RDX, ids.colon);
+    code.mov_data_address(RDX, ids.colon_raw);
     code.mov_imm32(RCX, 1);
     code.call("rt_http_find");
     code.cmp_imm32(RAX, -1);

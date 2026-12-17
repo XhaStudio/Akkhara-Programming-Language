@@ -481,10 +481,11 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
     // `serve` hands the request to. The object it is given has seven known
     // fields, so a handler can read `req ၏ လမ်း` and its params instead of
     // treating every field as a dynamic pair. The routes are read out of the
-    // MIR here exactly as `compile` reads them later; a route the checker will
-    // refuse simply types nothing.
-    for route in crate::backend::routes::collect(program).unwrap_or_default() {
-        let Some(index) = typed.names.iter().position(|name| *name == route.handler) else {
+    // MIR here through the same scanner `compile` uses: every registration
+    // names its handler, whether its path is written out or computed while the
+    // program runs.
+    for handler in crate::backend::routes::handlers(program) {
+        let Some(index) = typed.names.iter().position(|name| *name == handler) else {
             continue;
         };
         let Some(param) = program.functions[index].params.first().copied() else {
@@ -1269,9 +1270,9 @@ fn learn_instruction(
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
         }
         // A compiled request answers the library's `request-response` object.
-        // The URL is read here rather than in the generator, so the
-        // interpreter's `E079` sentence and the build's `E177` refusal are
-        // what `akk build` reports, in the same words.
+        // A constant URL is checked here with the interpreter's `E079`
+        // sentence and the build's `E177` refusal; any other URL is checked
+        // where the request is sent, and only its kind is read here.
         MirInst::HttpGet { dest, lib, url, .. } => {
             if crate::stdlib::resolve_library(lib, &program.libraries) != Some("request") {
                 return Err(unsupported(&format!(
@@ -1279,7 +1280,21 @@ fn learn_instruction(
                     lib
                 )));
             }
-            crate::backend::request_url::check(url)?;
+            match url {
+                Operand::Const(Const::Str(text)) => {
+                    crate::backend::request_url::check(text)?;
+                }
+                other => {
+                    if let Some(kind) = kind_of(other, typed) {
+                        if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                            return Err(unsupported(&format!(
+                                "an HTTP get with a {} URL (it has to be text)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                }
+            }
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
         }
         MirInst::Field {
@@ -1890,29 +1905,48 @@ fn learn_instruction(
                 // `စောင့်` answers nothing; a use of its value is refused where
                 // it is read, as the interpreter's `E117` does.
                 "wait" => {}
-                // `request.get(url)`: the answer is the response object, and
-                // the URL has to be a constant so its address is built where
-                // the call is.
+                // `request.get(url)`: the answer is the response object. A
+                // constant URL is checked here; any other URL has to be text
+                // (or a value read at run time, checked where it is sent).
                 "get" if canonical == "request" => {
-                    let Operand::Const(Const::Str(url)) = &args[0] else {
-                        return Err(unsupported(
-                            "a library call to \"request.get\" whose URL is not a known constant",
-                        ));
-                    };
-                    crate::backend::request_url::check(url)?;
+                    match &args[0] {
+                        Operand::Const(Const::Str(url)) => {
+                            crate::backend::request_url::check(url)?;
+                        }
+                        other => {
+                            if let Some(kind) = kind_of(other, typed) {
+                                if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                                    return Err(unsupported(&format!(
+                                        "a library call to \"request.get\" with a {} URL (it has to be text)",
+                                        kind.name()
+                                    )));
+                                }
+                            }
+                        }
+                    }
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
                 }
                 // `request.post(url, body)`: the answer is the same response
-                // object a `get` answers. The body is any value the language
-                // can display: it is sent as the text `str(body)` writes, so
-                // only a collection (which has no such text) is refused.
+                // object a `get` answers. The URL follows the `get` rules.
+                // The body is any value the language can display: it is sent
+                // as the text `str(body)` writes, so only a collection (which
+                // has no such text) is refused.
                 "post" => {
-                    let Operand::Const(Const::Str(url)) = &args[0] else {
-                        return Err(unsupported(
-                            "a library call to \"request.post\" whose URL is not a known constant",
-                        ));
-                    };
-                    crate::backend::request_url::check_post(url)?;
+                    match &args[0] {
+                        Operand::Const(Const::Str(url)) => {
+                            crate::backend::request_url::check_post(url)?;
+                        }
+                        other => {
+                            if let Some(kind) = kind_of(other, typed) {
+                                if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                                    return Err(unsupported(&format!(
+                                        "a library call to \"request.post\" with a {} URL (it has to be text)",
+                                        kind.name()
+                                    )));
+                                }
+                            }
+                        }
+                    }
                     if let Some(kind) = kind_of(&args[1], typed) {
                         if matches!(kind, Kind::List | Kind::Tuple | Kind::Set | Kind::Dict) {
                             return Err(unsupported(&format!(
@@ -2086,11 +2120,23 @@ fn learn_instruction(
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
                 }
                 "delete" => {}
-                // A route registration answers nothing, like `စောင့်`: the
-                // routes are a compile-time table (`crate::backend::routes`),
-                // so a use of the call's value is refused where it is read.
+                // A route registration answers nothing, like `စောင့်`: a
+                // literal path was checked at build time (`routes::collect`),
+                // a run-time path is checked and added where the registration
+                // runs (`rt_route_add`), and a use of the call's value is
+                // refused where it is read.
                 "route_get" | "route_post" | "route_put" | "route_delete" | "route_patch"
-                | "route" => {}
+                | "route" => {
+                    let path = if name == "route" { &args[1] } else { &args[0] };
+                    if let Some(kind) = kind_of(path, typed) {
+                        if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                            return Err(unsupported(&format!(
+                                "a route whose path is a {} (it has to be text)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                }
                 // `serve` listens on a port until the process ends; its one
                 // argument is a port number.
                 "serve" => {

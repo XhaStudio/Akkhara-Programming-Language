@@ -1,0 +1,12 @@
+# URL သည် run time တွင်သာ ရှိသော တန်ဖိုးဖြစ်လည်း build အောင် — အဆင့် 8I-4။
+# `rt_http_url_get`/`rt_http_url_post` က URL ကို request ပို့သည့်နေရာတွင်
+# ဖတ်သည်။ Build သာ လုပ်သည်၊ မ run ပါ။
+request ကို သုံးပါ။
+
+base သည် "http://127.0.0.1:8795" ဖြစ်၏။
+url သည် base + "/hello" ဖြစ်၏။
+answer သည် request ၏ url ဖြစ်၏။
+answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+
+posted သည် request.post(base + "/submit", "a=1") ဖြစ်၏။
+posted ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

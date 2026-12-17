@@ -1367,6 +1367,24 @@ fn the_server_library_builds_a_serving_program() {
             }
         }
     }
+    // A path built at run time is still a route: the registration calls
+    // `rt_route_add` and the program builds, without a `serve` to run it.
+    {
+        let name = "server_dynamic_route_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a route with a run-time path: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
     // A request builds when the URL is written where the call is: the
     // address, the request line and the failure text are all decided before
     // the program runs. The program is only built, never run.
@@ -1469,12 +1487,27 @@ fn the_server_library_builds_a_serving_program() {
             ));
         }
     }
-    // `https://` and a URL known only at run time are the documented
-    // refusals: `E177`, naming what has to be written instead.
-    for (name, reason) in [
-        ("request_https_refused", "TLS"),
-        ("request_dynamic_refused", "run time"),
-    ] {
+    // A run-time URL builds: the URL is read where the request is sent
+    // (`rt_http_url_get`/`rt_http_url_post`). Built only.
+    {
+        let name = "request_dynamic_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(format!("{name}.akk"));
+        fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
+
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a URL known only at run time: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // `https://` is the documented refusal: `E177`, naming what has to be
+    // written instead.
+    for (name, reason) in [("request_https_refused", "TLS")] {
         let dir = work_dir(name, "refuse");
         let source = dir.join(format!("{name}.akk"));
         fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");

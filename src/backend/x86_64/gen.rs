@@ -185,12 +185,12 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
             "the `App` library (its window is `user32`'s, so only Windows is in the slice)",
         ));
     }
-    // The route table is a build-time product: every registration is read and
-    // checked here, with the interpreter's own rules and sentences, before a
-    // byte is emitted, and the checked table goes into the image. Step 4's
-    // dispatch matches against it; the registrations themselves carry no
-    // run-time work.
-    let routes = crate::backend::routes::collect(program)?;
+    // A literal path is checked here, with the interpreter's own rules and
+    // sentences, before a byte is emitted; a path computed at run time is
+    // checked when the registration runs (`rt_route_add`). The handler names
+    // are what `native_dispatch` binds the table's handler against.
+    crate::backend::routes::collect(program)?;
+    let handlers = crate::backend::routes::handlers(program);
 
     let mut code = Code::new();
     let mut data = Data::default();
@@ -213,12 +213,21 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         arena,
         arena_size: ARENA_SIZE,
     };
-    let route_table = crate::backend::routes::emit_table(&mut data, &routes);
-    // A program that serves gets the loop; one that only registers routes does
-    // not, and its registrations still cost nothing at run time. `Allow` needs
-    // a slot per route, one for `HEAD`, and the count.
+    // The route table is filled while the program runs: one word of count, then
+    // five words per route (`rt_route_add`). A program with no registration
+    // reserves only the count. `Allow` needs a slot per route, one for `HEAD`,
+    // and the count.
+    let route_table = data.reserve_slots(if handlers.is_empty() {
+        1
+    } else {
+        1 + 5 * crate::backend::routes::MAX_ROUTES
+    });
     let serving = program_serves(program);
-    let allow = data.reserve_slots(routes.len() + 2);
+    let allow = data.reserve_slots(if handlers.is_empty() {
+        2
+    } else {
+        crate::backend::routes::MAX_ROUTES + 2
+    });
     let mut imports = Vec::new();
     // Label names must be unique across the whole image: `finish` resolves a
     // branch to the first label that matches, so a per-function counter would
@@ -356,6 +365,9 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         heap,
         uses_app,
     );
+    if !handlers.is_empty() {
+        crate::runtime::route_add::emit(&mut code, &mut data, route_table);
+    }
     if serving {
         crate::runtime::emit_serve(
             &mut code,
@@ -373,7 +385,8 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
             &mut data,
             program,
             &typed,
-            &routes,
+            &handlers,
+            route_table,
             error_identity,
         )?;
     }
@@ -1228,6 +1241,24 @@ impl Gen {
         code.mov_imm32_zero(RSI, u32::from(endpoint.port()));
         code.call("rt_net_lookup");
         Ok(())
+    }
+
+    /// After the URL value is loaded into `rax`, leave it in the pair the
+    /// run-time URL routines take: `rdi` its tag, `rsi` its word. A value
+    /// read at run time carries its tag beside its word; a known text is
+    /// tagged `TAG_STR` here.
+    fn url_tag_word(&self, code: &mut Code, kind: Kind) {
+        match kind {
+            Kind::Dynamic => {
+                code.mov_rr(R10, RAX);
+                code.load_ptr_disp32(RDI, R10, 0);
+                code.load_ptr_disp32(RSI, R10, 8);
+            }
+            _ => {
+                code.mov_rr(RSI, RAX);
+                code.mov_imm32_zero(RDI, TAG_STR as u32);
+            }
+        }
     }
 
     /// Load the value of one raise state slot into `rax`.
@@ -2341,23 +2372,33 @@ impl Gen {
                         code.call("rt_json_write");
                     }
                     // `request.get(url)`: the same one request the `၏` form
-                    // sends, with its address built here.
+                    // sends. A constant URL has its address built here; any
+                    // other URL is read where the request is sent.
                     "get" if canonical == "request" => {
-                        let Operand::Const(Const::Str(url)) = &args[0] else {
-                            return Err(unsupported(
-                                "a library call to \"request.get\" whose URL is not a known constant",
-                            ));
-                        };
-                        let endpoint = crate::backend::request_url::check(url)?;
-                        let request = data.intern(&endpoint.request_text());
-                        let message = data.intern(&endpoint.failure(*line));
-                        let identity = data.intern("E080");
-                        self.endpoint_address(code, data, &endpoint)?;
-                        code.mov_rr(RSI, RAX);
-                        code.mov_data_address(RDI, request);
-                        code.mov_data_address(RDX, message);
-                        code.mov_data_address(RCX, identity);
-                        code.call("rt_http_get");
+                        if let Operand::Const(Const::Str(url)) = &args[0] {
+                            let endpoint = crate::backend::request_url::check(url)?;
+                            let request = data.intern(&endpoint.request_text());
+                            let message = data.intern(&endpoint.failure(*line));
+                            let identity = data.intern("E080");
+                            self.endpoint_address(code, data, &endpoint)?;
+                            code.mov_rr(RSI, RAX);
+                            code.mov_data_address(RDI, request);
+                            code.mov_data_address(RDX, message);
+                            code.mov_data_address(RCX, identity);
+                            code.call("rt_http_get");
+                        } else {
+                            let kind = self.kind(&args[0])?;
+                            if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                                return Err(unsupported(&format!(
+                                    "a library call to \"request.get\" with a {} URL (it has to be text)",
+                                    kind.name()
+                                )));
+                            }
+                            self.load(code, data, &args[0]);
+                            self.url_tag_word(code, kind);
+                            code.mov_imm32_zero(RDX, *line as u32);
+                            code.call("rt_http_url_get");
+                        }
                     }
                     // `json.get(container, key, default)`: a dict is looked up
                     // and the default answers a missing key or any other
@@ -2632,47 +2673,105 @@ impl Gen {
                             code.call("rt_json_parse");
                         }
                     }
-                    // `request.post(url, body)`: the URL is read here, and the
-                    // request text is built at run time because the body's
-                    // length is only known then.
+                    // `request.post(url, body)`: a constant URL has its head
+                    // built here; any other URL is read where the request is
+                    // sent. The body's length is only known when the program
+                    // runs either way.
                     "post" => {
-                        let Operand::Const(Const::Str(url)) = &args[0] else {
-                            return Err(unsupported(
-                                "a library call to \"request.post\" whose URL is not a known constant",
-                            ));
-                        };
-                        let endpoint = crate::backend::request_url::check_post(url)?;
-                        let head = data.intern(&endpoint.post_head());
-                        let tail = data.intern(endpoint.post_tail());
-                        let message = data.intern(&endpoint.post_failure(*line));
-                        let identity = data.intern("E081");
-                        // The body's text is `str(body)`: a number's digits,
-                        // `True`/`False`, `null`, or whatever a value read at
-                        // run time displays as.
-                        self.to_str(code, data, &args[1])?;
-                        code.mov_data_address(RDI, head);
-                        code.mov_rr(RDX, RAX);
-                        code.mov_data_address(RSI, tail);
-                        code.call("rt_http_post_request");
-                        // The request text waits in the destination's slot
-                        // while the address is built: a host name is looked up
-                        // now, and that lookup clobbers the registers.
-                        let slot = self.slots[dest];
-                        code.store(slot, RAX);
-                        self.endpoint_address(code, data, &endpoint)?;
-                        code.mov_rr(RSI, RAX);
-                        code.load(RDI, slot);
-                        code.mov_data_address(RDX, message);
-                        code.mov_data_address(RCX, identity);
-                        code.call("rt_http_get");
+                        if let Operand::Const(Const::Str(url)) = &args[0] {
+                            let endpoint = crate::backend::request_url::check_post(url)?;
+                            let head = data.intern(&endpoint.post_head());
+                            let tail = data.intern(endpoint.post_tail());
+                            let message = data.intern(&endpoint.post_failure(*line));
+                            let identity = data.intern("E081");
+                            // The body's text is `str(body)`: a number's
+                            // digits, `True`/`False`, `null`, or whatever a
+                            // value read at run time displays as.
+                            self.to_str(code, data, &args[1])?;
+                            code.mov_data_address(RDI, head);
+                            code.mov_rr(RDX, RAX);
+                            code.mov_data_address(RSI, tail);
+                            code.call("rt_http_post_request");
+                            // The request text waits in the destination's slot
+                            // while the address is built: a host name is looked
+                            // up now, and that lookup clobbers the registers.
+                            let slot = self.slots[dest];
+                            code.store(slot, RAX);
+                            self.endpoint_address(code, data, &endpoint)?;
+                            code.mov_rr(RSI, RAX);
+                            code.load(RDI, slot);
+                            code.mov_data_address(RDX, message);
+                            code.mov_data_address(RCX, identity);
+                            code.call("rt_http_get");
+                        } else {
+                            let kind = self.kind(&args[0])?;
+                            if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                                return Err(unsupported(&format!(
+                                    "a library call to \"request.post\" with a {} URL (it has to be text)",
+                                    kind.name()
+                                )));
+                            }
+                            // The body's text waits in the destination's slot
+                            // while the URL is read: a lookup and a slice copy
+                            // clobber the registers.
+                            self.to_str(code, data, &args[1])?;
+                            let slot = self.slots[dest];
+                            code.store(slot, RAX);
+                            self.load(code, data, &args[0]);
+                            self.url_tag_word(code, kind);
+                            code.load(RDX, slot);
+                            code.mov_imm32_zero(RCX, *line as u32);
+                            code.call("rt_http_url_post");
+                        }
                     }
-                    // A route registration was read by `routes::collect` before
-                    // this function ran; the table it built is what step 4's
-                    // dispatch will match against, and the call itself answers
-                    // nothing, exactly as it does when interpreted.
+                    // A route registration appends its entry to the run-time
+                    // table (`rt_route_add`): a literal path is checked at
+                    // build time too, a computed one is checked here where it
+                    // runs. The call answers nothing, as it does when
+                    // interpreted.
                     "route_get" | "route_post" | "route_put" | "route_delete" | "route_patch"
                     | "route" => {
-                        code.mov_imm32_zero(RAX, 0);
+                        let (method, path_arg, handler_arg) = if name == "route" {
+                            let Operand::Const(Const::Str(method)) = &args[0] else {
+                                return Err(unsupported(
+                                    "a route whose method is computed at run time (the method, path and handler name have to be written where the route is registered)",
+                                ));
+                            };
+                            (method.clone(), &args[1], &args[2])
+                        } else {
+                            let method = match name {
+                                "route_get" => "GET",
+                                "route_post" => "POST",
+                                "route_put" => "PUT",
+                                "route_delete" => "DELETE",
+                                _ => "PATCH",
+                            };
+                            (method.to_string(), &args[0], &args[1])
+                        };
+                        let Operand::Const(Const::Str(handler)) = handler_arg else {
+                            return Err(unsupported(
+                                "a route whose handler is computed at run time (the handler name has to be written where the route is registered)",
+                            ));
+                        };
+                        let kind = self.kind(path_arg)?;
+                        if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                            return Err(unsupported(&format!(
+                                "a route whose path is a {} (it has to be text)",
+                                kind.name()
+                            )));
+                        }
+                        let method_text = data.intern(&method);
+                        let handler_text = data.intern(handler);
+                        self.load(code, data, path_arg);
+                        self.url_tag_word(code, kind);
+                        code.push(RDI);
+                        code.push(RSI);
+                        code.mov_data_address(RDI, method_text);
+                        code.mov_data_address(RSI, handler_text);
+                        code.mov_imm32_zero(RDX, *line as u32);
+                        code.pop(R8);
+                        code.pop(RCX);
+                        code.call("rt_route_add");
                     }
                     // `serve` takes over: the runtime owns the socket, the
                     // parser and the response, and two generated callbacks name
@@ -2687,25 +2786,40 @@ impl Gen {
                 }
                 self.store(code, &Operand::Temp(*dest));
             }
-            // A request through the `request` library: the address, the
-            // request line and the failure text are all decided here, so the
+            // A request through the `request` library. A constant URL has
+            // its address, request line and failure text decided here, so the
             // runtime only sends bytes and reads the answer back. The URL is
             // checked again rather than trusted: the analyzer passes through
             // the same `check`, so a refusal cannot be reached twice in
-            // different words.
+            // different words. Any other URL is read where the request is
+            // sent (`rt_http_url_get`).
             MirInst::HttpGet {
                 dest, url, line, ..
             } => {
-                let endpoint = crate::backend::request_url::check(url)?;
-                let request = data.intern(&endpoint.request_text());
-                let message = data.intern(&endpoint.failure(*line));
-                let identity = data.intern("E080");
-                self.endpoint_address(code, data, &endpoint)?;
-                code.mov_rr(RSI, RAX);
-                code.mov_data_address(RDI, request);
-                code.mov_data_address(RDX, message);
-                code.mov_data_address(RCX, identity);
-                code.call("rt_http_get");
+                if let Operand::Const(Const::Str(text)) = url {
+                    let endpoint = crate::backend::request_url::check(text)?;
+                    let request = data.intern(&endpoint.request_text());
+                    let message = data.intern(&endpoint.failure(*line));
+                    let identity = data.intern("E080");
+                    self.endpoint_address(code, data, &endpoint)?;
+                    code.mov_rr(RSI, RAX);
+                    code.mov_data_address(RDI, request);
+                    code.mov_data_address(RDX, message);
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_http_get");
+                } else {
+                    let kind = self.kind(url)?;
+                    if !matches!(kind, Kind::Str | Kind::Dynamic) {
+                        return Err(unsupported(&format!(
+                            "an HTTP get with a {} URL (it has to be text)",
+                            kind.name()
+                        )));
+                    }
+                    self.load(code, data, url);
+                    self.url_tag_word(code, kind);
+                    code.mov_imm32_zero(RDX, *line as u32);
+                    code.call("rt_http_url_get");
+                }
                 self.store(code, &Operand::Temp(*dest));
             }
             MirInst::Len { dest, value } => {

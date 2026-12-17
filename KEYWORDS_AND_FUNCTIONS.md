@@ -244,13 +244,16 @@ Response fields: `အခြေအနေကုဒ်` (status code), `အကြ�
 `အောင်မြင်မှု` (success boolean).
 
 Native backend (`akk build`): `get` and `post` both compile, for `http://` with
-a numeric IPv4 host or a host name, and the URL must be written where the call
-is. A host name is resolved where the request is sent on Windows; a Linux build
-refuses it, because its runtime links no resolver. A POST body that is not text
-is sent as the text `str(body)` writes; a collection body is refused. A URL may
-name `user:pass@`; the credentials are sent as `Authorization: Basic ...`.
-`https://` and a run-time URL are refused with `E177` (the backend has no TLS
-stack); a failed request raises `E080` for `get` and `E081` for `post`.
+a numeric IPv4 host or a host name. A URL may be a constant or a value computed
+at run time (`base + "/a"`); a constant is read at build time, any other value
+where the request is sent. A host name is resolved where the request is sent on
+Windows; a Linux build refuses a constant host name, because its runtime links
+no resolver (a run-time name fails with `E080` there). A POST body that is not
+text is sent as the text `str(body)` writes; a collection body is refused. A
+URL may name `user:pass@`; the credentials are sent as `Authorization: Basic
+...`. A constant `https://` URL is refused with `E177` (the backend has no TLS
+stack), and a run-time `https://` URL fails with `E080`/`E081`. A failed request
+raises `E080` for `get` and `E081` for `post`.
 
 ### `ကျပန်း` — random
 
@@ -307,6 +310,11 @@ stack); a failed request raises `E080` for `get` and `E081` for `post`.
 Request fields: `method`/`နည်းလမ်း`, `path`/`လမ်း`, `query`/`မေးခွန်း`,
 `query_params`/`မေးခွန်းအပိုင်း`, `path_params`/`လမ်းအပိုင်း`,
 `body`/`ကိုယ်ထည်`, `headers`/`ခေါင်းစီး`.
+
+Compiled server: the path may be computed while the program runs (text); the
+handler name has to be written where the route is registered. A run-time
+check (`E130`) runs when the registration executes: `/` first, `:name` not
+empty or repeated, no two routes with one method and shape, at most 256 routes.
 
 ### `App` (English function names only)
 
