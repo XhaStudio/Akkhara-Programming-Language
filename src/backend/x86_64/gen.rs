@@ -1022,6 +1022,187 @@ impl Gen {
                 code.xor_rr(R11, R11);
                 code.call("rt_app_widget");
             }
+            // The list widgets (step 8K-2): `choice` and `listbox` hand their
+            // items list in the caption slot (`rdx`), the kind picks the
+            // Win32 control; a choice has the interpreter's fixed size, a
+            // listbox takes the width and height it was given.
+            "choice" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, 6);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RDX, RAX);
+                self.load_number(code, data, &args[2], XMM0)?;
+                self.load_number(code, data, &args[3], XMM1)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                code.xor_rr(R9, R9);
+                code.xor_rr(R10, R10);
+                code.xor_rr(R11, R11);
+                code.call("rt_app_widget");
+            }
+            "listbox" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.mov_imm32(RSI, 7);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RDX, RAX);
+                self.load_number(code, data, &args[2], XMM0)?;
+                self.load_number(code, data, &args[3], XMM1)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                self.load_number(code, data, &args[4], XMM0)?;
+                code.movq_gpr_xmm(R9, XMM0);
+                self.load_number(code, data, &args[5], XMM0)?;
+                code.movq_gpr_xmm(R10, XMM0);
+                code.xor_rr(R11, R11);
+                code.call("rt_app_widget");
+            }
+            // The table widgets (step 8K-3): `table` builds its control from
+            // the headers and rows lists, `cell` answers a cell's text and
+            // `set_cell` writes any value as text.
+            "table" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RSI, RAX);
+                self.load(code, data, &args[2]);
+                code.mov_rr(RDX, RAX);
+                self.load_number(code, data, &args[3], XMM0)?;
+                self.load_number(code, data, &args[4], XMM1)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.movq_gpr_xmm(R8, XMM1);
+                self.load_number(code, data, &args[5], XMM0)?;
+                code.movq_gpr_xmm(R9, XMM0);
+                self.load_number(code, data, &args[6], XMM0)?;
+                code.movq_gpr_xmm(R10, XMM0);
+                code.call("rt_app_table");
+            }
+            "cell" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                self.load_number(code, data, &args[2], XMM0)?;
+                code.movq_gpr_xmm(RDX, XMM0);
+                code.call("rt_app_cell");
+            }
+            "set_cell" => {
+                self.load_tagged(code, data, &args[3])?;
+                code.mov_rr(RCX, RDI);
+                code.mov_rr(R8, RDX);
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                self.load_number(code, data, &args[2], XMM0)?;
+                code.movq_gpr_xmm(RDX, XMM0);
+                code.call("rt_app_set_cell");
+            }
+            // The image and canvas widgets (step 8K-4): `image` reads the
+            // picture's own size in the runtime and makes the widget that big;
+            // `canvas` makes a drawable child window; the drawing calls hand
+            // their numbers (as double bits) and their colour text.
+            "image" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RSI, RAX);
+                self.load_number(code, data, &args[2], XMM0)?;
+                code.movq_gpr_xmm(RDX, XMM0);
+                self.load_number(code, data, &args[3], XMM0)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                code.call("rt_app_image");
+            }
+            "canvas" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                code.movq_gpr_xmm(RDX, XMM1);
+                self.load_number(code, data, &args[3], XMM0)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                self.load_number(code, data, &args[4], XMM0)?;
+                code.movq_gpr_xmm(R8, XMM0);
+                code.call("rt_app_canvas");
+            }
+            "rect" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                code.movq_gpr_xmm(RDX, XMM1);
+                self.load_number(code, data, &args[3], XMM0)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                self.load_number(code, data, &args[4], XMM0)?;
+                code.movq_gpr_xmm(R8, XMM0);
+                self.load(code, data, &args[5]);
+                code.mov_rr(R9, RAX);
+                code.call("rt_app_rect");
+            }
+            "circle" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                code.movq_gpr_xmm(RDX, XMM1);
+                self.load_number(code, data, &args[3], XMM0)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                self.load(code, data, &args[4]);
+                code.mov_rr(R8, RAX);
+                code.call("rt_app_circle");
+            }
+            "line" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                self.load_number(code, data, &args[2], XMM1)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                code.movq_gpr_xmm(RDX, XMM1);
+                self.load_number(code, data, &args[3], XMM0)?;
+                code.movq_gpr_xmm(RCX, XMM0);
+                self.load_number(code, data, &args[4], XMM0)?;
+                code.movq_gpr_xmm(R8, XMM0);
+                self.load(code, data, &args[5]);
+                code.mov_rr(R9, RAX);
+                code.call("rt_app_line");
+            }
+            "text" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load_number(code, data, &args[1], XMM0)?;
+                code.movq_gpr_xmm(RSI, XMM0);
+                self.load_number(code, data, &args[2], XMM0)?;
+                code.movq_gpr_xmm(RDX, XMM0);
+                self.load(code, data, &args[3]);
+                code.mov_rr(RCX, RAX);
+                self.load(code, data, &args[4]);
+                code.mov_rr(R8, RAX);
+                code.call("rt_app_text");
+            }
+            "clear" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.call("rt_app_clear");
+            }
+            // `App.items(widget)` -> list of text; `App.set_items(widget,
+            // list)` replaces them (the runtime keeps a still-present
+            // selection).
+            "items" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.call("rt_app_items");
+            }
+            "set_items" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RSI, RAX);
+                code.call("rt_app_set_items");
+            }
             // `App.get(widget)`: the runtime answers a fresh `{tag, word}`
             // pair, so the value keeps its kind (text, or a checkbox's bool).
             "get" => {
@@ -1045,6 +1226,87 @@ impl Gen {
                     code.mov_imm32(RDX, kind.tag() as i32);
                 }
                 code.call("rt_app_set");
+            }
+            // The style calls (step 8K-5): `number` takes a value's tag and
+            // word and answers a fresh pair, `color` takes the colour texts
+            // (0 for a `null`), `font` the name and the size bits.
+            "number" => {
+                let kind = self.kind(&args[0])?;
+                self.load(code, data, &args[0]);
+                if kind == Kind::Dynamic {
+                    code.mov_rr(R10, RAX);
+                    code.load_ptr_disp32(RDI, R10, 0);
+                    code.load_ptr_disp32(RSI, R10, 8);
+                } else {
+                    code.mov_rr(RSI, RAX);
+                    code.mov_imm32(RDI, kind.tag() as i32);
+                }
+                code.call("rt_app_number");
+            }
+            "color" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                if self.kind(&args[1])? == Kind::Null {
+                    code.xor_rr(RSI, RSI);
+                } else {
+                    self.load(code, data, &args[1]);
+                    code.mov_rr(RSI, RAX);
+                }
+                if args.len() > 2 && self.kind(&args[2])? != Kind::Null {
+                    self.load(code, data, &args[2]);
+                    code.mov_rr(RDX, RAX);
+                } else {
+                    code.xor_rr(RDX, RDX);
+                }
+                code.call("rt_app_color_set");
+            }
+            "font" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                self.load(code, data, &args[1]);
+                code.mov_rr(RSI, RAX);
+                self.load_number(code, data, &args[2], XMM0)?;
+                code.movq_gpr_xmm(RDX, XMM0);
+                code.call("rt_app_font_set");
+            }
+            // The events (step 8K-6): the callback's build-time id travels
+            // to the runtime, which calls `native_app_click` when the key
+            // arrives or the timer fires.
+            "on_key" | "every" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                if name == "on_key" {
+                    self.load(code, data, &args[1]);
+                    code.mov_rr(RSI, RAX);
+                } else {
+                    self.load_number(code, data, &args[1], XMM0)?;
+                    code.movq_gpr_xmm(RSI, XMM0);
+                }
+                let id = match &args[2] {
+                    Operand::Const(Const::Str(callback)) => {
+                        match self.callees.get(callback.as_str()).copied() {
+                            Some(index) => {
+                                crate::backend::app::FIRST_BUTTON_ID + index as i32
+                            }
+                            None => {
+                                return Err(unsupported(&format!(
+                                    "an {name} whose callback \"{callback}\" is not a function of this program"
+                                )))
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(unsupported(&format!(
+                            "an {name} whose callback is not a function name written as text"
+                        )))
+                    }
+                };
+                code.mov_imm32(RDX, id);
+                code.call(if name == "on_key" {
+                    "rt_app_on_key"
+                } else {
+                    "rt_app_every"
+                });
             }
             "move" | "resize" => {
                 self.load(code, data, &args[0]);
@@ -1070,6 +1332,20 @@ impl Gen {
                 code.mov_rr(RDI, RAX);
                 code.mov_imm32(RSI, i32::from(name == "enable"));
                 code.call("rt_app_enable");
+            }
+            // The dialogs (step 8K-1): a popup with its text, a Yes/No popup,
+            // and the system's file chooser.
+            "message" | "ask" => {
+                self.load(code, data, &args[0]);
+                code.mov_rr(RDI, RAX);
+                code.call(if name == "message" {
+                    "rt_app_message"
+                } else {
+                    "rt_app_ask"
+                });
+            }
+            "pick_file" => {
+                code.call("rt_app_pick_file");
             }
             "label" | "button" => {
                 self.load(code, data, &args[0]);

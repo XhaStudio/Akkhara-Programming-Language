@@ -1,0 +1,29 @@
+# Step 8J-2: two windows in one program. Each has its own handle, its own
+# title and its own button; `App.run(w1)` drives the first window until it
+# closes, then `App.run(w2)` drives the second. `appcheck.py` builds it, finds
+# both windows and their buttons, clicks them and closes them, all without a
+# mouse or a keyboard.
+App ကို သုံးပါ။
+
+w1 အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
+App ၏ title(w1, "Akkhara App one") ကို လုပ်ပါ။
+App ၏ label(w1, "first window", 20, 20) ကို လုပ်ပါ။
+b1 အတွက် App ၏ button(w1, "One", 20, 60, "on_one") ကို လုပ်ပါ။
+
+w2 အတွက် App ၏ screen(360, 240) ကို လုပ်ပါ။
+App ၏ title(w2, "Akkhara App two") ကို လုပ်ပါ။
+App ၏ label(w2, "second window", 20, 20) ကို လုပ်ပါ။
+b2 အတွက် App ၏ button(w2, "Two", 20, 60, "on_two") ကို လုပ်ပါ။
+
+App ၏ run(w1) ကို လုပ်ပါ။
+"one done" ကို ဖော်ပြပါ။
+App ၏ run(w2) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။
+
+fn on_one() {
+    "one" ကို ဖော်ပြပါ။
+}
+
+fn on_two() {
+    "two" ကို ဖော်ပြပါ။
+}

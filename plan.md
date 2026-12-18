@@ -137,8 +137,13 @@
 | 8I-4 | `request` ၏ run time တွင် တွက်သော URL | ကြီး | **ပြီး** |
 | 8I | `request`: `https` (TLS) | အလွန်ကြီး | မလုပ် |
 | 8J-1 | `server`: run-time route path (route table ကို run time တွင် ဆောက်) | ကြီး | **ပြီး** |
-| 8J-2 | `App`: ဒုတိယ window | ကြီး | မလုပ် |
-| 8K | `App`: `table`၊ `image`၊ `canvas`၊ `choice`၊ `listbox`၊ `items`၊ `cell`၊ `number`၊ `color`၊ `font`၊ `on_key`၊ `every`၊ `dialog` | အလွန်ကြီး | မလုပ် |
+| 8J-2 | `App`: ဒုတိယ window | ကြီး | **ပြီး** |
+| 8K-1 | `App`: dialog (`message`၊ `ask`၊ `pick_file`) | အလယ် | **ပြီး** |
+| 8K-2 | `App`: `choice`၊ `listbox`၊ `items`၊ `set_items` | ကြီး | **ပြီး** |
+| 8K-3 | `App`: `table`၊ `cell`၊ `set_cell` | အလွန်ကြီး | **ပြီး** |
+| 8K-4 | `App`: `image`၊ `canvas` (rect/circle/line/text/clear) | အလွန်ကြီး | **ပြီး** |
+| 8K-5 | `App`: `number`၊ `color`၊ `font` | အလယ် | **ပြီး** |
+| 8K-6 | `App`: `on_key`၊ `every` | ကြီး | **ပြီး** |
 | 8L | Linux လမ်းကြောင်းကို တကယ် run စစ်ခြင်း | အလယ် | မလုပ် |
 
 ### 8A — ကော်မာ index
@@ -327,18 +332,173 @@
   ယခင် interned descriptor ဖြင့် ပေးခဲ့သဖြင့် pattern မ မှန်ခဲ့သည်ကို raw
   blob ဖြင့် ပြင်သည်။
 
-### 8J-2 — `App` ဒုတိယ window
+#### 8J-2 — `App` ဒုတိယ window (ပြီး)
 
-- `App` တွင် window တစ်ခုထက်ပို ခွင့်ပြု (လက်ရှိ single-window ငြင်းချက်ကို
-  ဖယ်၍ handle တစ်ခုစီ၏ hwnd ကို သုံး)။
-- စစ်: `tests/app/appcheck.py` တွင် probe အသစ်။
+- လုပ်: `runtime/app.rs` တွင် window record table (`MAX_WINDOWS = 16`,
+  `{id, hwnd}`) နှင့် handle id ကို window/widget များအတွက် counter တစ်ခုတည်းမှ
+  ပေး; `rt_app_screen` တွင် တစ်ခုတည်းသော ငြင်းချက်ကို ဖယ်၍ ၁၆ ခုထက် ပိုလျှင်
+  run-time စာကြောင်းဖြင့် exit 1။ `rt_app_title`/`rt_app_widget`/`rt_app_run`/
+  `rt_app_close` က ပေးသည့် window handle ကို `rt_app_window_lookup` ဖြင့်
+  ရှာ၍ ၎င်း၏ hwnd ကို သုံးသည် (widget ၏ parent အပါ)။ `rt_app_run` က
+  ပွင့်နေသော window အားလုံးကို ပြ၍ မိမိ window ပိတ်သည့်အခါ ပြန်သည်;
+  `WM_COMMAND` callback က active window ၏ click ကိုသာ run သည်; `WM_DESTROY`
+  က ထို window ကို closed (`hwnd = 0`) မှတ်ပြီး active ဖြစ်မှသာ quit ပို့သည်။
+  `rt_app_fail` သည် `rt_print_str` အတွက် descriptor ကို `rax` သို့ ရွှေ့ရန်
+  မ ရှိခဲ့သဖြင့် segfault ဖြစ်ခဲ့သည်ကို ပြင်သည်။
+- စစ်: `tests/app/probe_windows.akk` (window ၂ ခု၊ run(w1) → run(w2));
+  `tests/app/probe_window_limit.akk` (၁၇ ခုမြောက် → exit 1); `appcheck.py`
+  တွင် windows_check/limit_check; `tests/native` ၏ `app_windows_ok` build။
+- မှတ်ချက်: window ၁၆ ခုအထိ (interpreter တွင် ကန့်သတ်မရှိ); active window
+  မဟုတ်သော click ကို မ run (interpreter အတိုင်း); `App.close(w)` နောက် `run(w)`
+  က ချက်ချင်း ပြန်သည်။
 
-### 8K — `App` widget များ
+### 8K — `App` widget များ (အဆင့်ငယ်များအဖြစ် ခွဲ)
 
-- `number`၊ `color`၊ `font`၊ `choice`/`listbox`/`items`၊ `table`/`cell`၊ `image`၊
-  `canvas`၊ `on_key`၊ `every`၊ `dialog` ကို Win32 control + message ဖြင့်
+- `dialog`၊ `choice`/`listbox`/`items`၊ `table`/`cell`၊ `image`/`canvas`၊
+  `number`/`color`/`font`၊ `on_key`/`every` ကို Win32 control + message ဖြင့်
   တစ်ခုချင်း ထည့်။ Linux တွင် ငြင်းဆဲ။
 - စစ်: `tests/app/appcheck.py` တွင် probe အသစ်။
+
+#### 8K-1 — dialog များ (ပြီး)
+
+- လုပ်: `App.message(text)` → `MessageBoxW(…, MB_OK)`; `App.ask(text)` →
+  `MessageBoxW(…, MB_YESNO)` က IDYES ဖြစ်မှ `True`; `App.pick_file()` →
+  `GetOpenFileNameW` (`comdlg32.dll`, `OPENFILENAMEW` 152 bytes, path buffer
+  UTF-16 520 units, `lstrlenW` + `WideCharToMultiByte` ဖြင့် UTF-8 descriptor);
+  cancel/အလွတ် → `""`။ `stdlib` app table တွင် အမည် ၃ ခု ထည့်; analyzer က
+  `message`/`ask` တွင် text, `ask` → Bool, `pick_file` → Str; gen က
+  `rt_app_message`/`rt_app_ask`/`rt_app_pick_file` ခေါ်သည်။
+- စစ်: `tests/app/probe_dialogs.akk`; `appcheck.py` ၏ `dialogs_check`
+  (dialog ၏ button ကို `BM_CLICK` ဖြင့်နှိပ်: message OK၊ ask Yes၊ pick_file
+  Cancel); `tests/native` ၏ `app_dialogs_ok` build။
+- မှတ်ချက်: Windows ၏ `MessageBoxW` MB_OK button က control id 2 (IDCANCEL
+  နှင့် တူ) ရှိသဖြင့် appcheck က message တွင် 1 သို့မဟုတ် 2 လက်ခံသည်။
+  `pick_file` ကို file path အပြည့်အစုံ ရွေးသည့် case ကို မ စစ်ပါ
+  (cancel case သာ); filter မ ထည့်ပါ (ဖိုင်အားလုံး)။
+
+#### 8K-2 — `choice`/`listbox`/`items`/`set_items` (ပြီး)
+
+- လုပ်: widget kind 6 = `choice` → `ComboBox` (`CBS_DROPDOWNLIST`, 150×26),
+  kind 7 = `listbox` → `ListBox` (`LBS_NOTIFY`, width/height ≥ 24); item list
+  ကို caption slot (`rdx`) ဖြင့် ပို့; `SendMessageW` (CB_/LB_ADDSTRING,
+  GETCOUNT, GETTEXTLEN/GETTEXT, GETCURSEL, SETCURSEL, RESETCONTENT) ဖြင့်
+  item များ ထည့်/ဖတ်။ `get` → ရွေးထားသော item စာသား / `""`; `set` →
+  စာသားတူ item ရွေး (listbox `""` → ရွေးမှု ဖျက်; မ ပါ → `E122`)
+  `items` → list of text; `set_items` → အစားထိုး၍ ရွေးမှုကို စာသားဖြင့်
+  ပြန်ရှာပြီး ဆက်/ဖျက်; choice အလွတ် → `E122`။
+  `stdlib` app table တွင် `choice`(4), `listbox`(6), `items`(1), `set_items`(2);
+  analyzer က item arg သည် List ဖြစ်ရမည်; gen က `rt_app_widget` (kind 6/7),
+  `rt_app_items`, `rt_app_set_items` ခေါ်သည်။ Runtime helper: `rt_app_wide_to_str`,
+  `rt_app_item_text`, `rt_app_fill_items`, `rt_app_read_item`။
+- စစ်: `tests/app/probe_lists.akk`; `appcheck.py` ၏ `lists_check`
+  (ComboBox/ListBox control ရှိမရှိ + stdout ၉ ကြောင်း) နှင့်
+  `lists_error_check` (`probe_lists_bad_item.akk`, `probe_choice_empty.akk`);
+  `tests/native` ၏ `app_lists_ok` build။
+- မှတ်ချက်: item များသည် စာသား; `table` က 8K-3; widget ဖန်တီးရာတွင်
+  caption/list မရှိသော kind များအတွက် wide-block slot ကို သုည ထည့်ရမည်။
+
+#### 8K-3 — `table`/`cell`/`set_cell` (ပြီး)
+
+- လုပ်: widget kind 8 = `table` → `ListBox` (LISTBOX_STYLE, ≥ 24×24); header ရှိလျှင်
+  ပထမလိုင်း၊ အတန်းတစ်ခုစီ လိုင်းတစ်ခု၊ cell များကို `" | "` (`rt_join_seq`) ဖြင့် ဆက်။
+  Widget record ကို 56 → 64 bytes (`+56` = table ၏ `{headers, rows}` block);
+  rows ကို `rt_app_table_rows` က list of lists / flat list → list of text cells
+  အဖြစ် ပြောင်း။ `rt_app_table_refresh` က လိုင်းများ ပြန်ဆွဲ၍ ရွေးထားသော
+  လိုင်း ရှိနေက ဆဲ၊ မ ရှိတော့လျှင် ဖျက်။ `cell`/`set_cell` (row/col ကို
+  cvttsd2si; မ မှန်/မ ရှိ → `E122`), `get(t)` → ရွေးထားသော အတန်း list (မရွေးရင် `[]`),
+  `set(t, i)` → အတန်း ရွေး (`-1` ဖျက်; int သာ; မ ရှိ → `E122`), `items(t)` → rows,
+  `set_items(t, list)` → rows အစားထိုး + refresh။ `stdlib` app table တွင်
+  `table`(7), `cell`(3), `set_cell`(4); analyzer က headers/rows List,
+  `cell` → Str; `items` dest ကို Shape list Unsettled။ gen က `rt_app_table`,
+  `rt_app_cell`, `rt_app_set_cell` ခေါ်သည်။
+- စစ်: `tests/app/probe_table.akk`; `appcheck.py` ၏ `table_check` (ListBox
+  control + stdout ၉ ကြောင်း) နှင့် `table_error_check` (`probe_table_bad_cell.akk`,
+  `probe_table_bad_row.akk`, `probe_table_not_table.akk`); `tests/native` ၏
+  `app_table_ok` build။
+- မှတ်ချက်: table ကို ListBox လိုင်းများအဖြစ် ပြသည် (grid control မ ဟုတ်);
+  `set(table, value)` က ကိန်းပြည့် (TAG_INT) သာ လက်ခံသည်။
+
+#### 8K-4 — `image`/`canvas` (ပြီး)
+
+- လုပ်: widget kind 9 = `canvas` (class `AkkharaAppWindow`, `WS_CHILD_VISIBLE`,
+  ≥ 16×16), kind 10 = `image` (ထို class အတူတူ, GDI+ ဖြင့် ဆွဲ); widget record ၏
+  `+56` (`data`) တွင် canvas → `{count@0, capacity@8, 64-byte shapes +16}`
+  (`MAX_SHAPES = 256`; type@0 rect=1/circle=2/line=3/text=4, colorref@8, a@16, b@24,
+  c@32, d@40, text desc@48), image → `{bitmap, path}` 16 bytes။ `rt_app_color` က
+  color ကို run time တွင် ဖတ် (trim, lowercase, space ဖြုတ်; နာမည် ၂၇ ခု +
+  `#RGB`/`#RRGGBB`; မ မှန် → `E125`)။ `rect`/`circle`/`line`/`text`/`clear` က
+  `rt_app_shape_slot` ဖြင့် shape ထည့်/ရှင်းပြီး `rt_app_invalidate` ခေါ်သည်။
+  `rt_app_paint` ကို wndproc ၏ `WM_PAINT` (`BeginPaint`/`EndPaint`) က ခေါ်သည် —
+  canvas ကို GDI (`FillRect`/`CreateSolidBrush`/`Rectangle`/`Ellipse`/`CreatePen`/
+  `MoveToEx`/`LineTo`/`SetTextColor`/`SetBkMode`/`TextOutW`) ဖြင့်၊ image ကို GDI+
+  (`GdiplusStartup` တစ်ကြိမ်, `GdipCreateBitmapFromFile`, `GdipGetImageWidth`/`Height`,
+  `GdipCreateFromHDC`, `GdipDrawImageRectI`, `GdipDeleteGraphics`) ဖြင့် ဆွဲသည်။
+  `rt_app_image` က ပုံကို ဖတ်၍ widget ကို ပုံ၏ pixel အရွယ်ဖြင့် ဖန်တီးသည်;
+  `get(image)` → path စာသား; `set(image, path)` → path စာသား ပြောင်း;
+  `get(canvas)`/`set(canvas)` → `E122`။ `stdlib` app table တွင် `image`(4),
+  `canvas`(5), `rect`(6), `circle`(5), `line`(6), `text`(5), `clear`(1); analyzer နှင့်
+  gen က `rt_app_image`/`rt_app_canvas`/`rt_app_rect`/`rt_app_circle`/`rt_app_line`/
+  `rt_app_text`/`rt_app_clear` ခေါ်သည်။
+- စစ်: `tests/app/sample.png` (၆×၄), `probe_canvas.akk`, `probe_canvas_clear.akk`,
+  `probe_image.akk`; `appcheck.py` ၏ `canvas_check` (canvas child window + WM_PAINT
+  + `clear`) နှင့် `image_check` (image child + `sample.png`; stdout `sample.png`,
+  `other.png`, `done`) နှင့် error probe ၅ ခု (`bad_color` → `E125`, `not_canvas`,
+  `get`/`set` canvas, `image_missing` → `E122`); `tests/native` ၏ `app_graphics_ok`
+  build ၃ ခု။
+- မှတ်ချက်: `FillRect` သည် `user32.dll` (gdi32 မ ဟုတ်); GDI+ status ၃၂-bit ၍
+  `shl rax, 32` ပြီးမှ စစ်သည်; `set(image, path)` က ပုံကို ပြန် load မ လုပ်ပါ;
+  shape များသည် run-time ဖြစ်၍ canvas ၏ `WM_PAINT` ၌သာ ဆွဲသည်။
+
+#### 8K-5 — `number`/`color`/`font` (ပြီး)
+
+- လုပ်: widget record ကို 64 → 96 bytes (`+64` fg၊ `+72` bg၊ `+80` brush၊
+  `+88` font; မ သတ်မှတ်ရင် `STYLE_UNSET = -1`)။ `rt_app_number(tag, word)`
+  သည် widget handle (label/button/input/textarea/choice/listbox/image) သို့မဟုတ်
+  စာသားကို ဖတ်၍ run time တွင် ကိန်းခွဲသည် — ASCII space ကို trim, `+`/`-`,
+  ASCII နှင့် မြန်မာဂဏန်း (U+1040–U+1049), `.` တစ်ခုအထိ; အလွတ် → int `0`;
+  `.` မ ပါ → int, ပါ → float; မ မှန် → `E128`; checkbox → `E126`; table/canvas
+  → `E122`; အခြား tag → `E126`။ `rt_app_color_set(handle, fg, bg)` က colour
+  များကို `rt_app_color` ဖြင့် ဖတ် (မ မှန် → `E125`), bg brush
+  (`CreateSolidBrush`) ဖန်တီး, `InvalidateRect`; wndproc က `WM_CTLCOLOR*`
+  (STATIC/EDIT/BTN/LISTBOX) တွင် `SetTextColor`/`SetBkColor` လုပ်၍ brush
+  ပေး; canvas သည် bg ရှိလျှင် ထို colour ဖြင့် ဖြည့်။ `rt_app_font_set(handle,
+  name, size)` က `CreateFontW` (height = -size, 6–96 clamp, weight 400,
+  DEFAULT_CHARSET) ဖြင့် font လုပ်ပြီး `WM_SETFONT` ပို့။ `stdlib` app table
+  တွင် `number`(1), `color`(2; နောက်ဆုံး arg မ ပါဘဲ ရ), `font`(3); analyzer က
+  `number` → Dynamic, `color` arg များ Str/Null, `font` name Str + size number;
+  gen က `rt_app_number`/`rt_app_color_set`/`rt_app_font_set` ခေါ်သည်။
+- စစ်: `tests/app/probe_number.akk` (stdout ၈ ကြောင်း; float `-7.0`),
+  `probe_style.akk` (window/child + repaint/WM_CTLCOLOR); error probe ၄ ခု
+  (`bad_color` → `E125`, `bad_text` → `E128`, `checkbox` → `E126`, `canvas` →
+  `E122`); `appcheck.py` ၏ `number_check`, `style_check`, `style_error_check`;
+  `tests/native` ၏ `app_graphics_ok` build ၅ ခု။
+- မှတ်ချက်: button/checkbox ၏ အရောင်သည် theme ကြောင့် မ ပြောင်းနိုင်ပါ;
+  canvas text သည် font မ သုံး; font အဟောင်း မ ဖျက်; space trim သည် ASCII
+  space သာ။
+
+#### 8K-6 — `on_key`/`every` (ပြီး)
+
+- လုပ်: `rt_app_on_key(window, key, callback_id)` က key အမည်ကို ASCII space
+  trim + lowercase copy လုပ်၍ `KEY_NAMES` (interpreter ၏ key အမည်/alias ၈၅ ခု →
+  Windows virtual-key code) နှင့် `rt_cmp_str` ဖြင့် နှိုင်းသည်; မ မှန် → `E124`;
+  binding table `{ hwnd, vk, callback_id }` 24 bytes × `MAX_KEYS = 32`;
+  `rt_app_every(window, ms, callback_id)` က ms ကို double မှ truncate, 1..
+  86,400,000 clamp (<1 → `E124`), timer table `{ hwnd, timer_id, ms,
+  callback_id }` 32 bytes × `MAX_TIMERS = 32` (id 300+index), `SetTimer`။
+  `rt_app_run` message loop က `WM_KEYDOWN` ကို စစ်: active window ၏ binding ရှိလျှင်
+  `native_app_click(callback_id)` ခေါ်၍ key ကို consume; text box (kind 3/4)
+  သည် key ရှိစဉ် Enter/Escape/Tab/arrows ၄ ခုသာ ရောက်သည်။ wndproc က
+  `WM_TIMER` တွင် active window ၏ timer ကိုသာ ခေါ်သည်။ `backend::app` ၏
+  callback စာရင်းက button အပြင် `on_key`/`every` arg 2 ပါ စုသည်; analyzer က
+  callback အမည် literal + ရှိသော function ဖြစ်ရမည် (`E177`), gen က id ပို့သည်။
+  `stdlib` app table တွင် `on_key`(3), `every`(3)။
+- စစ်: `tests/app/probe_events.akk` (timer `tick`, key `a`, `enter` အစဉ်);
+  error probe ၂ ခု (`bad_key`, `zero_ms` → `E124`); `appcheck.py` ၏
+  `events_check`/`events_error_check`; `tests/native` ၏ `app_graphics_ok` build
+  ခြောက်ခုနှင့် `app_event_callback_refused` (`E177`)။
+- မှတ်ချက်: `on_key` သည် `WM_KEYDOWN` သာ; `every` timer များကို window ပိတ်လျှင်
+  `KillTimer` မ ခေါ် (active မ ဟုတ်လျှင် လျစ်လျူရှု); App callback များသည်
+  top-level binding ကို မ ဖတ်နိုင်ပါ (probe ကို စာသား print ဖြင့် စစ်သည်)။
 
 ### 8L — Linux run စစ်
 

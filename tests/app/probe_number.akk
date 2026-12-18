@@ -1,0 +1,27 @@
+# The style calls (step 8K-5): `App.number` reads a text box or a piece of
+# text as an int or a float. The driver closes the window after a moment.
+App ကို သုံးပါ။
+
+w အတွက် App ၏ screen(360, 280) ကို လုပ်ပါ။
+App ၏ title(w, "Akkhara App number") ကို လုပ်ပါ။
+
+a အတွက် App ၏ input(w, 20, 20, 120) ကို လုပ်ပါ။
+b အတွက် App ၏ input(w, 20, 60, 120) ကို လုပ်ပါ။
+e အတွက် App ၏ input(w, 20, 100, 120) ကို လုပ်ပါ။
+
+App ၏ set(a, "12") ကို လုပ်ပါ။
+App ၏ set(b, "-3.5") ကို လုပ်ပါ။
+
+x အတွက် App ၏ number(a) ကို လုပ်ပါ။
+y အတွက် App ၏ number(b) ကို လုပ်ပါ။
+
+x ကို ဖော်ပြပါ။
+y ကို ဖော်ပြပါ။
+App ၏ number(e) ကို ဖော်ပြပါ။
+App ၏ number(" 42 ") ကို ဖော်ပြပါ။
+App ၏ number("၅") ကို ဖော်ပြပါ။
+(x + 1) ကို ဖော်ပြပါ။
+(y + y) ကို ဖော်ပြပါ။
+
+App ၏ run(w) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။

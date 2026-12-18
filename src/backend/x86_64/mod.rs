@@ -2201,6 +2201,118 @@ fn learn_instruction(
                     changed |= learn_app_number(&args[3], typed)?;
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
                 }
+                // The list widgets (step 8K-2): a choice and a listbox take a
+                // list of items as text, and `items` answers a list of text.
+                "choice" | "listbox" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    if let Some(kind) = kind_of(&args[1], typed) {
+                        if kind != Kind::List {
+                            return Err(unsupported(&format!(
+                                "a {name} whose items are a {} (it wants a list)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                    let count = if name == "choice" { 4 } else { 6 };
+                    for position in 2..count {
+                        changed |= learn_app_number(&args[position], typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                // `items` answers a list of text (choice/listbox) or a list of
+                // rows (table), so its elements have no one static shape.
+                "items" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_collection(*dest, Shape::list(Shape::Unsettled), typed)?;
+                }
+                "set_items" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    if let Some(kind) = kind_of(&args[1], typed) {
+                        if kind != Kind::List {
+                            return Err(unsupported(&format!(
+                                "a set_items whose items are a {} (it wants a list)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                }
+                // The table widgets (step 8K-3): headers and rows are lists,
+                // `cell` answers a cell's text, `set_cell` writes any value.
+                "table" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    if let Some(kind) = kind_of(&args[1], typed) {
+                        if kind != Kind::List {
+                            return Err(unsupported(&format!(
+                                "a table whose headers are a {} (it wants a list)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                    if let Some(kind) = kind_of(&args[2], typed) {
+                        if kind != Kind::List {
+                            return Err(unsupported(&format!(
+                                "a table whose rows are a {} (it wants a list)",
+                                kind.name()
+                            )));
+                        }
+                    }
+                    for position in 3..7 {
+                        changed |= learn_app_number(&args[position], typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "cell" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_app_number(&args[1], typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
+                }
+                "set_cell" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_app_number(&args[1], typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                }
+                // The image and canvas widgets (step 8K-4): an image takes a
+                // path, a canvas takes x/y/w/h, and each drawing call takes
+                // numbers and a colour text.
+                "image" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                    changed |= learn_app_number(&args[3], typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "canvas" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    for position in 1..5 {
+                        changed |= learn_app_number(&args[position], typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
+                }
+                "rect" | "line" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    for position in 1..5 {
+                        changed |= learn_app_number(&args[position], typed)?;
+                    }
+                    changed |= learn_operand(&args[5], Kind::Str, typed)?;
+                }
+                "circle" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    for position in 1..4 {
+                        changed |= learn_app_number(&args[position], typed)?;
+                    }
+                    changed |= learn_operand(&args[4], Kind::Str, typed)?;
+                }
+                "text" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_app_number(&args[1], typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                    changed |= learn_operand(&args[3], Kind::Str, typed)?;
+                    changed |= learn_operand(&args[4], Kind::Str, typed)?;
+                }
+                "clear" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                }
                 // `get` answers text or a checkbox's `True`/`False`, so its
                 // kind is settled only at run time; `set` takes any value and
                 // converts it the way the library does.
@@ -2211,6 +2323,45 @@ fn learn_instruction(
                 "set" => {
                     changed |= learn_operand(&args[0], Kind::Object, typed)?;
                 }
+                // The style calls (step 8K-5): `number` reads a widget or
+                // text as int/float (`Dynamic` at build time), `color` takes
+                // colour texts (null leaves one out) and `font` a name and a
+                // size.
+                "number" => {
+                    match kind_of(&args[0], typed) {
+                        Some(Kind::Object | Kind::Str | Kind::Dynamic) => {}
+                        Some(other) => {
+                            return Err(unsupported(&format!(
+                                "an `App.number` argument of a {} (it wants a widget or text)",
+                                other.name()
+                            )))
+                        }
+                        None => {
+                            return Err(unsupported(
+                                "an `App.number` argument whose kind is not settled",
+                            ))
+                        }
+                    }
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                }
+                "color" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    for position in 1..args.len() {
+                        if let Some(kind) = kind_of(&args[position], typed) {
+                            if !matches!(kind, Kind::Str | Kind::Null | Kind::Dynamic) {
+                                return Err(unsupported(&format!(
+                                    "an `App.color` colour of a {} (it wants text or null)",
+                                    kind.name()
+                                )));
+                            }
+                        }
+                    }
+                }
+                "font" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                    changed |= learn_app_number(&args[2], typed)?;
+                }
                 "move" | "resize" => {
                     changed |= learn_operand(&args[0], Kind::Object, typed)?;
                     changed |= learn_app_number(&args[1], typed)?;
@@ -2219,8 +2370,42 @@ fn learn_instruction(
                 "show" | "hide" | "enable" | "disable" => {
                     changed |= learn_operand(&args[0], Kind::Object, typed)?;
                 }
+                // The events (step 8K-6): `on_key` takes a key name, `every`
+                // a number of milliseconds, and both a callback name that
+                // has to be a function of this program (bound at build time,
+                // like a button's).
+                "on_key" | "every" => {
+                    changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                    if name == "on_key" {
+                        changed |= learn_operand(&args[1], Kind::Str, typed)?;
+                    } else {
+                        changed |= learn_app_number(&args[1], typed)?;
+                    }
+                    let Operand::Const(Const::Str(callback)) = &args[2] else {
+                        return Err(unsupported(&format!(
+                            "an {name} whose callback is not a function name written as text"
+                        )));
+                    };
+                    if program.index_of(callback).is_none() {
+                        return Err(unsupported(&format!(
+                            "an {name} whose callback \"{callback}\" is not a function of this program"
+                        )));
+                    }
+                }
                 "run" | "close" => {
                     changed |= learn_operand(&args[0], Kind::Object, typed)?;
+                }
+                // The dialogs: `message` prints its text in a popup and
+                // answers nothing; `ask` answers its Yes/No as a bool;
+                // `pick_file` answers the chosen path, or empty text.
+                "message" | "ask" => {
+                    changed |= learn_operand(&args[0], Kind::Str, typed)?;
+                    if name == "ask" {
+                        changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+                    }
+                }
+                "pick_file" => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
                 }
                 other => return Err(unsupported(&format!("a library call to \"{other}\""))),
             }

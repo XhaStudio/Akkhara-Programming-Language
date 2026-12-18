@@ -1,0 +1,10 @@
+# Step 8K-6 refusal: a key name `App.on_key` does not know is E124.
+App ကို သုံးပါ။
+
+fn on_tick() {
+    "tick" ကို ဖော်ပြပါ။
+}
+
+w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
+App ၏ on_key(w, "NoSuchKey", "on_tick") ကို လုပ်ပါ။
+"unreachable" ကို ဖော်ပြပါ။

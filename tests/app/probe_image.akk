@@ -1,0 +1,17 @@
+# The image widget (step 8K-4): `App.image` reads `sample.png` (6 x 4), its
+# own size becomes the widget's size, `get` reports the path and `set` changes
+# the path text. The driver closes the window after a moment so the picture
+# paints (scaled to the new size).
+App ကို သုံးပါ။
+
+w အတွက် App ၏ screen(360, 280) ကို လုပ်ပါ။
+App ၏ title(w, "Akkhara App image") ကို လုပ်ပါ။
+
+pic အတွက် App ၏ image(w, "sample.png", 20, 20) ကို လုပ်ပါ။
+App ၏ get(pic) ကို ဖော်ပြပါ။
+App ၏ set(pic, "other.png") ကို လုပ်ပါ။
+App ၏ get(pic) ကို ဖော်ပြပါ။
+App ၏ size(pic, 40, 30) ကို လုပ်ပါ။
+
+App ၏ run(w) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။

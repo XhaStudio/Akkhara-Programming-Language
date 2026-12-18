@@ -77,6 +77,33 @@ constructor၊ function နှင့် class method တို့၏ argument �
   table ကို ပရိုဂရမ်ကိုယ်တိုင် `rt_route_add` ဖြင့် ဆောက်သည်; မ မှန်သော path၊
   ထပ်သော route၊ စာသား မ ဟုတ်သော path ကို registration run သည့်အခါ `E130`
   ပစ်သည် (`server_dynamic_route_ok.akk`, `probe_dynamic.akk`)။
+- `App` တွင် window တစ်ခုထက်ပို ဖွင့်နိုင်ပြီ — window တစ်ခုစီတွင် ကိုယ်ပိုင်
+  handle နှင့် title/widget များ ရှိသည်; `App.run(w)` သည် ပွင့်နေသော window
+  အားလုံးကို ပြ၍ `w` ပိတ်သည့်အခါ ပြန်သည်; button callback သည် active
+  window ၏ click ကိုသာ run သည် (`probe_windows.akk`, `appcheck.py`)။
+- `App.message`၊ `App.ask` နှင့် `App.pick_file` သည် system ၏ dialog များ
+  (`MessageBoxW`, `GetOpenFileNameW`) ကို သုံးပြီ (`probe_dialogs.akk`,
+  `appcheck.py`); `App.pick_file` သည် cancel တွင် `""` ပြန်သည်။
+- `App.choice` (ComboBox)၊ `App.listbox` (ListBox)၊ `App.items` နှင့်
+  `App.set_items` ကို ထောက်ပံ့ပြီ — item များသည် စာသား; `get`/`set` က
+  ရွေးထားသော item ကို ဖတ်/ရွေးသည်; `set_items` က item များ အစားထိုးပြီး
+  ရှိနေသော ရွေးမှုကို ဆက်ထားသည် (`probe_lists.akk`, `appcheck.py`)။
+- `App.table`၊ `App.cell` နှင့် `App.set_cell` ကို ထောက်ပံ့ပြီ — table ကို
+  `ListBox` လိုင်းများအဖြစ် (header လိုင်း + အတန်းတစ်ခုစီ၊ cell များကို
+  ` | ` ဖြင့် ဆက်) ပြသည်; `get(t)`/`set(t, index)` က ရွေးထားသော အတန်းကို
+  ဖတ်/ရွေးသည်; `items(t)`/`set_items(t, list)` က အတန်းများကို ဖတ်/အစားထိုးသည်
+  (`probe_table.akk`, `appcheck.py`)။
+- `App.canvas` (rect/circle/line/text/clear; GDI) နှင့် `App.image` (GDI+
+  ဖြင့် ပုံဖတ်/ဆွဲ) ကို ထောက်ပံ့ပြီ — canvas သည် shape ၂၅၆ ခုအထိ မှတ်ပြီး
+  `WM_PAINT` တွင် ဆွဲသည်; color သည် နာမည် သို့မဟုတ် `#RGB`/`#RRGGBB` (မ မှန် →
+  `E125`); `get(image)`/`set(image, path)` က path စာသားကို ဖတ်/ပြောင်းသည်
+  (`probe_canvas.akk`, `probe_canvas_clear.akk`, `probe_image.akk`, `appcheck.py`)။
+- `App.number` (widget/text → int/float), `App.color` (fg/bg; `WM_CTLCOLOR*`)
+  နှင့် `App.font` (`CreateFontW` + `WM_SETFONT`) ကို ထောက်ပံ့ပြီ
+  (`probe_number.akk`, `probe_style.akk`, `appcheck.py`)။
+- `App.on_key` (key binding; `WM_KEYDOWN`) နှင့် `App.every` (`SetTimer` +
+  `WM_TIMER`) ကို ထောက်ပံ့ပြီ — callback ကို build time တွင် function အတိုင်း
+  ချိတ်သည်; key အမည် မ မှန်/ms 0 → `E124` (`probe_events.akk`, `appcheck.py`)။
 
 ## ၃။ Argument အရေအတွက်ကို build အချိန်တွင် စစ်ခြင်း
 
@@ -152,6 +179,27 @@ run ဖြစ်သည်။
   (constant) က `E177`၊ run-time `https://` က `E080`/`E081` ဆဲ။
 - `server` route table သည် run time တွင် ဆောက်ပြီး route ၂၅၆ ခုအထိ ထည့်နိုင်သည်;
   handler အမည်ကို route မှတ်သည့်နေရာတွင် literal ရေးရမည် (`E177`)။
+- `App` သည် window ၁၆ ခုအထိ ဖွင့်နိုင်သည်; ၁၇ ခုမြောက်က run time စာကြောင်း
+  နှင့် exit 1 (interpreter တွင် ကန့်သတ်မရှိ)။ active window မဟုတ်သော
+  window ၏ button click က callback မ run။
+- `App` library သည် Windows တွင်သာ; Linux build တွင် `E177`။ `on_key` key
+  binding ၃၂ ခုအထိ, `every` timer ၃၂ ခုအထိ (ms ကို 1..86,400,000 clamp);
+  `on_key` သည် `WM_KEYDOWN` သာ ဖမ်းပြီး text box တွင် Enter/Escape/Tab/
+  arrows ၄ ခုသာ ရောက်သည်; window ပိတ်လျှင် timer ကို `KillTimer` မ ခေါ်ဘဲ
+  active မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်။ **App callback function များသည်
+  top-level binding ကို မ ဖတ်နိုင်ပါ** (button၊ `on_key`၊ `every` အားလုံး;
+  စာသား/ကိန်းသေများသာ သုံးနိုင်သည်)။
+- canvas သည် shape ၂၅၆ ခုအထိ သိမ်းသည်; `set(image, path)`
+  က path စာသားကိုသာ ပြောင်းပြီး ပုံကို ပြန် မ load; `image`/GDI+ သည်
+  Windows တွင်သာ (Linux build တွင် `E177`)။ `App.color` ၏ button/checkbox
+  အရောင်သည် Windows theme ကြောင့် မ ပြောင်းနိုင်ပါ; canvas text သည်
+  `App.font` မ သုံး; font size သည် ၆–၉၆ pixel အထိ; `App.number` ရလဒ်သည်
+  run-time dynamic ၍ decimal point မ ပါလျှင် int၊ ပါလျှင် float ဖြစ်သည်။
+  `choice`/`listbox` ၏ item နှင့် table ၏ cell များသည် စာသား (int/float/bool
+  ကို စာသားအဖြစ် ပြောင်း); table ကို grid မဟုတ်ဘဲ `ListBox` လိုင်းများအဖြစ်
+  ပြသည်; `set(table, value)` က ကိန်းပြည့် (`TAG_INT`) သာ လက်ခံသည်;
+  မ ပါသော item/အတန်း/ကော်လံ၏ `E122` စာသားသည် interpreter စာသားနှင့်
+  အတိအကျ မ တူပါ။
 
 ---
 

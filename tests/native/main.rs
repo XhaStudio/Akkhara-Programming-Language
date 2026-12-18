@@ -3976,10 +3976,136 @@ fn the_app_library_builds_a_window_program() {
             failures.push(format!("{name}: the build wrote no executable"));
         }
     }
+    // Two windows in one program (step 8J-2): each `App.screen` has its own
+    // handle, so the second window builds too.
+    {
+        let name = "app_windows_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join("probe_windows.akk");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("app")
+                .join("probe_windows.akk"),
+            &source,
+        )
+        .expect("the probe");
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a two-window program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // The dialogs (step 8K-1): `App.message`, `App.ask` and `App.pick_file`
+    // build like the rest of the library.
+    {
+        let name = "app_dialogs_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join("probe_dialogs.akk");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("app")
+                .join("probe_dialogs.akk"),
+            &source,
+        )
+        .expect("the probe");
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a dialog program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // The list widgets (step 8K-2): `App.choice`, `App.listbox`, `App.items`
+    // and `App.set_items` build like the rest of the library.
+    {
+        let name = "app_lists_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join("probe_lists.akk");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("app")
+                .join("probe_lists.akk"),
+            &source,
+        )
+        .expect("the probe");
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a list-widget program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // The table widget (step 8K-3): `App.table`, `App.cell` and
+    // `App.set_cell` build like the rest of the library.
+    {
+        let name = "app_table_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join("probe_table.akk");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("app")
+                .join("probe_table.akk"),
+            &source,
+        )
+        .expect("the probe");
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name}: `akk build` refused a table program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name}: the build wrote no executable"));
+        }
+    }
+    // The image and canvas widgets (step 8K-4): `App.image`, `App.canvas` and
+    // the drawing calls build like the rest of the library.
+    for probe in [
+        "probe_canvas.akk",
+        "probe_canvas_clear.akk",
+        "probe_image.akk",
+        "probe_number.akk",
+        "probe_style.akk",
+        "probe_events.akk",
+    ] {
+        let name = "app_graphics_ok";
+        let dir = work_dir(name, "build");
+        let source = dir.join(probe);
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join("app")
+                .join(probe),
+            &source,
+        )
+        .expect("the probe");
+        let built = build(&source, true);
+        if !built.status.success() {
+            failures.push(format!(
+                "{name} ({probe}): `akk build` refused a graphics program: {}",
+                text(&built.stderr)
+            ));
+        } else if !executable_for(&source).exists() {
+            failures.push(format!("{name} ({probe}): the build wrote no executable"));
+        }
+    }
     // A button whose callback names no function is the documented refusal:
     // the callback is bound at build time, so the name has to exist by then.
-    {
-        let name = "app_callback_refused";
+    for name in ["app_callback_refused", "app_event_callback_refused"] {
         let dir = work_dir(name, "refuse");
         let source = dir.join(format!("{name}.akk"));
         fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");

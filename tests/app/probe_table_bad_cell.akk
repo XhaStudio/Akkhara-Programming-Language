@@ -1,0 +1,7 @@
+# Step 8K-3 refusal: a cell outside the table is the interpreter's E122.
+App ကို သုံးပါ။
+
+w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
+t အတွက် App ၏ table(w, [], [["A"]], 10, 10, 100, 100) ကို လုပ်ပါ။
+App ၏ cell(t, 5, 0) ကို ဖော်ပြပါ။
+"unreachable" ကို ဖော်ပြပါ။

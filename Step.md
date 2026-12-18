@@ -2716,3 +2716,349 @@ userinfo ကို percent-decode မ လုပ်ပါ။
 **ကန့်သတ်ချက်:** `cargo test --test native` အပြည့်ကို မ run ပါ (server test
 တစ်ခုသာ); 8J-2 ဒုတိယ window မ လုပ်ရသေး။
 
+## 8J-2 — `App` ဒုတိယ window
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` — `probe_app.akk`
+   (window တစ်ခု) နှင့် `probe_windows.akk` (window နှစ်ခု) build အောင်။
+3. `python tests/app/appcheck.py` — probe ဟောင်း (`probe_app`၊ `probe_values`)
+   အားလုံး အောင် (window တစ်ခုအပြုအမူ မ ပြောင်း) + probe အသစ် `probe_windows.akk`:
+   - w1 (title "Akkhara App one") နှင့် w2 (title "Akkhara App two") နှစ်ခုလုံး
+     run(w1) စတင်သည်နှင့် ပွင့်နေသည်; တစ်ခုစီတွင် button ("One"/"Two") ရှိသည်။
+   - run(w1) အတွင်း w1 button click → "one"; w2 button click → callback မ run
+     (active window မဟုတ်); w1 ကို `WM_CLOSE` → run(w1) ပြန်၍ "one done";
+     w2 ဆဲ ရှိသည်။
+   - run(w2) အတွင်း w2 button click → "two"; w2 ကို `WM_CLOSE` → run(w2) ပြန်၍
+     "done"; exit 0; stdout = `["one", "one done", "two", "done"]`; stderr ဗလာ။
+4. `probe_window_limit.akk` (window ၁၇ ခု) — ၁၇ ခုမြောက်တွင် run-time
+   စာကြောင်း (`App တွင် ဝင်းဒိုး 16 ခုထက် ပို ဖွင့်၍ မရပါ။`) နှင့် exit 1။
+5. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ်**
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 246/0 | ၅၂.၆ စက္ကန့် |
+| `cargo test --test native the_app_library_builds_a_window_program` | 1/0 | ၃.၅ စက္ကန့်; `probe_app.akk` + `probe_windows.akk` build |
+| `python tests/app/appcheck.py` | အောင် | `probe_app`၊ `probe_values`၊ `probe_windows` (၂ window)၊ `probe_window_limit` (၁၇ ခုမြောက် → exit 1) |
+
+**ရလဒ်**
+
+- ရှေးဟောင်း single-window probe နှစ်ခု (`probe_app`၊ `probe_values`) နှင့်
+  `appcheck.py` အားလုံး အောင် — window တစ်ခုအပြုအမူ မ ပြောင်း။
+- `probe_windows.akk`: window နှစ်ခုလုံး ပွင့်သည်; run(w1) အတွင်း w1 click
+  → "one"; w2 click → မ run (active မ ဟုတ်); w1 ပိတ် → "one done"; w2 ဆဲ ရှိ;
+  run(w2) အတွင်း w2 click → "two"; w2 ပိတ် → "done", exit 0; stdout
+  `["one", "one done", "two", "done"]`။
+- `probe_window_limit.akk`: ၁၇ ခုမြောက် `App.screen` က
+  `App တွင် ဝင်းဒိုး 16 ခုထက် ပို ဖွင့်၍ မရပါ။` ရေးပြီး exit 1။
+- ေတွ့ရသည့် အမှား: `rt_app_fail` က descriptor ကို `rdi` ဖြင့် ထားသဖြင့်
+  `rt_print_str` (`rax` လို) တွင် segfault ဖြစ်ခဲ့သည် — `mov rax, rdi`
+  ထည့်ပြီး ပြင်သည်။
+
+**ကန့်သတ်ချက်:** window ၁၆ ခုအထိ (interpreter တွင် ကန့်သတ် မ ရှိ); active
+window မဟုတ်သော click ကို မ run (interpreter အတိုင်း); `cargo test --test
+native` အပြည့် နှင့် `--test build`/`--test parity` ကို ဤအဆင့်တွင် မ run ပါ။
+
+## 8K-1 — `App` dialog မ်ား (`message`၊ `ask`၊ `pick_file`)
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` —
+   `probe_dialogs.akk` build အောင်။
+3. `python tests/app/appcheck.py` — probe ဟောင်းများ အားလုံး အောင် +
+   `probe_dialogs.akk`:
+   - `App.message("hello dialog")` က `#32770` dialog (title "Akkhara App") ဖွင့်သည်;
+     `WM_COMMAND` IDOK (1) ပို့လျှင် ပြန်၍ "after message" ေရးသည်။
+   - `App.ask("are you sure")` တွင် IDYES (6) ပို့လျှင် `True` ေရးသည်။
+   - `App.pick_file()` တွင် IDCANCEL (2) ပို့လျှင် `""` (အလွတ်လိုင်း) ေရး၍
+     ဆက်ေရးသည်။
+   - `App.run(w)` (w ပိတ်ပြီး) ပြန်၍ "done"၊ exit 0; stderr ဗလာ။
+4. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ်**
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 246/0 | ၅၂.၆ စက္ကန့် |
+| `cargo test --test native the_app_library_builds_a_window_program` | 1/0 | ၄.၈ စက္ကန့်; `app_dialogs_ok` ပါ |
+| `python tests/app/appcheck.py` | အောင် | probe အားလုံး + `dialogs_check` (message OK, ask Yes → `True`, pick_file Cancel → `""`) |
+
+**ရလဒ်**
+
+- `App.message("hello dialog")` က `#32770` dialog (title "Akkhara App") ဖွင့်၍
+  OK နှိပ်လျှင် "after message" ေရးသည်။
+- `App.ask("are you sure")` တွင် Yes နှိပ်လျှင် `True` ေရးသည်။
+- `App.pick_file()` တွင် Cancel နှိပ်လျှင် `""` (အလွတ်လိုင်း) ေရး၍ `App.run(w)`
+  (w ပိတ်ပြီး) ပြန်ကာ "done"၊ exit 0; stdout
+  `["after message", "True", "", "done"]`; stderr ဗလာ။
+- မှတ်တမ်း: appcheck တွင် dialog ၏ button ကို `BM_CLICK` (child `Button`
+  window) ဖြင့် နှိပ်ရသည်; dialog သို့ `WM_COMMAND` တစ်ခုတည်း (lParam မ ပါ) ပို့လျှင်
+  မ ပိတ်ပါ။ `MessageBoxW` MB_OK button က control id 2 ဖြစ်သည်။
+
+**ကန့်သတ်ချက်:** `pick_file` ၏ cancel case သာ စစ်သည် (ဖိုင် ရွေးသည့်
+case မ စစ်); filter မ ထည့်ပါ။ `cargo test --test
+native` အပြည့်၊ `--test build`/`--test parity` ကို ဤအဆင့်တွင် မ run ပါ။
+
+## 8K-2 — `App` choice၊ listbox၊ items၊ set_items
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` —
+   `probe_lists.akk` build အောင်။
+3. `python tests/app/appcheck.py` — probe ဟောင်းများ အားလုံး အောင် +
+   `probe_lists.akk`:
+   - window "Akkhara App lists" အောက်တွင် `ComboBox` နှင့် `ListBox`
+     control နှစ်ခု တကယ် ရှိသည်။
+   - stdout အစဉ်အတိုင်း: `""` (ရွေးမှု မရှိ), `Green`, `["Red", "Green", "Blue"]`,
+     `Tue`, `Tue` (set_items နောက် ရွေးမှု ဆဲ), `["A", "Tue", "C"]`, `""`
+     (choice item မ ရှိတော့၍ ရွေးမှု ဖျက်), `""` (listbox ကို `""`
+     ဖြင့် ရွေးမှု ဖျက်), `done`; exit 0; stderr ဗလာ။
+   - error probe: choice ထဲ မ ပါသော item ကို `set` → exit 1 နှင့် `E122`;
+     choice ကို အလွတ် list ဖြင့် ဖန်တီး → exit 1 နှင့် `E122`။
+4. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ်**
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 246/0 | ၅၂.၁ စက္ကန့် |
+| `cargo test --test native the_app_library_builds_a_window_program` | 1/0 | ၆.၇ စက္ကန့်; `app_lists_ok` ပါ |
+| `python tests/app/appcheck.py` | အောင် | probe အားလုံး + `lists_check` (ComboBox/ListBox ရှိ, stdout စာကြောင်း ၉ ကြောင်း ကိုက်) + error probe ၂ ခု (exit 1, `E122`) |
+
+**ရလဒ်**
+
+- `App.choice(w, ["Red", "Green", "Blue"], 20, 20)` က `ComboBox`
+  (`CBS_DROPDOWNLIST`, 150×26)၊ `App.listbox(w, ["Mon", "Tue"], 20, 60, 160, 100)`
+  က `ListBox` control ဖန်တီးပြီး item များကို control ထဲ ထည့်သည်။
+- `get` သည် ရွေးထားသော item ၏ စာသား (မရွေးရင် `""`)၊ `set` သည်
+  item စာသားအလိုက် ရွေးသည် (listbox တွင် `""` ဖြင့် ရွေးမှု ဖျက်)။
+- `items(w)` သည် item များကို list of text အဖြစ် ပြန်; `set_items(w, list)`
+  သည် item များကို အစားထိုးပြီး ရွေးထားသော စာသား အသစ်ထဲတွင် ရှိနေက
+  ရွေးမှု ဆက်ထားသည်၊ မ ရှိတော့လျှင် ဖျက်သည်။
+- မှတ်တမ်း: (၁) widget ဖန်တီးရာတွင် caption မရှိသော / list widget အတွက်
+  wide-block slot (`-64`) ကို သုည မ ထည့်ခဲ့သဖြင့် `CreateWindowExW` က
+  garbage pointer ဖတ်၍ တစ်ခါတစ်ရံ crash ဖြစ်ခဲ့သည် — ယခု သုည ထည့်ပြီ။
+  (၂) `get` ၏ kind စစ်ချက်တွင် `CC_NE` ကို `CC_L` ပြောင်းပြီး listbox (kind 7)
+  ကို текстовый လမ်းကြောင်း မ ပို့တော့ပါ။
+
+**ကန့်သတ်ချက်:** item များသည် စာသား (int/float/bool ကိုလည်း စာသားအဖြစ်
+ပြောင်း); `items`/`set_items` ကို choice/listbox တွင်သာ ရ (table က 8K-3);
+item မ ပါသော `set` ၏ `E122` စာသားသည် interpreter စာသားနှင့် အတိအကျ
+မ တူပါ။ `cargo test --test native` အပြည့်၊ `--test build`/`--test parity` ကို
+ဤအဆင့်တွင် မ run ပါ။
+
+## 8K-3 — `App` table၊ cell၊ set_cell
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` —
+   `probe_table.akk` build အောင်။
+3. `python tests/app/appcheck.py` — probe ဟောင်းများ အားလုံး အောင် +
+   `probe_table.akk`:
+   - window "Akkhara App table" အောက်တွင် `ListBox` control ရှိသည်။
+   - stdout အစဉ်အတိုင်း: `Ada`, `20`, `[]` (ရွေးမှု မရှိ),
+     `["Grace", "Code", "20"]` (set(t,1) နောက်), `85` (set_cell),
+     `[["A", "B"], ["C", "D"]]` (items), `["C", "D"]` (set_items
+     နောက် ရွေးမှု ဆဲ), `[]` (set(t,-1) ဖြင့် ရွေးမှု ဖျက်), `done`;
+     exit 0; stderr ဗလာ။
+   - error probe ၃ ခု (`probe_table_bad_cell.akk`, `probe_table_bad_row.akk`,
+     `probe_table_not_table.akk`): exit 1 နှင့် `E122`။
+4. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ်**
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` | အောင် | error ၀ |
+| `cargo test --bin akk` | 246/0 | ၅၃.၁ စက္ကန့် |
+| `cargo test --test native the_app_library_builds_a_window_program` | 1/0 | ၈.၇ စက္ကန့်; `app_table_ok` ပါ |
+| `python tests/app/appcheck.py` | အောင် | ၂ ကြိမ် run; probe အားလုံး + `table_check` + error probe ၃ ခု |
+
+**ရလဒ်**
+
+- `App.table(w, headers, rows, x, y, w, h)` က `ListBox` control ဖန်တီးပြီး
+  header ရှိလျှင် ပထမလိုင်း၊ အတန်းတစ်ခုစီကို လိုင်းတစ်ခုအဖြစ် cell များကို
+  `" | "` ဖြင့် ဆက်၍ ပြသည်; data ကို widget record ၏ `+56` (`{headers, rows}`
+  block) တွင် သိမ်းသည် (record 56 → 64 bytes)။
+- `cell(t, row, col)` သည် cell စာသားကို ပြန်; `set_cell(t, row, col, value)` က
+  value ကို စာသားအဖြစ် ရေး၍ လိုင်းများ ပြန်ဆွဲသည် (ရွေးမှု ဆဲ)။
+  အတန်း/ကော်လံ မ ရှိ၊ သို့မဟုတ် table မ ဟုတ်လျှင် `E122`။
+- `get(t)` သည် ရွေးထားသော အတန်းကို list of text အဖြစ် (မရွေးရင် `[]`);
+  `set(t, i)` က အတန်း `i` ကို ရွေး (`-1` ရွေးမှု ဖျက်; မ ရှိ → `E122`);
+  `items(t)` အတန်းအားလုံးကို list of lists အဖြစ်; `set_items(t, list)` က
+  အတန်းများ အစားထိုးပြီး ရွေးမှုကို လိုင်းရှိနေက ဆဲ။
+- မှတ်တမ်း: appcheck ၌ window သည် widget များ မ ပြီးမီ ပေါ်လာနိုင်သဖြင့်
+  `ListBox`/`ComboBox` control မ ပေါ်မချင်း စောင့်ရန် ပြင်ခဲ့သည်
+  (`lists_check`, `table_check`); ပထမ run တွင် race ၍ မ အောင်ခဲ့သည်။
+
+**ကန့်သတ်ချက်:** table ကို grid မဟုတ်ဘဲ `ListBox` လိုင်းများအဖြစ် ပြသည်
+(ကော်လံအလိုက် ကွဲပြီး ပြသည့် grid control မ ဟုတ်); `set(table, value)` က
+ကိန်းပြည့် (`TAG_INT`) သာ လက်ခံသည် (float ကို `E122`); cell/row နံပါတ်
+ကို ကိန်းမှ ဖြတ် (truncate) သည်; `E122` စာသားများသည် interpreter စာသားနှင့်
+အတိအကျ မ တူပါ။ `cargo test --test native` အပြည့်၊ `--test build`/`--test
+parity` ကို ဤအဆင့်တွင် မ run ပါ။
+
+## 8K-4 — `App` image၊ canvas (rect/circle/line/text/clear)
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` —
+   `probe_canvas.akk`, `probe_image.akk` build အောင်။
+3. `python tests/app/appcheck.py` — probe ဟောင်းများ အားလုံး အောင် +
+   `canvas_check` နှင့် `image_check`:
+   - "Akkhara App canvas" window အောက်တွင် `AkkharaAppWindow` class child
+     (canvas) ရှိပြီး WM_PAINT က shape ၄ ခု + `clear` ကို crash မ ရှိဘဲ ဆွဲသည်;
+     stdout `done`; exit 0; stderr ဗလာ။
+   - "Akkhara App image" window အောက်တွင် `AkkharaAppWindow` class child
+     (image) ရှိပြီး `sample.png` (၆×၄) ကို GDI+ ဖြင့် ဖတ်/ဆွဲသည်; stdout
+     `sample.png`, `sample.png` (get), `done`; exit 0; stderr ဗလာ။
+   - error probe ၅ ခု: color မ မှန် → exit 1 + `E125`; non-canvas ပေါ် rect →
+     `E122`; `get(canvas)` → `E122`; `set(canvas, "x")` → `E122`; မ ရှိသော
+     ပုံဖိုင် → `E122`။
+4. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. `cargo build --bin akk` — error ၀။ compile အမှား: user32/gdi32/gdiplus closure များက
+   `data`/`imports` ကို တပြိုင်နက် borrow လုပ်၍ `E0524`; `imp` helper တစ်ခုတည်းဖြင့်
+   ဖြေ။
+2. `cargo test --test native the_app_library_builds_a_window_program` — 1 အောင်၊ ၀ ကျ
+   (12.2 စက္ကန့်; `probe_canvas.akk`, `probe_canvas_clear.akk`, `probe_image.akk` build)။
+3. `python tests/app/appcheck.py` — ၂ ကြိမ် run; နှစ်ကြိမ်လုံး အားလုံး အောင်။
+   `canvas_check` (`probe_canvas.akk`: canvas child + WM_PAINT shape ၄ ခု;
+   `probe_canvas_clear.akk`) နှင့် `image_check` (`sample.png` ၆×၄; stdout
+   `sample.png`, `other.png`, `done`) အောင်; error probe ၅ ခု အားလုံး ငြင်းသည်။
+4. `cargo test --bin akk` — 246 အောင်၊ ၀ ကျ (47.5 စက္ကန့်)။
+
+**စစ်ဆေးမှုအတွင်း တွေ့ပြီး ဖြေခဲ့သည့် run-time အမှားများ:**
+- `FillRect` သည် `gdi32.dll` မ ဟုတ်ဘဲ `user32.dll` တွင် ရှိသဖြင့် import မှားခဲ့၍
+  program များ load မရ (exit `0xC0000139`); DLL အလိုက် slot များ ဆက်တိုက်ရှိရန်
+  `open_file` (comdlg32) ကို user32 group ပြီးမှ ထည့်သည်။
+- `GdiplusStartup` ၏ argument များကို `rdi`/`rsi` (SysV) ဖြင့် ပေးခဲ့၍ token 0
+  ဖြစ်နေခဲ့သည်; Win64 ABI အတိုင်း `rcx`/`rdx`/`r8` ပြင်သည်။
+- GDI+ status သည် 32-bit ဖြစ်၍ `rax` အပေါ်ပိုင်း မသေချာ; `shl rax, 32` ပြီးမှ
+  `test` လုပ်သည်။
+
+**ကန့်သတ်ချက်:** GDI+ (ပုံဖတ်ခြင်း) သည် Windows တွင်သာ; canvas တစ်ခုလျှင် shape
+၂၅၆ ခုအထိ (ကျော်လျှင် `E125`); color ကို နာမည် ၂၇ ခု (red, blue, ...) နှင့်
+`#RGB`/`#RRGGBB` သာ; မ မှန် → `E125`; `rect`/`circle`/`line`/`text`/`clear` ကို
+canvas တွင်သာ (အခြား widget → `E122`); `get(canvas)`/`set(canvas)` → `E122`;
+`image` သည် ပုံဖိုင် မ ရှိ/မ ဖတ်နိုင်လျှင် `E122`; `set(image, path)` က path
+စာသားကိုသာ ပြောင်းသည် (ပုံကို ပြန် load မ လုပ်); `image` ၏ size သည် ပုံ၏ မူလ
+pixel အရွယ်ဖြင့် စ; `set` နောက် `get` က `other.png` ပြန်သဖြင့် မူလ စစ်ဆေးမှု
+စာသားထဲက `sample.png` နှစ်ကြောင်းကို `sample.png`, `other.png` ဟု ပြင်သည်;
+`cargo test --test native` အပြည့်၊ `--test build`/`--test parity` ကို ဤအဆင့်တွင်
+မ run ပါ။
+
+## 8K-6 — `App` `on_key`၊ `every`
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` —
+   `probe_events.akk` build အောင်; callback မ ရှိသော `on_key` ကို `E177`
+   ဖြင့် ငြင်း။
+3. `python tests/app/appcheck.py` — probe ဟောင်းများ အားလုံး အောင် +
+   `events_check` နှင့် `events_error_check`:
+   - `probe_events.akk`: callback များက `tick`၊ `a`၊ `enter` ကို ဖော်ပြသည်;
+     timer (250 ms) ကြောင့် `tick` ထွက်; `WM_KEYDOWN` `A` (0x41) → `a`;
+     `VK_RETURN` (0x0D) → `enter`; window ပိတ်; stdout သည် `tick`, `a`,
+     `enter` အစဉ်အတိုင်း ပါပြီး `done` ဖြင့် ဆုံး; exit 0; stderr ဗလာ။
+   - error probe ၂ ခု: key အမည် မ မှန် → exit 1 + `E124`;
+     `every(w, 0, ...)` → exit 1 + `E124`။
+4. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` — 1 အောင်၊ ၀ ကျ
+   (17.2 စက္ကန့်; `probe_events.akk` build; `app_callback_refused` နှင့်
+   `app_event_callback_refused` နှစ်ခုလုံး `E177` ဖြင့် ငြင်း)။
+3. `python tests/app/appcheck.py` — ၂ ကြိမ် run; နှစ်ကြိမ်လုံး အားလုံး အောင်။
+   `events_check`: timer `tick`၊ key `a`၊ key `enter` အစဉ်မှန်၊ `done`၊ exit 0;
+   `events_error_check` error probe ၂ ခု ငြင်းသည်။
+4. `cargo test --bin akk` — 246 အောင်၊ ၀ ကျ (39.8 စက္ကန့်)။
+
+**ဖြေခဲ့သည့် ပြဿနာ:** `probe_events.akk` ၏ callback များက label ကို
+`App.set` ဖြင့် ပြောင်းရန် top-level binding (`kl`) ကို ဖတ်ခဲ့သဖြင့် access
+violation ဖြစ်ခဲ့သည် (compiled App callback များသည် top-level binding ကို
+မ ဖတ်နိုင်ပါ — ယခင် ‌button callback များ၏ ကန့်သတ်ချက်အတိုင်း)။ ထို့ကြောင့်
+probe ကို callback များက စာသားကို တိုက်ရိုက် ဖော်ပြသည့် ပုံစံပြောင်းပြီး
+appcheck က stdout စာကြောင်းများဖြင့် စစ်သည်။
+
+**ကန့်သတ်ချက်:** `on_key` သည် message loop ၏ `WM_KEYDOWN` ကို ဖမ်းသည်
+(`WM_KEYUP`/char မ ဟုတ်); binding တွေ့လျှင် ထို key ကို consume လုပ်၍
+callback ကို ခေါ်သည်; text box (`input`/`textarea`) တွင် key ရှိစဉ်
+Enter/Escape/Tab/မြှား ၄ ခုသာ `on_key` သို့ ရောက်သည်; key အမည်ကို ASCII
+space trim + lowercase ဖြင့် ဖတ်ပြီး interpreter ၏ alias များ (`return`, `esc`,
+`plus`, `minus`, `slash`, `dot`, `comma` ...) ပါသည်; မ မှန် → `E124`;
+binding ၃၂ ခုအထိ။ `every` သည် `SetTimer` (id 300+) ဖြင့် run ပြီး
+`WM_TIMER` ကို wndproc က ကိုင်၍ active window ၏ timer ကိုသာ ခေါ်သည်;
+ms သည် double မှ truncate, 1..86,400,000 အထိ clamp; <1 → `E124`;
+timer ၃၂ ခုအထိ; window ပိတ်လျှင် timer ကို `KillTimer` မ ခေါ်ဘဲ active
+မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်; callback များသည် `native_app_click` id
+(button နှင့် တူသော 100+index) ကို မျှသည်; callback မှ raise လျှင် run
+ထွက်သည်။ top-level binding ကို callback ထဲက ဖတ်၍ မ ရပါ (အထက်ပါ);
+`cargo test --test native` အပြည့်၊ `--test build`/`--test parity` ကို
+ဤအဆင့်တွင် မ run ပါ။
+
+## 8K-5 — `App` `number`၊ `color`၊ `font`
+
+**စစ်ဆေးမှု (ကုဒ် မပြင် မီ ရေးသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` —
+   `probe_number.akk` နှင့် `probe_style.akk` build အောင်။
+3. `python tests/app/appcheck.py` — probe ဟောင်းများ အားလုံး အောင် +
+   `number_check`, `style_check`, `style_error_check`:
+   - `probe_number.akk`: input `"12"` → `number` က `12`; input `"-3.5"` → `-3.5`;
+     input အလွတ် → `0`; `number(" 42 ")` → `42`; `number("၅")` → `5`;
+     `12 + 1` → `13`; `-3.5 + -3.5` → `-7.0`; stdout ကိုက်ခြင်း; exit 0;
+     stderr ဗလာ။
+   - `probe_style.akk`: label/input/button/canvas ပေါ် `color` (fg+bg, fg
+     သာ) နှင့် `font` (Padauk 18, မ ရှိသော font 12, canvas font); window
+     "Akkhara App style" ပွင့်ပြီး WM_PAINT/repaint crash မ ရှိဘဲ ပိတ်; stdout
+     `styled`; exit 0; stderr ဗလာ။
+   - error probe ၄ ခု: `color` color မ မှန် → exit 1 + `E125`;
+     `number("twelve")` → `E128`; `number(checkbox)` → `E126`;
+     `number(canvas)` → `E122`။
+4. `cargo test --bin akk` — မပျက်။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --test native the_app_library_builds_a_window_program` — 1 အောင်၊ ၀ ကျ
+   (13.5 စက္ကန့်; `probe_number.akk`, `probe_style.akk` အပါ build)။
+3. `python tests/app/appcheck.py` — ၂ ကြိမ် run; နှစ်ကြိမ်လုံး အားလုံး အောင်။
+   `number_check` stdout `12`, `-3.5`, `0`, `42`, `5`, `13`, `-7.0`, `done`;
+   `style_check` window/child ပွင့်ပြီး ပိတ်၍ `styled`; `style_error_check`
+   error probe ၄ ခု အားလုံး ငြင်းသည်။ ပထမ run တွင် float ရလဒ် `-7.0` ကို
+   မူလ စစ်ဆေးမှုက `-7` ဟု မ ှားထားသဖြင့် မ အောင်ခဲ့သည်; မျှော်လင့်ချက်ကို
+   `-7.0` ဟု ပြင်သည် (float ကို `print` က `.0` ဖြင့် ရေးသည်)။
+4. `cargo test --bin akk` — 246 အောင်၊ ၀ ကျ (35.6 စက္ကန့်)။
+
+**ကန့်သတ်ချက်:** `App.number` ရလဒ်သည် run-time dynamic (`TAG_INT`/`TAG_FLOAT`);
+ကိန်းပြည့်ပုံစံ (decimal point မ ပါ) → int၊ decimal point ပါ → float; အလွတ်
+စာသား → `0`; မြန်မာဂဏန်း ၀–၉ ပါ; space ကို ASCII space (`<= 0x20`) ဖြင့်သာ
+ဖြတ်သည် (အခြား Unicode space မ ဖြတ်); စာသား/နံပါတ် မ ဟုတ်သော argument →
+`E126`; checkbox → `E126`; table/canvas → `E122`; `E122`/`E126`/`E128` စာသားများသည်
+interpreter စာသားနှင့် အတိအကျ မ တူပါ။ `App.color`/`App.font` သည် widget record
+ထဲ (96 bytes; `+64` fg၊ `+72` bg၊ `+80` brush၊ `+88` font) သိမ်းသည်; color ကို
+`WM_CTLCOLORSTATIC`/`EDIT`/`BTN`/`LISTBOX` ဖြင့် ပေးသဖြင့် button/checkbox သည်
+theme ကြောင့် အရောင်ကို မ ပြင်‌နိုင်ပါ; canvas background ကို `App.color` bg
+ဖြင့်သာ ဆွဲသည် (canvas text သည် font မ သုံး); font size သည် ၆–၉၆ pixel
+သာ; `CreateFontW` မ ရှိသော font အမည်ကို system font ဖြင့် အစားထိုးသည်;
+fonth file အဟောင်းကို မ ဖျက်ပါ (auto); `color`/`font`/`number` window handle
+ပေးလျှင် `E121`။ `cargo test --test native` အပြည့်၊ `--test build`/`--test
+parity` ကို ဤအဆင့်တွင် မ run ပါ။
+

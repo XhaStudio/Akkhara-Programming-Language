@@ -40,10 +40,11 @@ pub(crate) fn uses(program: &MirProgram) -> bool {
         })
 }
 
-/// The functions a compiled button calls, by index: each button's callback
-/// name, resolved the way the interpreter resolves it when the click
-/// arrives. Sorted, so the emitted chain does not depend on the order the
-/// library calls happen to have.
+/// The functions a compiled callback calls, by index: each button's,
+/// `on_key`'s and `every`'s callback name (step 8K-6 adds the last two),
+/// resolved the way the interpreter resolves it when the event arrives.
+/// Sorted, so the emitted chain does not depend on the order the library
+/// calls happen to have.
 fn callbacks(program: &MirProgram, typed: &TypedProgram) -> Result<Vec<usize>, String> {
     let mut indexes = BTreeSet::new();
     for instruction in program
@@ -64,15 +65,17 @@ fn callbacks(program: &MirProgram, typed: &TypedProgram) -> Result<Vec<usize>, S
         let Some((name, _)) = crate::stdlib::native_library_function(canonical, func) else {
             continue;
         };
-        if name != "button" {
-            continue;
-        }
-        let Some(Operand::Const(Const::Str(callback))) = args.get(4) else {
+        let callback = match name {
+            "button" => args.get(4),
+            "on_key" | "every" => args.get(2),
+            _ => continue,
+        };
+        let Some(Operand::Const(Const::Str(callback))) = callback else {
             continue;
         };
         let Some(index) = typed.index_of(callback) else {
             return Err(super::x86_64::unsupported(&format!(
-                "a button whose callback \"{callback}\" is not a function of this program"
+                "a {name} whose callback \"{callback}\" is not a function of this program"
             )));
         };
         indexes.insert(index);

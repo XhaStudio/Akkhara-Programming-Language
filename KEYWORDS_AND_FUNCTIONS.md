@@ -316,6 +316,36 @@ handler name has to be written where the route is registered. A run-time
 check (`E130`) runs when the registration executes: `/` first, `:name` not
 empty or repeated, no two routes with one method and shape, at most 256 routes.
 
+Compiled `App` may open up to 16 windows; `run(w)` shows every open window and
+returns when `w` closes, and only the active window's button callbacks run.
+Compiled `App.message`, `App.ask` and `App.pick_file` use the system's own
+dialogs (`MessageBoxW`, `GetOpenFileNameW`). `choice` and `listbox` are the
+`ComboBox` and `ListBox` controls; their items are text, and `items(widget)` /
+`set_items(widget, list)` read and replace them as a list of text. `table`
+is a `ListBox` whose lines are the header and the rows (cells joined by
+` | `); `cell(t, row, col)` / `set_cell(t, row, col, value)` read and write
+one cell as text, `get(t)` / `set(t, index)` read and select a row, and
+`items(t)` / `set_items(t, list)` read and replace the rows as a list of rows.
+`canvas` is a child window painted with GDI: `rect(c, x, y, w, h, color)`,
+`circle(c, x, y, r, color)`, `line(c, x1, y1, x2, y2, color)`,
+`text(c, x, y, s, color)` and `clear(c)`; up to 256 shapes are kept, colours
+are names (`red`, `blue`, ...) or `#RGB`/`#RRGGBB`, and a bad colour is
+`E125`. `image(w, path, x, y)` loads a picture with GDI+ and takes its own
+pixel size; `get(image)` returns the path text and `set(image, path)` changes
+that text. `get`/`set` on a canvas and a missing picture are `E122`. The
+`App.number(x)` reads a widget or text as an int or a float (empty text is
+`0`, Myanmar digits count, bad text is `E128`, a checkbox is `E126`).
+`App.color(widget, fg, bg)` sets text and background colours (either may be
+`null`) through `WM_CTLCOLOR*`, and `App.font(widget, name, size)` creates a
+font and sends `WM_SETFONT`. `App.on_key(w, key, "fn")` binds a key name
+(`Enter`, `Escape`, `Space`, `Tab`, arrows, `F1`-`F12`, `a`-`z`, `0`-`9`,
+`+ - / . ,`) to a function; the key is consumed while the window runs, and a
+bad name is `E124`. `App.every(w, ms, "fn")` starts a timer (`SetTimer`) that
+calls the function every `ms` milliseconds; zero or a negative interval is
+`E124`. Callback names are bound at build time like buttons. No `App`
+function is refused with `E177` any more; only the Linux build still refuses
+the whole library.
+
 ### `App` (English function names only)
 
 | Group            | Functions                                                                                                                                                      |

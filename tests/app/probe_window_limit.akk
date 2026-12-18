@@ -1,0 +1,21 @@
+# Step 8J-2's limit: the record table holds 16 windows, so the 17th
+# `App.screen` prints the runtime's sentence and exits 1 before `App.run`.
+App ကို သုံးပါ။
+
+w1 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w2 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w3 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w4 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w5 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w6 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w7 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w8 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w9 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w10 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w11 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w12 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w13 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w14 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w15 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w16 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။
+w17 အတွက် App ၏ screen(200, 120) ကို လုပ်ပါ။

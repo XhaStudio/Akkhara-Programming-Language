@@ -110,8 +110,27 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
             "input" => Some(("input", 4)),
             "textarea" => Some(("textarea", 5)),
             "checkbox" => Some(("checkbox", 4)),
+            "choice" => Some(("choice", 4)),
+            "listbox" => Some(("listbox", 6)),
+            "items" => Some(("items", 1)),
+            "set_items" => Some(("set_items", 2)),
+            "table" => Some(("table", 7)),
+            "cell" => Some(("cell", 3)),
+            "set_cell" => Some(("set_cell", 4)),
+            "image" => Some(("image", 4)),
+            "canvas" => Some(("canvas", 5)),
+            "rect" => Some(("rect", 6)),
+            "circle" => Some(("circle", 5)),
+            "line" => Some(("line", 6)),
+            "text" => Some(("text", 5)),
+            "clear" => Some(("clear", 1)),
             "get" => Some(("get", 1)),
             "set" => Some(("set", 2)),
+            "number" => Some(("number", 1)),
+            "color" => Some(("color", 2)),
+            "font" => Some(("font", 3)),
+            "on_key" => Some(("on_key", 3)),
+            "every" => Some(("every", 3)),
             "move" => Some(("move", 3)),
             "size" => Some(("resize", 3)),
             "show" => Some(("show", 1)),
@@ -120,6 +139,9 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
             "disable" => Some(("disable", 1)),
             "run" => Some(("run", 1)),
             "close" => Some(("close", 1)),
+            "message" => Some(("message", 1)),
+            "ask" => Some(("ask", 1)),
+            "pick_file" => Some(("pick_file", 0)),
             _ => None,
         },
         _ => None,
@@ -132,7 +154,7 @@ pub(crate) fn native_library_function(lib: &str, func: &str) -> Option<(&'static
 pub(crate) fn native_library_optional_last(lib: &str, func: &str) -> bool {
     // `button`'s callback is optional, as it is when interpreted.
     (lib == "server" && matches!(func, "reply" | "အဖြေ" | "redirect" | "ပြန်ညွှန်း"))
-        || (lib == "app" && func == "button")
+        || (lib == "app" && matches!(func, "button" | "color"))
 }
 
 /// Resolve a library name as written to the canonical native one, which means

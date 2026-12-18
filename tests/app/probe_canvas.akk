@@ -1,0 +1,16 @@
+# The canvas widget (step 8K-4): `App.canvas` with the four shapes drawn on
+# it. The driver closes the window after a moment, so `WM_PAINT` runs and the
+# program must exit cleanly.
+App ကို သုံးပါ။
+
+w အတွက် App ၏ screen(360, 280) ကို လုပ်ပါ။
+App ၏ title(w, "Akkhara App canvas") ကို လုပ်ပါ။
+
+cv အတွက် App ၏ canvas(w, 20, 20, 200, 120) ကို လုပ်ပါ။
+App ၏ rect(cv, 10, 10, 60, 30, "red") ကို လုပ်ပါ။
+App ၏ circle(cv, 100, 50, 20, "#1F3864") ကို လုပ်ပါ။
+App ၏ line(cv, 0, 0, 180, 100, "teal") ကို လုပ်ပါ။
+App ၏ text(cv, 8, 70, "hello", "black") ကို လုပ်ပါ။
+
+App ၏ run(w) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။

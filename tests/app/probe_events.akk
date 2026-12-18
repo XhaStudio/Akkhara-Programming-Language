@@ -1,0 +1,27 @@
+# The event calls (step 8K-6): `App.on_key` on "Enter" and "a", and
+# `App.every` every 250 ms. Each callback prints a word. The driver waits for
+# the timer's line, posts `WM_KEYDOWN` messages for "a" and Enter, then closes
+# the window.
+App ကို သုံးပါ။
+
+w အတွက် App ၏ screen(360, 280) ကို လုပ်ပါ။
+App ၏ title(w, "Akkhara App events") ကို လုပ်ပါ။
+
+fn on_enter() {
+    "enter" ကို ဖော်ပြပါ။
+}
+
+fn on_a() {
+    "a" ကို ဖော်ပြပါ။
+}
+
+fn on_tick() {
+    "tick" ကို ဖော်ပြပါ။
+}
+
+App ၏ on_key(w, "Enter", "on_enter") ကို လုပ်ပါ။
+App ၏ on_key(w, "a", "on_a") ကို လုပ်ပါ။
+App ၏ every(w, 250, "on_tick") ကို လုပ်ပါ။
+
+App ၏ run(w) ကို လုပ်ပါ။
+"done" ကို ဖော်ပြပါ။
