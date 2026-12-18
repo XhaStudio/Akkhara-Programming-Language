@@ -31,9 +31,9 @@ native_range_for	match
 native_strings	match
 raise_uncaught	match
 
-app_errors	refuse	E177	canvas
+app_errors	refuse	E177	nosuch
 app_headless	refuse	E177	E176
-app_lists	refuse	E177	listbox
+app_lists	refuse	E177	App.color
 app_not_imported	refuse	E177	a library call
 app_run_closed	match
 collections	refuse	E177	used as a float and as a string

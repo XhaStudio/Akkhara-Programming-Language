@@ -1,0 +1,54 @@
+# null_minmax.akk -- `min`/`max` with a `null` candidate raise the value
+# model's no-line `E110` at run time, so a clause for `E110` catches it.
+x သည် null ဖြစ်၏။
+
+စမ်းရန်
+    print(min(null, 1));
+E110 ကို ဖမ်းပါ။
+    print("min null first");
+ပြီး။
+
+စမ်းရန်
+    print(max(1, null));
+E110 ကို ဖမ်းပါ။
+    print("max null last");
+ပြီး။
+
+စမ်းရန်
+    print(min(x));
+E110 ကို ဖမ်းပါ။
+    print("min only null");
+ပြီး။
+
+စမ်းရန်
+    print(max(null, 1.5));
+E110 ကို ဖမ်းပါ။
+    print("max null first float");
+ပြီး။
+
+စမ်းရန်
+    print(min(null, 2.5, 1));
+E110 ကို ဖမ်းပါ။
+    print("min mixed null");
+ပြီး။
+
+စမ်းရန်
+    print(max(3, null, 2.0));
+E110 ကို ဖမ်းပါ။
+    print("max mixed null");
+ပြီး။
+
+# Arguments are still evaluated left to right before the raise.
+fn note() {
+    print("argument");
+    return 1;
+}
+စမ်းရန်
+    print(min(null, note()));
+E110 ကို ဖမ်းပါ။
+    print("argument evaluated");
+ပြီး။
+
+# Ordinary min/max still work after the caught calls.
+print(min(3, 2));
+print(max(1.5, 2));

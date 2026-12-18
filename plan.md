@@ -135,7 +135,7 @@
 | 8I-2 | `request.post` ၏ text မ ဟုတ် body (`str(body)`) | သေး | **ပြီး** |
 | 8I-3 | `request` ၏ URL ထဲ user/pass (`Authorization: Basic`) | သေး | **ပြီး** |
 | 8I-4 | `request` ၏ run time တွင် တွက်သော URL | ကြီး | **ပြီး** |
-| 8I | `request`: `https` (TLS) | အလွန်ကြီး | မလုပ် |
+| 8I | `request`: `https` (TLS) | အလွန်ကြီး | **ပြီး (ငြင်းဆဲ)** |
 | 8J-1 | `server`: run-time route path (route table ကို run time တွင် ဆောက်) | ကြီး | **ပြီး** |
 | 8J-2 | `App`: ဒုတိယ window | ကြီး | **ပြီး** |
 | 8K-1 | `App`: dialog (`message`၊ `ask`၊ `pick_file`) | အလယ် | **ပြီး** |
@@ -144,7 +144,7 @@
 | 8K-4 | `App`: `image`၊ `canvas` (rect/circle/line/text/clear) | အလွန်ကြီး | **ပြီး** |
 | 8K-5 | `App`: `number`၊ `color`၊ `font` | အလယ် | **ပြီး** |
 | 8K-6 | `App`: `on_key`၊ `every` | ကြီး | **ပြီး** |
-| 8L | Linux လမ်းကြောင်းကို တကယ် run စစ်ခြင်း | အလယ် | မလုပ် |
+| 8L | Linux လမ်းကြောင်းကို တကယ် run စစ်ခြင်း | အလယ် | **ပြီး** |
 
 ### 8A — ကော်မာ index
 
@@ -252,8 +252,9 @@
   cond နှင့် ထို builtin များ၏ arg အဖြစ် လက်ခံ။
 - စစ်: `null_more.akk`, `null_builtin.akk`; `null_condition`/`null_abs`/
   `null_round`/`null_sqrt`/`null_sum` case များ (exit 1, stderr စာသား)။
-- မှတ်ချက်: `min(null)`/`max(null)` ကို မ ထည့် - ယခင် `E177` ငြင်းဆိုမှု
-  အတိုင်း ကျန်သည်။ ၎င်းသည် `E110` မ ဟုတ်; သီးခြား အလုပ်။
+- မှတ်ချက်: `min(null)`/`max(null)` ကို ဤအဆင့်တွင် မ ထည့်ပါ — ယခင်
+  `E177` ငြင်းဆိုမှု အတိုင်း ကျန်သည်။ ၎င်းကို `plan[NEXT].md` N1-1 တွင်
+  run-time `E110` အဖြစ် ပြောင်းပြီးပြီ (ပြီး)။
 
 ### 8I — `request`
 
@@ -308,6 +309,23 @@
 - မှတ်ချက်: run-time `https://` က `E080`/`E081` (constant က `E177`); Linux
   runtime တွင် resolver မ ရှိ၍ run-time host name က `E080`။ `Dynamic` URL
   က text မ ဟုတ်လျှင် run time `E079`; static int စသည် build-time `E177`။
+
+#### 8I-5 — `https` ငြင်းဆဲခြင်း (ပြီး)
+
+- ဆုံးဖြတ်ချက်: `plan.md` 8I ၏ "TLS stack ကို link လုပ်ခြင်း သို့မဟုတ်
+  ရိုးသားစွာ ငြင်းဆဲခြင်း" တွင် **ရိုးသားစွာ ငြင်းဆဲခြင်း** ကို ရွေးသည်။
+  Native executable များသည် static PE/ELF ဖြစ်၍ dynamic library (schannel/
+  openssl) ကို မ link နိုင်ပါ; raw machine code ဖြင့် TLS 1.2/1.3 stack တစ်ခုလုံး
+  ရေးခြင်းသည် အဆင့်၏ အတိုင်းအတာထက် ကျော်လွန်သည်။
+- အပြုအမူ: constant `https://` URL → build-time `E177` ("TLS" ပါ); run-time
+  URL → `E080`/`E081` (request ပို့မ ဖြစ်)။ Windows/Linux နှစ်ခုလုံး အတူတူ။
+  Linux တွင် host name (DNS) ကိုလည်း မ ထောက်ပံ့ (`E177`); Windows တွင်
+  `gethostbyname` ဖြင့် ရသည်။
+- စစ်: `request_https_refused` (native fixture, `E177` + `TLS`);
+  `tests/request/requestcheck.py` (dynamic https → `E080`, 14 lines အားလုံး
+  အောင်); `cargo test --test native the_server_library_builds_a_serving_program`
+  အောင်; `cargo test --test build` 42 အောင်၊ 0 ကျ (ဒုတိယ run; ပထမ run
+  ရှင်းလင်းချက် မ ရသော 1 failure ရှိခဲ့သည်)။
 
 #### 8J-1 — run-time route path (ပြီး)
 
@@ -500,6 +518,17 @@
   `KillTimer` မ ခေါ် (active မ ဟုတ်လျှင် လျစ်လျူရှု); App callback များသည်
   top-level binding ကို မ ဖတ်နိုင်ပါ (probe ကို စာသား print ဖြင့် စစ်သည်)။
 
-### 8L — Linux run စစ်
+### 8L — Linux run စစ် (ပြီး)
 
-- CI သို့မဟုတ် Linux host တွင် `cargo test --test native` ကို အပြည့် run။
+- လုပ်: Linux (WSL Kali, x86_64; rustc 1.100.1) တွင် `cargo test --test native`
+  ကို အပြည့် run။ ပထမ run တွင် `dyn_into_int` (opt/no-opt) ကျ —
+  `gen.rs` ၏ compound dynamic float branch က `movq_gpr_xmm(XMM1, R10)` (ဆန့်ကျင်ဘက်
+  helper) ခေါ်သဖြင့် XMM1 သည် dynamic element ၏ word ကို မ ရဘဲ အဟောင်း ဂဏန်း
+  ကို သုံးခဲ့သည် (Windows `3.0`၊ Linux `5.0`/`1.0`)။ မှန်သည်မှာ
+  `movq_xmm_gpr(XMM1, R10)`; `tests/native/main.rs` ၏ `dyn_into_int`
+  မျှော်လင့်ချက်ကို `3.0` မှ `5.5` ဟု ပြင်။
+- စစ်: Linux `cargo test --test native` — 31 အောင်၊ 0 ကျ (620.6 စက္ကန့်;
+  App window test Windows-only ဟု skip)။ Windows `cargo test --bin akk` —
+  246 အောင်၊ 0 ကျ; `the_app_library_builds_a_window_program` — 1 အောင်။
+- မှတ်ချက်: Linux တွင် `App` library နှင့် DNS အမည် မ ပါ (`E177`); `https`
+  ကို ဤအဆင့်တွင် မ ထည့်ပါ; `tests/app/appcheck.py` ကို Linux တွင် မ run ပါ။

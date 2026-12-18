@@ -40,6 +40,14 @@ constructor၊ function နှင့် class method တို့၏ argument �
   နှစ်မျိုးလုံး `catch` ဖမ်းနိုင် (`null_more.akk`, `null_builtin.akk`)။
 - `min`/`max` တွင် int နှင့် float ရောနိုင်ပြီ — double အဖြစ် နှိုင်းယှဉ်၍
   အနိုင်ရ argument ၏ မူလ kind အတိုင်း ပြန်သည် (`min(2.0, 2)` က `2.0`)။
+- `min(null)`/`max(null)` (literal `null` သို့မဟုတ် `x = null`) ကို build
+  အချိန် မ ငြင်းတော့ဘဲ run time တွင် လိုင်း မ ပါသော `E110`
+  `<name>() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်` ပစ်သည်; `catch E110` ဖမ်းနိုင်
+  (`null_minmax.akk`, N1-1)။
+- mixed collection မှ ဖတ်ထားသော dynamic တန်ဖိုးကို `null` နှင့် `==`/`!=`
+  တွင် လက်ခံပြီ — tag `null` ဖြစ်မှ `True`; ordering တွင် `null` ပါလျှင်
+  run time ၌ လိုင်း ပါသော `E042` ပစ်သည် (`catch E042` ဖမ်းနိုင်;
+  `null_compare_dynamic.akk`, N1-2)။
 - `contains` needle၊ `starts_with`၊ `ends_with`၊ `replace` တွင် run-time
   tag သာ ရှိသော တန်ဖိုးကို လက်ခံပြီ — စာသား မ ဖြစ်လျှင် run time တွင်
   `E110` ပစ်သည် (`catch` ဖမ်းနိုင်)။
@@ -104,6 +112,11 @@ constructor၊ function နှင့် class method တို့၏ argument �
 - `App.on_key` (key binding; `WM_KEYDOWN`) နှင့် `App.every` (`SetTimer` +
   `WM_TIMER`) ကို ထောက်ပံ့ပြီ — callback ကို build time တွင် function အတိုင်း
   ချိတ်သည်; key အမည် မ မှန်/ms 0 → `E124` (`probe_events.akk`, `appcheck.py`)။
+- `https` ငြင်းဆဲမှုကို အပြီးသတ် စစ်ဆေးပြီး စာရွက်တင် — `requestcheck.py`
+  (dynamic https → `E080`), `request_https_refused` (`E177` + `TLS`)။
+- Linux (x86_64) တွင် `cargo test --test native` အပြည့် အောင် (31/0); `f += xs[i]`
+  compound assignment တွင် dynamic float ကို XMM1 သို့ မှားသော helper ဖြင့်
+  ကူးသည့် bug ကို Linux run က ဖမ်းမိ၍ `movq_xmm_gpr` ဟု ပြင် (`5.5`)။
 
 ## ၃။ Argument အရေအတွက်ကို build အချိန်တွင် စစ်ခြင်း
 
@@ -161,8 +174,8 @@ run ဖြစ်သည်။
   ဒြပ်စင် ဖတ်ချက်ကို run-time tag အလိုက် ဖြေသည် (`collection_param.akk`)။
   ဒြပ်စင်ကို arithmetic စသည့် static kind လိုသော နေရာတွင် သုံးလျှင်
   `E177` ငြင်းဆဲသည်။
-  mixed တန်ဖိုးကို `null` ဖြင့် နှိုင်းယှဉ်ခြင်းနှင့် `min(null)`/`max(null)` လည်း
-  `E177`။
+  dynamic element ကို `min`/`max` တွင် သုံးခြင်း (`min(ys[0], 1)`) က `E177`
+  ဆဲ။
 - အလွတ် list ကို `map`/`filter`/`reduce` သို့ ပေးလျှင်၊ `filter` ၏ callback က
   bool မ ပြန်လျှင် `E177`။
 - `x :float = 3;` ကို လက်ခံသော်လည်း int ကို float အဖြစ် မ ပြောင်းသေးပါ
@@ -186,9 +199,10 @@ run ဖြစ်သည်။
   binding ၃၂ ခုအထိ, `every` timer ၃၂ ခုအထိ (ms ကို 1..86,400,000 clamp);
   `on_key` သည် `WM_KEYDOWN` သာ ဖမ်းပြီး text box တွင် Enter/Escape/Tab/
   arrows ၄ ခုသာ ရောက်သည်; window ပိတ်လျှင် timer ကို `KillTimer` မ ခေါ်ဘဲ
-  active မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်။ **App callback function များသည်
-  top-level binding ကို မ ဖတ်နိုင်ပါ** (button၊ `on_key`၊ `every` အားလုံး;
-  စာသား/ကိန်းသေများသာ သုံးနိုင်သည်)။
+  active မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်။ App callback function များသည်
+  top-level binding ကို ဖတ်နိုင်ပြီ (button၊ `on_key`၊ `every` အားလုံး;
+  `App.run` က capture descriptor ဆောက်၍ `native_app_click` က `r11` ဖြင့်
+  ပို့သည်)။
 - canvas သည် shape ၂၅၆ ခုအထိ သိမ်းသည်; `set(image, path)`
   က path စာသားကိုသာ ပြောင်းပြီး ပုံကို ပြန် မ load; `image`/GDI+ သည်
   Windows တွင်သာ (Linux build တွင် `E177`)။ `App.color` ၏ button/checkbox
@@ -683,7 +697,9 @@ TCP၊ `http://` သာ၊ ဂဏန်း IPv4 လိပ်စာ သာ။
 
 ## ၂။ ရိုးသားသော ကန့်သတ်ချက်
 
-- `https://` မရပါ (TLS stack မရှိ) → `E177`။
+- `https://` မရပါ (TLS stack မရှိ; 8I က "ရိုးသားစွာ ငြင်းဆဲ" ဟု
+  အပြီးသတ် ဆုံးဖြတ်) → constant URL အတွက် build-time `E177`, run-time URL
+  အတွက် `E080`/`E081`။
 - DNS resolver မရှိပါ; `localhost` သို့မဟုတ် အမည် → `E177`၊ ဂဏန်း IPv4
   လိပ်စာ ရေးပါ။
 - URL ကို run-time တွင် တည်ဆောက်လျှင် → `E177` (address ကို ကြိုတည်ဆောက်သည်)။

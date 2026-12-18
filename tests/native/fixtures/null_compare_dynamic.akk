@@ -1,0 +1,62 @@
+# null_compare_dynamic.akk -- a mixed collection element compared with null:
+# equality answers from the element's tag, and ordering raises E042 at run
+# time (caught below). N1-2.
+xs မှာ [null, 1, "a", 1.5, true] ဖြစ်၏။
+
+print(xs[0] == null);
+print(xs[1] == null);
+print(xs[2] == null);
+print(xs[3] == null);
+print(xs[4] == null);
+
+print(null == xs[0]);
+print(null == xs[1]);
+
+print(xs[0] != null);
+print(xs[1] != null);
+print(null != xs[0]);
+print(null != xs[1]);
+
+# Dynamic non-null ordering keeps working.
+print(xs[1] < 2);
+print(xs[2] > "0");
+print(xs[3] < 2);
+
+fn same_null(v) {
+    return v == null;
+}
+print(same_null(xs[0]));
+print(same_null(xs[1]));
+
+# Ordering with a null (static or dynamic) is E042.
+စမ်းရန်
+    print(xs[0] < 1);
+E042 ကို ဖမ်းပါ။
+    print("caught null int");
+ပြီး။
+
+စမ်းရန်
+    print(1 > xs[0]);
+E042 ကို ဖမ်းပါ။
+    print("caught int null");
+ပြီး။
+
+စမ်းရန်
+    print(xs[0] <= xs[0]);
+E042 ကို ဖမ်းပါ။
+    print("caught two nulls");
+ပြီး။
+
+စမ်းရန်
+    print(xs[1] < null);
+E042 ကို ဖမ်းပါ။
+    print("caught non-null null");
+ပြီး။
+
+စမ်းရန်
+    print(xs[2] < null);
+E042 ကို ဖမ်းပါ။
+    print("caught text null");
+ပြီး။
+
+print("done");

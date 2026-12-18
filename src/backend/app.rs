@@ -45,7 +45,7 @@ pub(crate) fn uses(program: &MirProgram) -> bool {
 /// resolved the way the interpreter resolves it when the event arrives.
 /// Sorted, so the emitted chain does not depend on the order the library
 /// calls happen to have.
-fn callbacks(program: &MirProgram, typed: &TypedProgram) -> Result<Vec<usize>, String> {
+pub(crate) fn callbacks(program: &MirProgram, typed: &TypedProgram) -> Result<Vec<usize>, String> {
     let mut indexes = BTreeSet::new();
     for instruction in program
         .functions
@@ -90,6 +90,7 @@ pub(crate) fn emit_click(
     program: &MirProgram,
     typed: &TypedProgram,
     identity: u32,
+    capture_slots: u32,
 ) -> Result<(), String> {
     let callbacks = callbacks(program, typed)?;
     code.label("native_app_click");
@@ -100,6 +101,13 @@ pub(crate) fn emit_click(
         let next = format!("app_click_next_{index}");
         code.cmp_imm32(RDI, FIRST_BUTTON_ID + index as i32);
         code.jcc(CC_NE, &next);
+        // A capturing callback reads its top-level captures from the
+        // descriptor `App.run` stored in this slot (N2); `r11` carries it for
+        // the prologue, exactly like a direct call's capture descriptor.
+        if !program.functions[index].captures.is_empty() {
+            code.mov_data_address(RCX, capture_slots + 8 * index as u32);
+            code.load_ptr(R11, RCX);
+        }
         code.call(&function_label(index));
         // A callback that raised leaves its error pending: the window stops
         // and `run` hands the failure back.

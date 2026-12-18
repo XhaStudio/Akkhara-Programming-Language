@@ -1039,6 +1039,13 @@ def style_error_check(binary):
     return failures
 
 
+def window_text(library, hwnd):
+    """The text of a window or control, through `GetWindowTextW`."""
+    buffer = ctypes.create_unicode_buffer(256)
+    library.GetWindowTextW(hwnd, ctypes.cast(buffer, ctypes.c_void_p), 255)
+    return buffer.value
+
+
 def wait_line(probe, line, seconds=5.0):
     """Wait until the probe has printed `line`."""
     deadline = time.time() + seconds
@@ -1074,11 +1081,26 @@ def events_check(binary):
                 % (probe.lines, probe.errors)
             )
         else:
-            if not wait_line(probe, "tick"):
+            label = library.FindWindowExW(window, None, "STATIC", None)
+            if not label:
+                failures.append("the events window has no `STATIC` label")
+
+            def label_is(want):
+                if not label:
+                    return
+                text = window_text(library, label)
+                if text != want:
+                    failures.append(
+                        "the events label was %r, expected %r" % (text, want)
+                    )
+
+            if not wait_line(probe, "tick", 12.0):
                 failures.append(
                     "the timer callback did not print 'tick' (stdout %r)"
                     % (probe.lines,)
                 )
+            else:
+                label_is("tick")
             if not library.PostMessageW(window, 0x0100, 0x41, 0):
                 failures.append("the system took no WM_KEYDOWN for A")
             elif not wait_line(probe, "a"):
@@ -1086,6 +1108,8 @@ def events_check(binary):
                     "the 'a' key callback did not print 'a' (stdout %r)"
                     % (probe.lines,)
                 )
+            else:
+                label_is("a")
             if not library.PostMessageW(window, 0x0100, 0x0D, 0):
                 failures.append("the system took no WM_KEYDOWN for Enter")
             elif not wait_line(probe, "enter"):
@@ -1093,6 +1117,8 @@ def events_check(binary):
                     "the Enter key callback did not print 'enter' (stdout %r)"
                     % (probe.lines,)
                 )
+            else:
+                label_is("enter")
             if not library.PostMessageW(window, WM_CLOSE, 0, 0):
                 failures.append("the system took no WM_CLOSE for the events window")
         try:
@@ -1223,6 +1249,22 @@ def run():
                         "the callback did not run (stdout %r, stderr %r)"
                         % (probe.lines, probe.errors)
                     )
+                else:
+                    label = library.FindWindowExW(window, None, "STATIC", None)
+                    if not label:
+                        failures.append("the window has no `STATIC` label")
+                    else:
+                        text = window_text(library, label)
+                        if text != "clicked":
+                            failures.append(
+                                "the callback label was %r, expected 'clicked'" % text
+                            )
+                    title = window_text(library, window)
+                    if title != "Akkhara App clicked":
+                        failures.append(
+                            "the callback title was %r, expected 'Akkhara App clicked'"
+                            % title
+                        )
             if not library.PostMessageW(window, WM_CLOSE, 0, 0):
                 failures.append("the system took no `WM_CLOSE`")
         try:

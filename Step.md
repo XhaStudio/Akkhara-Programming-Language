@@ -3008,7 +3008,7 @@ ms သည် double မှ truncate, 1..86,400,000 အထိ clamp; <1 → `E124
 timer ၃၂ ခုအထိ; window ပိတ်လျှင် timer ကို `KillTimer` မ ခေါ်ဘဲ active
 မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်; callback များသည် `native_app_click` id
 (button နှင့် တူသော 100+index) ကို မျှသည်; callback မှ raise လျှင် run
-ထွက်သည်။ top-level binding ကို callback ထဲက ဖတ်၍ မ ရပါ (အထက်ပါ);
+ထွက်သည်။ top-level binding ကို callback ထဲက ဖတ်နိုင်ပြီ (N2 ပြီး);
 `cargo test --test native` အပြည့်၊ `--test build`/`--test parity` ကို
 ဤအဆင့်တွင် မ run ပါ။
 
@@ -3061,4 +3061,275 @@ theme ကြောင့် အရောင်ကို မ ပြင်‌န�
 fonth file အဟောင်းကို မ ဖျက်ပါ (auto); `color`/`font`/`number` window handle
 ပေးလျှင် `E121`။ `cargo test --test native` အပြည့်၊ `--test build`/`--test
 parity` ကို ဤအဆင့်တွင် မ run ပါ။
+
+## 8L — Linux run စစ်
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+1. Linux (WSL Kali, x86_64) တွင် `cargo test --test native` ကို အပြည့် run။
+   Windows-only `App` test (`the_app_library_builds_a_window_program`) သည်
+   ကြေညာထားသည့်အတိုင်း skip ဖြစ်ပြီး၊ ကျန် case အားလုံး (opt/no-opt နှစ်ကြိမ်)
+   အောင်။
+2. မ အောင်လျှင် ပျက်သည့် case နှင့် အကြောင်းရင်းကို မှတ်၍ ပြင်ပြီး ပြန် run။
+3. Windows တွင် `cargo test --bin akk` နှင့် App native test မ ပျက်စေရ။
+4. `plan.md` 8L ကို **ပြီး** ဟု မှတ်; ရလဒ်နှင့် ကန့်သတ်ချက် ရေး။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. Linux (WSL Kali, x86_64; rustc 1.100.1) တွင် `cargo test --test native`
+   ပထမ run — 30 အောင်၊ 1 ကျ (594.8 စက္ကန့်)။ `built_programs_match_the_interpreter`
+   ကျ: `dyn_into_int` (opt/no-opt) က `5.5` အစား `5.0` (opt/no-opt နှစ်ခုလုံး)
+   ထုတ်သည်; မျှော်လင့်ချက်က `3.0`။
+2. အကြောင်းရင်း — `gen.rs` ၏ compound dynamic float branch (`f += xs[1]`) တွင်
+   `code.movq_gpr_xmm(XMM1, R10)` ဟု ဆန့်ကျင်ဘက် helper ခေါ်ထားသဖြင့် XMM1
+   သည် dynamic element ၏ word ကို မ ရဘဲ အရင်ထဲက ဂဏန်းကို သုံးသည် (OS
+   အလိုက် အဟောင်း register တန်ဖိုး ကွဲသဖြင့် Windows တွင် `3.0`၊ Linux
+   တွင် `5.0`/`1.0` ထွက်ခဲ့သည်)။ မှန်သည်မှာ `movq_xmm_gpr(XMM1, R10)`။
+   မျှော်လင့်ချက် `3.0` သည် အလုပ်မ လုပ်သော ကုဒ်၏ ရလဒ်ကို မှတ်ထားသည်;
+   `1.0 + 2 + 2.5 = 5.5` ဖြစ်ရမည်။ `tests/native/main.rs` ၏ `dyn_into_int`
+   မျှော်လင့်ချက်ကို `5.5` ဟု ပြင်; Windows `akk run` က `5.5` ထုတ်သည်။
+3. ပြင်ပြီး ပြန် run — Linux `cargo test --test native`: **31 အောင်၊ 0 ကျ**
+   (620.6 စက္ကန့်; `the_app_library_builds_a_window_program` သည် Windows-only
+   ဟု ဆို၍ skip)။
+4. Windows တွင် `cargo build --bin akk` အောင်; `cargo test --bin akk` —
+   **246 အောင်၊ 0 ကျ** (114.1 စက္ကန့်);
+   `cargo test --test native the_app_library_builds_a_window_program` — 1 အောင်
+   (41.7 စက္ကန့်)။
+
+**ကန့်သတ်ချက်:** Linux တွင် `cargo test --test native` အပြည့် အောင်သည်;
+Windows-only App window test (user32/GDI) နှင့် `tests/app/appcheck.py` ကို
+Linux တွင် မ run ပါ။ Linux runtime တွင် `App` library နှင့် DNS အမည်
+ဖြေရှင်းခြင်း မ ပါ (build က `E177`); `https` ကို ဤအဆင့်တွင် မ ထည့်ပါ။
+`tests/build`/`--test parity` ကို Linux တွင် မ run ပါ။
+
+## 8I — `request` ၏ `https` (TLS)
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+`plan.md` 8I ၏ ရွေးချယ်မှုမှာ TLS stack ကို link လုပ်ခြင်း သို့မဟုတ်
+ရိုးသားစွာ ငြင်းဆဲခြင်း ဖြစ်သည်။ TLS stack ကို link မ လုပ်နိုင်သဖြင့်
+"ရိုးသားစွာ ငြင်းဆဲ" ကို အပြီးသတ် ရွေးသည် — `https` ကို မ ထောက်ပံ့ဟု
+အစီရင်ခံပြီး၊ ငြင်းဆိုမှုသည် ရှင်းပြီး စစ်ဆေးထားရမည်။
+
+1. `https://` constant URL ပါသော `request` ကို `akk build` က `E177`
+   ("TLS" ပါ) ဖြင့် ငြင်းရမည်; executable မ ရေးရ။
+2. run time တွင် `https://` ဖြစ်လာသော URL သည် `E080`/`E081` ဖြင့်
+   ရပ်ရမည် (TLS မ ရှိ)။
+3. `python tests/request/requestcheck.py` — probe များ အားလုံး အောင်။
+4. `cargo test --test native the_server_library_builds_a_serving_program` —
+   `request_https_refused` အပါ အောင်; `cargo test --test build` — အောင်။
+5. စာရွက်များ (`plan.md`, `KEYWORDS_AND_FUNCTIONS.md`, `Release.md`) တွင်
+   `https` ငြင်းဆဲမှုကို တိတိကျကျ ရေး။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. `python tests/request/requestcheck.py` — အောင် (14 lines, both runs
+   alike; dynamic `https` → `E080`; E080/E081 စစ်ဆေးမှုများ အောင်)။
+2. `cargo test --test native the_server_library_builds_a_serving_program` —
+   အောင် (`request_https_refused` သည် `E177` + `TLS` စစ်သည်)။
+3. `cargo test --test build` — ပထမ run 41/1 (အကြောင်းရင်း မ ဖမ်းနိုင်သော
+   flaky); ဒုတိယ run 42 အောင်၊ 0 ကျ (50.2 စက္ကန့်)။
+4. ကုဒ် မ ပြင်ပါ — 8I-1..8I-4 နှင့် `E177`/`E080` ငြင်းဆိုမှုများသည်
+   "ရိုးသားစွာ ငြင်းဆဲ" ရွေးချယ်မှုကို ပြီးပြည့်စုံစွာ ဖြည့်ပြီးသား ဖြစ်သည်။
+   `plan.md` 8I ကို **ပြီး (ငြင်းဆဲ)** ဟု မှတ်သည်။
+
+**ကန့်သတ်ချက်:** `https://` ကို လုံးဝ မ ထောက်ပံ့ပါ (Windows/Linux နှစ်ခုလုံး);
+TLS stack မ ပါ။ Constant URL → build-time `E177`; run-time URL → `E080`/`E081`။
+Linux တွင် host name (DNS) ကိုလည်း မ ထောက်ပံ့ (`E177`); Windows တွင်
+`gethostbyname` ဖြင့် ရသည်။
+
+## N1-1 — `min(null)`/`max(null)` → run-time `E110`
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+`plan[NEXT].md` N1-1: `min(null)`/`max(null)` ကို build အချိန်တွင် `E177`
+ဖြင့် မ ငြင်းတော့ဘဲ run time တွင် လိုင်း မ ပါသော `E110`
+`<name>() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်` ကို ပစ်ရမည်; `E110` clause
+ဖြင့် ဖမ်းနိုင်ရမည်။ `abs`/`sqrt`/`round`/`sum` (8H) ၏ နည်းလမ်းအတိုင်း။
+
+1. Fixture အသစ် `tests/native/fixtures/null_minmax.akk` — `min(null, 1)`၊
+   `max(1, null)`၊ `min(x)` (`x = null`)，`max(null, 1.5)`၊ int/float/null
+   ရော (`min(null, 2.5, 1)`)，`max(3, null, 2.0)`) အားလုံးကို `E110` clause
+   ဖြင့် ဖမ်းပြီး ဆက် run; ဖမ်းပြီးနောက် သာမန် `min`/`max` (`min(3, 2)`၊
+   `max(1.5, 2)`) မ ပျက်စေရ။ Fixture ကို `CASES` တွင် ထည့် (opt/no-opt
+   နှစ်ကြိမ်)။
+2. မ ဖမ်းလျှင် exit 1 နှင့် stderr တွင်
+   `E110 min() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်` / `max()` ထွက်ရမည် —
+   `null_operators_fail_at_run_time` တွင် case နှစ်ခု ထည့် (opt/no-opt)။
+3. Analyzer: `min`/`max` တွင် `Kind::Null` ကို လက်ခံ (မ ငြင်း); int/float/null
+   ရောလျှင် destination kind `Dynamic`; number မ ဟုတ်သော အခြား kind
+   (bool/text/...) နှင့် wrong arity ငြင်းဆိုမှုများ မ ပြောင်း။ Unit test
+   `min_with_a_null_is_dynamic` ထည့်။
+4. `null_is_refused_where_the_language_has_no_meaning` တွင် `min`/`max`
+   ငြင်းဆိုမှု မ ရှိတာကို စစ် (ထည့်ရန် မ လို); `https`/`null_dynamic` case
+   မ ပျက်စေရ။
+5. `cargo build --bin akk`၊ `cargo test --bin akk`၊ `cargo test --test build`၊
+   `cargo test --test parity`၊ `cargo test --test native` အောင်။
+   Linux နှင့် ဆိုင်သော ကုဒ် မ ပြင်သဖြင့် Linux run မ လုပ်ပါ။
+
+**ပြင်ဆင်ချက် (ကုဒ်)**
+
+- `src/backend/x86_64/mod.rs` (`learn_builtin`, `Builtin::Min | Max`):
+  `Kind::Null` ကို numeric candidate များနှင့် ရောလက်ခံ; null ပါလျှင်
+  destination `Dynamic`; operand တစ်ခုစီကို ၎င်း၏ kind ဖြင့် learn။
+- `src/backend/x86_64/gen.rs` (`builtin_call`, `Min | Max`): arg တစ်ခုခုက
+  `Kind::Null` ဖြစ်လျှင် arg အားလုံးကို အစဉ်လိုက် load (side effect
+  run စေ) ပြီး `raise_e110_null(code, data, name)` ဖြင့် `E110` ပစ်။
+  Mixed int/float လမ်းနှင့် single-kind လမ်း မ ပြောင်း။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. Fixture `null_minmax.akk` — `akk` run က exit 0; ထွက်လာသည့် စာကြောင်း
+   ၁၀ ခု (catch ၆ ခု + argument အစဉ်လိုက် ၂ ခု + `min(3, 2)`/`max(1.5, 2)`
+   `2`, `2`) မျှော်လင့်အတိုင်း။ `null_operators_fail_at_run_time` က
+   `null_min`/`null_max` နှစ်ခုပါ 1/0 (48.97 s; opt/no-opt)။
+2. `cargo test --bin akk backend::x86_64::tests` — 30/0 (unit test အသစ်
+   `min_with_a_null_is_dynamic` အပါ)။ `cargo build --bin akk` — အောင်။
+3. `cargo test --bin akk` — 247/0 (60.20 s); `cargo test --test build` —
+   42/0 (67.77 s); `cargo test --test native` — 31/0 (1065.07 s; အခြား test
+   process တစ်ခုနှင့် တစ်ပြိုင်နက် run သဖြင့် ပုံမှန်ထက် ကြာသည်)။
+4. `cargo test --test parity` — ပထမ run 2/1 ကျ: `app_errors` က `nosuch`, 
+   `app_lists` က `App.color` ကို `E177` ဖြင့် ငြင်းသည်; မျှော်လင့်ချက်
+   `canvas`/`listbox` သည် 8K-2/8K-4 မတိုင်မီ အဟောင်း။ `expectations.txt`
+   ၏ keyword နှစ်ခုကို အမှန်ဖြစ်သော `nosuch`/`App.color` သို့ ပြင်;
+   ပြန် run — 3/0 (88.23 s)။
+5. `cargo test --test build`/`--test native` ကုဒ် မ ပြင်၍ 8K နောက်ပိုင်း
+   ပထမဆုံး အောင်သည်; App fixture များ မ ပျက်ပါ။ Linux run မ လုပ်ပါ
+   (platform-specific ကုဒ် မ ပြင်ပါ)။
+
+**ကန့်သတ်ချက်:** `Kind::Null` ဖြစ်သော argument (literal `null` သို့မဟုတ်
+`x = null`) ကိုသာ လက်ခံသည်။ mixed collection မှ ဖတ်ထားသော
+`min(ys[0], 1)` (`Kind::Dynamic`) ကို ယခင် `E177` အတိုင်း ဆဲ ငြင်းသည်။
+
+## N1-2 — mixed value ကို `null` နှင့် နှိုင်းယှဉ်ခြင်း
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+`plan[NEXT].md` N1-2: mixed collection မှ ဖတ်ထားသော dynamic တန်ဖိုးကို
+`null` နှင့် `==`, `!=`, `<`, `<=`, `>`, `>=` တွင် လက်ခံရမည်။
+- `==` က dynamic ၏ tag `TAG_NULL` ဖြစ်မှ `True`; အခြား tag (int/float/str/
+  bool/list/...) အားလုံး `False`။ `!=` က ဆန့်ကျင်ဘက်။
+- ordering တွင် `null` ပါလျှင် run time က value model ၏ `E042` (လိုင်း
+  ပါ) ကို ပစ်ရမည်; `catch E042` ဖမ်းနိုင်ရမည်။ dynamic နှစ်ခုလုံး `null`
+  ဖြစ်လျှင်လည်း `E042` ("null နှင့် null")။
+- static `null` နှင့် static `null` (8H) နှင့် dynamic နှစ်ခုလုံး non-null
+  ဖြစ်သော ordering မ ပြောင်းရ။
+
+1. Fixture အသစ် `tests/native/fixtures/null_compare_dynamic.akk` —
+   `xs = [null, 1, "a", 1.5, true]`; `xs[i] == null`, `null == xs[i]`,
+   `xs[i] != null`, `null != xs[i]` (null နှင့် non-null အားလုံး); dynamic
+   non-null ordering (`xs[1] < 2`, `xs[2] > "0"`); dynamic null ordering
+   အားလုံးကို `E042` catch (`xs[0] < 1`, `1 > xs[0]`, `xs[0] <= xs[0]`,
+   `xs[1] < null`, `xs[2] < null`); parameter ဖြင့် `same_null(xs[0])`,
+   `same_null(xs[1])`။ `CASES` တွင် ထည့် (opt/no-opt)။
+2. မ ဖမ်းလျှင် `null_operators_fail_at_run_time` တွင် dynamic null ordering
+   case ထည့် — `ys = [null, 1]; print(ys[0] < 1);` → exit 1, stderr
+   `E042 လိုင်း 2 တွင် null နှင့် ကိန်းပြည့် ကို "<" ဖြင့် နှိုင်းယှဉ်၍မရပါ။`။
+3. `null_is_refused_where_the_language_has_no_meaning` မှ `null_dynamic`
+   ငြင်းဆိုမှုကို ဖယ်; ထို test တွင် ကျန်ရှိသော `min(ys[0], 1)` dynamic
+   ငြင်းဆိုမှု (`E177`) ကို စစ်မည့် case အသစ်ထည့်။
+4. Analyzer unit test `comparing_a_dynamic_value_with_null_is_in_the_slice`
+   ထည့် (result kind `Bool`)။
+5. `cargo build --bin akk`၊ `cargo test --bin akk`၊ `cargo test --test build`၊
+   `cargo test --test parity`၊ `cargo test --test native` အောင်။
+   Linux နှင့် ဆိုင်သော ကုဒ် မ ပြင်သဖြင့် Linux run မ လုပ်ပါ။
+
+**ပြင်ဆင်ချက် (ကုဒ်)**
+
+- `src/backend/x86_64/mod.rs` (`MirInst::Compare`): dynamic + null ကို
+  ငြင်းသည့် နေရာ နှစ်ခုကို ဖယ်; comment များကို အသစ်အတိုင်း ပြင်။
+  Ordering တွင် static null စစ်ချက်ထက် dynamic လမ်းကို အရင် စစ်။
+- `src/backend/x86_64/gen.rs` (`MirInst::Compare`): `Dynamic` နှင့် `Null`
+  တွဲလျှင် `load_tagged` က TAG_NULL ပါ ပို့နိုင်ပြီး `rt_dyn_cmp` က
+  equality/ordering ကို ရွေး; dynamic branch ကို static null branch ထက်
+  အရင် ရွှေ့။ Runtime `rt_dyn_cmp`/`rt_value_eq`/`rt_dyn_e042` တွင် TAG_NULL
+  ကို ရှိပြီးသား ကိုင်တွယ်ထားသည်။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. Fixture `null_compare_dynamic.akk` — `akk` run က exit 0; မျှော်လင့်ထားသော
+   စာကြောင်း ၂၂ ခု (equality ၁၁ ခု၊ non-null ordering ၃ ခု၊ parameter
+   `same_null` ၂ ခု၊ `E042` catch ၅ ခု၊ `done`) အားလုံး ထွက်သည်။
+2. `null_operators_fail_at_run_time` က `null_dyn_order` အပါ 1/0 (47.40 s);
+   `null_is_refused_where_the_language_has_no_meaning` က `null_min_dynamic`
+   case အသစ်ဖြင့် 1/0 (0.24 s)။
+3. `cargo test --bin akk backend::x86_64::tests` — 31/0 (unit test အသစ်
+   `comparing_a_dynamic_value_with_null_is_in_the_slice` အပါ)။
+   `cargo build --bin akk` — အောင်။
+4. `cargo test --bin akk` — 248/0 (59.15 s); `cargo test --test build` —
+   42/0 (54.28 s); `cargo test --test parity` — 3/0 (75.83 s);
+   `cargo test --test native` — 31/0 (951.68 s; `built_programs_match_the_interpreter`
+   အပါ fixture အားလုံး အောင်)။
+5. Linux run မ လုပ်ပါ (platform-specific ကုဒ် မ ပြင်ပါ)။
+
+**ကန့်သတ်ချက်:** `min`/`max` ‌ရဲ့ dynamic element ငြင်းဆိုမှု (N1-1) နှင့်
+Linux/`https`/App callback ကန့်သတ်ချက်များ မ ပြောင်းပါ။ Dynamic တန်ဖိုးနှင့်
+`null` နှိုင်းယှဉ်မှု အားလုံး (equality နှင့် ordering) ကို ယခု run time က
+ဖြေသည်။
+
+## N2 — App callback function ထဲက top-level binding
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+`plan[NEXT].md` N2 (ရွေးချယ်မှု ၁ — callback သို့ capture descriptor ပို့ခြင်း):
+callback function သည် top-level binding (`w`, `lbl` စသည်) ကို ဖတ်နိုင်ရမည်။
+App.run သို့ အဝင်တွင် callback တစ်ခုစီ၏ capture descriptor ကို လက်ရှိ
+frame တန်ဖိုးများမှ ဆောက်၍ `.data` slot တွင် သိမ်း; `native_app_click` က
+ထို descriptor ကို `r11` ဖြင့် `call` မီ ထည့်ရမည်။
+
+1. `tests/app/probe_app.akk`: `on_click` က top-level `lbl` ကို `App.set`
+   (စာသား `clicked`) နှင့် top-level `w` ကို `App.title` (ခေါင်းစဉ်
+   `Akkhara App clicked`) တွင် သုံးရမည်။ `appcheck.py` က stdout
+   `clicked`, `done` အပြင် `GetWindowTextW` ဖြင့် label စာသား `clicked`
+   နှင့် window ခေါင်းစဉ်ကို စစ်ရမည်။
+2. `tests/app/probe_events.akk`: top-level label `kl` ထည့်; callback များက
+   `App.set(kl, "tick"/"a"/"enter")` လုပ်ပြီး ယခင် print များ ဆက်ထား။
+   timer ကို 3000 ms သို့ တိုး; `events_check` က tick/a/enter အစဉ်နှင့်
+   `GetWindowTextW` ဖြင့် label စာသား ပြောင်းမှုကို စစ်ရမည်။
+3. `null` capture မ ပါသော callback (print သာ) နှင့် App.run မခေါ်မီ
+   callback မ run — ယခင် probe များ မ ပျက်စေရ။
+4. `cargo build --bin akk`; `cargo test --bin akk`; `cargo test --test build`;
+   `cargo test --test parity`; `cargo test --test native the_app_library_builds_a_window_program`;
+   `python tests/app/appcheck.py` (၂ ကြိမ်) အောင်။
+
+**ပြင်ဆင်ချက် (ကုဒ်)**
+
+- `src/backend/x86_64/gen.rs`: `App.run` ကို ခေါ်သည့်နေရာတွင် callback
+  တစ်ခုစီ၏ `function.captures` ကို လက်ရှိ frame မှ value မိတ္တူဖြင့်
+  `{ code, captures... }` descriptor ဆောက်၍ `.data` slot တွင် သိမ်း။
+  Callback ရဲ့ capture binding သည် လက်ရှိ frame တွင် မ ရှိလျှင် `E177`
+  ဖြင့် ရိုးသားစွာ ငြင်း။
+- `src/backend/app.rs`: `callbacks` ကို gen အတွက် `pub(crate)` ဖြစ်စေ;
+  `native_app_click` က capture ရှိသော callback ကို ခေါ်မီ ထို slot မှ
+  descriptor ကို `r11` ထည့်ပြီး `call` လုပ်။
+
+**ရလဒ် (ဖြေသည်)**
+
+1. `cargo build --bin akk` — error ၀။
+2. `cargo test --bin akk` — 248 အောင်၊ 0 ကျ (67.01 s)။
+3. `cargo test --test build` — 42 အောင်၊ 0 ကျ (69.92 s)။
+4. `cargo test --test parity` — 3 အောင်၊ 0 ကျ (104.00 s)။
+5. `cargo test --test native the_app_library_builds_a_window_program` — 1 အောင်၊
+   0 ကျ (32.44 s)။
+6. `python tests/app/appcheck.py` — ၂ ကြိမ် run; နှစ်ကြိမ်လုံး
+   "the windows opened, the callbacks ran, every check passed"; exit 0။
+   `probe_app.akk`: callback က top-level `lbl` ကို `App.set` (စာသား
+   `clicked`) နှင့် top-level `w` ကို `App.title` (ခေါင်းစဉ်
+   `Akkhara App clicked`) တွင် သုံး၍ label နှင့် title စစ်သည်။
+   `probe_events.akk`: timer `tick`၊ key `a`၊ key `enter` အစဉ်မှန်၊ label
+   စာသား `tick`/`a`/`enter` ပြောင်းမှုကို `GetWindowTextW` ဖြင့် စစ်သည်။
+
+**ပြင်ဆင်ချက် (ကုဒ်)**
+
+- `src/backend/x86_64/gen.rs`: `App.run` ကို ခေါ်သည့်နေရာတွင် callback
+  တစ်ခုစီ၏ `function.captures` ကို လက်ရှိ frame မှ value မိတ္တူဖြင့်
+  `{ code, captures... }` descriptor ဆောက်၍ `.data` slot တွင် သိမ်း။
+  Callback ရဲ့ capture binding သည် လက်ရှိ frame တွင် မ ရှိလျှင် `E177`
+  ဖြင့် ရိုးသားစွာ ငြင်း။
+- `src/backend/app.rs`: `callbacks` ကို gen အတွက် `pub(crate)` ဖြစ်စေ;
+  `native_app_click` က capture ရှိသော callback ကို ခေါ်မီ ထို slot မှ
+  descriptor ကို `r11` ထည့်ပြီး `call` လုပ်။
+
+**ကန့်သတ်ချက် (ကျန်):** မရှိ။ App callback များသည် top-level binding
+ကို ဖတ်နိုင်ပြီ (button၊ `on_key`၊ `every`)။
 

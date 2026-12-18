@@ -1434,19 +1434,10 @@ fn learn_instruction(
                 return Ok(changed);
             }
             // A value read out of a mixed collection carries its tag at run
-            // time, so equality is the runtime's own rule (`rt_value_eq`).
-            // Ordering needs one comparison for both sides, which a value whose
-            // kind is only known then cannot promise: that is still refused.
+            // time, so equality and ordering alike are settled by the run time:
+            // the tags decide (including a `null` tag against a static `null`),
+            // and a pair with no order raises `E042` there (N1-2).
             if left == Some(Kind::Dynamic) || right == Some(Kind::Dynamic) {
-                // Equality and ordering alike are settled by the run time: the
-                // tags decide, and a pair with no order raises `E042` there.
-                // A value read out of a mixed collection may itself be `null`,
-                // which only the run time could tell: that stays refused.
-                if (left == Some(Kind::Null)) != (right == Some(Kind::Null)) {
-                    return Err(unsupported(
-                        "comparing a value read out of a mixed collection with null",
-                    ));
-                }
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
                 return Ok(changed);
             }
@@ -1484,15 +1475,8 @@ fn learn_instruction(
             } else if let (Some(left), Some(right)) = (left, right) {
                 // `null` is equal to a `null` and to nothing else, whatever
                 // the other side holds, so it is the one kind that need not
-                // agree with its partner. A value read out of a mixed
-                // collection is the exception: it may itself be `null`, which
-                // only the run time could tell.
+                // agree with its partner.
                 let null_pair = (left == Kind::Null) != (right == Kind::Null);
-                if null_pair && (left == Kind::Dynamic || right == Kind::Dynamic) {
-                    return Err(unsupported(
-                        "comparing a value read out of a mixed collection with null",
-                    ));
-                }
                 if left != right && !(left.is_number() && right.is_number()) && !null_pair {
                     return Err(unsupported(&format!(
                         "comparing a {} with a {}",
@@ -3449,12 +3433,20 @@ fn learn_builtin(
             // argument won, so the result keeps that argument's own kind. The
             // slice answers a `{tag, word}` pair then, and the code generator
             // builds it at run time; otherwise the single kind stands.
+            // A `null` candidate raises the value model's no-line `E110` at
+            // run time (N1-1), so it is accepted next to the numbers; the
+            // result is dynamic because its path always raises.
             let mut kind: Option<Kind> = None;
             let mut mixed = false;
+            let mut saw_null = false;
             for arg in args {
                 let Some(known) = kind_of(arg, typed) else {
                     continue;
                 };
+                if known == Kind::Null {
+                    saw_null = true;
+                    continue;
+                }
                 match kind {
                     Some(existing) if existing != known => {
                         if existing.is_number() && known.is_number() {
@@ -3471,29 +3463,35 @@ fn learn_builtin(
                     _ => kind = Some(known),
                 }
             }
-            let Some(kind) = kind else {
+            if kind.is_none() && !saw_null {
                 return Ok(false);
-            };
-            if !kind.is_number() {
-                return Err(unsupported(&format!(
-                    "`{}` over {} values (only numbers are in the slice)",
-                    name,
-                    kind.name()
-                )));
+            }
+            if let Some(kind) = kind {
+                if !kind.is_number() {
+                    return Err(unsupported(&format!(
+                        "`{}` over {} values (only numbers are in the slice)",
+                        name,
+                        kind.name()
+                    )));
+                }
             }
             let mut changed = false;
             for arg in args {
-                let settled = if mixed {
+                let settled = if mixed || saw_null {
                     match kind_of(arg, typed) {
                         Some(known) => known,
                         None => continue,
                     }
                 } else {
-                    kind
+                    kind.expect("a numeric candidate was seen")
                 };
                 changed |= learn_operand(arg, settled, typed)?;
             }
-            let dest_kind = if mixed { Kind::Dynamic } else { kind };
+            let dest_kind = if mixed || saw_null {
+                Kind::Dynamic
+            } else {
+                kind.expect("a numeric candidate was seen")
+            };
             changed |= learn_temp(&mut typed.temps, dest, dest_kind)?;
             Ok(changed)
         }
@@ -4577,6 +4575,28 @@ mod tests {
     }
 
     #[test]
+    fn min_with_a_null_is_dynamic() {
+        // `min(null, 1)` always raises `E110` at run time (N1-1), so its
+        // result has no static number kind.
+        let mut dest = None;
+        let function = function(|builder| {
+            let temporary = builder.temp();
+            dest = Some(temporary);
+            builder.emit(MirInst::Call {
+                dest: temporary,
+                name: "min".to_string(),
+                args: vec![
+                    Operand::Const(Const::Null),
+                    Operand::Const(Const::Int(1)),
+                ],
+            });
+            builder.terminate(Terminator::Exit);
+        });
+        let typed = analyze(&program_of(vec![function])).expect("min with null is in the slice");
+        assert_eq!(typed.functions[0].temps.get(&dest.unwrap()), Some(&Kind::Dynamic));
+    }
+
+    #[test]
     fn min_mixing_an_int_and_a_float_is_dynamic() {
         // `min(1, 2.5)` answers whichever argument won, in its own kind, so the
         // destination has no static kind (step 8C).
@@ -5139,6 +5159,47 @@ mod tests {
         assert_eq!(
             typed.functions[0].elems.get(&list),
             Some(&Shape::list(Shape::Mixed))
+        );
+    }
+
+    /// A dynamic value compared with `null` is settled at run time: the tag
+    /// decides equality, and ordering has no answer (N1-2).
+    #[test]
+    fn comparing_a_dynamic_value_with_null_is_in_the_slice() {
+        let mut flag_id = None;
+        let function = function(|builder| {
+            let list = builder.temp();
+            builder.emit(MirInst::List {
+                dest: list,
+                items: vec![
+                    Operand::Const(Const::Int(1)),
+                    Operand::Const(Const::Str("two".to_string())),
+                ],
+            });
+            let first = builder.temp();
+            builder.emit(MirInst::Index {
+                dest: first,
+                base: Operand::Temp(list),
+                indices: vec![Operand::Const(Const::Int(0))],
+                line: 2,
+            });
+            let flag = builder.temp();
+            flag_id = Some(flag);
+            builder.emit(MirInst::Compare {
+                dest: flag,
+                op: "==".to_string(),
+                lhs: Operand::Temp(first),
+                rhs: Operand::Const(Const::Null),
+                line: 2,
+                target: 0,
+            });
+            builder.emit(MirInst::Print(Operand::Temp(flag)));
+            builder.terminate(Terminator::Exit);
+        });
+        let typed = analyze(&program_of(vec![function])).expect("dynamic with null is in the slice");
+        assert_eq!(
+            typed.functions[0].temps.get(&flag_id.unwrap()),
+            Some(&Kind::Bool)
         );
     }
 

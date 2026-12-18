@@ -191,6 +191,13 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
     // are what `native_dispatch` binds the table's handler against.
     crate::backend::routes::collect(program)?;
     let handlers = crate::backend::routes::handlers(program);
+    // The callbacks a compiled `App` program may invoke by control id, and one
+    // `.data` slot per function for their capture descriptors (N2).
+    let app_callbacks = if uses_app {
+        crate::backend::app::callbacks(program, &typed)?
+    } else {
+        Vec::new()
+    };
 
     let mut code = Code::new();
     let mut data = Data::default();
@@ -202,6 +209,13 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
     // Non-zero while `rt_str_float` runs: the float formatter then builds the
     // string instead of writing it to stdout.
     let str_mode = data.reserve_slot();
+    // A pointer per function to the capture descriptor `App.run` builds for a
+    // callback that closes over top-level bindings (N2); zero for the rest.
+    let app_capture_slots = if uses_app {
+        data.reserve_slots(program.functions.len())
+    } else {
+        0
+    };
     // The heap: the zeroed first chunk in the image, its bump state, the next
     // chunk's size and one free-list head per size class.
     let arena = data.reserve_arena(ARENA_SIZE as usize);
@@ -260,6 +274,8 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
             slots: slots.temps,
             var_slots: slots.vars,
             callees: typed.clone_indexes(),
+            app_callbacks: app_callbacks.clone(),
+            app_capture_slots,
             site,
             function: index,
             target,
@@ -393,7 +409,13 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
     // The button callbacks, bound by name: `native_app_click` is what the
     // window procedure calls when the system reports a click.
     if uses_app {
-        crate::backend::app::emit_click(&mut code, program, &typed, error_identity)?;
+        crate::backend::app::emit_click(
+            &mut code,
+            program,
+            &typed,
+            error_identity,
+            app_capture_slots,
+        )?;
     }
     let (text, data_fixups) = code.finish()?;
     Ok(Image {
@@ -801,6 +823,11 @@ struct Gen {
     slots: HashMap<Temp, i32>,
     var_slots: HashMap<VarId, i32>,
     callees: HashMap<String, usize>,
+    /// The functions the emitted `native_app_click` can call (App callbacks).
+    app_callbacks: Vec<usize>,
+    /// `.data` offset of the per-function capture descriptor slots; each slot
+    /// is `8 * function index` bytes into this array.
+    app_capture_slots: u32,
     /// A counter for labels only one instruction uses.
     site: u32,
     /// The function being emitted, for a `check_error` jump's label.
@@ -937,6 +964,43 @@ impl Gen {
         Ok(())
     }
 
+    /// Build a capture descriptor for every callback that closes over
+    /// top-level bindings and store its address in that function's `.data`
+    /// slot, so `native_app_click` can hand it to the callback in `r11` (N2).
+    /// The descriptor copies the current frame's values, like a direct call.
+    fn prepare_app_captures(&self, code: &mut Code) -> Result<(), String> {
+        for &index in &self.app_callbacks {
+            let Some(captures) = self.fn_captures.get(index) else {
+                continue;
+            };
+            if captures.is_empty() {
+                continue;
+            }
+            let mut slots = Vec::with_capacity(captures.len());
+            for var in captures {
+                let slot = self.var_slots.get(var).copied().ok_or_else(|| {
+                    unsupported(
+                        "an App callback that reads a top-level binding not held by the function that calls `App.run`",
+                    )
+                })?;
+                slots.push(slot);
+            }
+            let size = 8 * (1 + captures.len() as i32);
+            code.mov_imm32(RDI, size);
+            code.call("rt_alloc");
+            code.mov_rr(R11, RAX);
+            code.lea_label(RAX, &function_label(index));
+            code.store_ptr_disp32(R11, 0, RAX);
+            for (position, slot) in slots.iter().enumerate() {
+                code.load(RAX, *slot);
+                code.store_ptr_disp32(R11, 8 + 8 * position as i32, RAX);
+            }
+            code.mov_data_address(RCX, self.app_capture_slots + 8 * index as u32);
+            code.store_ptr(RCX, R11);
+        }
+        Ok(())
+    }
+
     /// An `App` call: the window handle, the text, the coordinates (as
     /// doubles, so an int is widened) and the button's build-time id.
     fn app_call(
@@ -962,6 +1026,9 @@ impl Gen {
                 code.call("rt_app_title");
             }
             "run" | "close" => {
+                if name == "run" {
+                    self.prepare_app_captures(code)?;
+                }
                 self.load(code, data, &args[0]);
                 code.mov_rr(RDI, RAX);
                 code.call(if name == "run" {
@@ -1710,38 +1777,12 @@ impl Gen {
                 let left = self.kind(lhs)?;
                 let right = self.kind(rhs)?;
                 let ordered = !matches!(op.as_str(), "==" | "!=");
-                // Ordering a `null` has no answer: the interpreter's `E042`,
-                // then the jump to the handler.
-                if ordered && (left == Kind::Null || right == Kind::Null) {
-                    let message = format!(
-                        "E042 လိုင်း {} တွင် {} နှင့် {} ကို \"{}\" ဖြင့် နှိုင်းယှဉ်၍မရပါ။",
-                        line,
-                        left.mm_name(),
-                        right.mm_name(),
-                        op
-                    );
-                    let message = data.intern(&message);
-                    code.mov_data_address(RAX, message);
-                    let identity = data.intern("E042");
-                    code.mov_data_address(RCX, identity);
-                    code.call("rt_raise_panic");
-                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
-                    return Ok(());
-                }
-                // A `null` is equal to a `null` and to nothing else, and its
-                // word is zero -- the word a float `0.0` keeps too -- so the
-                // answer comes from the kinds instead of a word comparison.
-                let nulls = u32::from(left == Kind::Null) + u32::from(right == Kind::Null);
-                if nulls > 0 {
-                    let answer = if nulls == 2 { op == "==" } else { op == "!=" };
-                    code.mov_imm32_zero(RAX, u32::from(answer));
-                    self.store(code, &Operand::Temp(*dest));
-                    return Ok(());
-                }
                 // A value read out of a mixed collection carries its tag, so
-                // equality compares the two values through the runtime's own
-                // rule. Ordering is refused by `analyze`, which cannot promise
-                // one comparison for a kind only the run time knows.
+                // equality and ordering are settled by the runtime's own rule
+                // (`rt_value_eq` / `rt_dyn_cmp`). This comes before the static
+                // `null` shortcut because the dynamic value itself may be
+                // `null`; ordering a `null` raises `E042` with the run-time
+                // kinds (N1-2).
                 if left == Kind::Dynamic || right == Kind::Dynamic {
                     let op_code = match op.as_str() {
                         "==" => 0,
@@ -1774,6 +1815,34 @@ impl Gen {
                     code.jcc(CC_E, &raised);
                     code.jmp(&format!("fn{}.bb{}", self.function, *target));
                     code.label(&raised);
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
+                }
+                // Ordering a static `null` has no answer: the interpreter's
+                // `E042`, then the jump to the handler.
+                if ordered && (left == Kind::Null || right == Kind::Null) {
+                    let message = format!(
+                        "E042 လိုင်း {} တွင် {} နှင့် {} ကို \"{}\" ဖြင့် နှိုင်းယှဉ်၍မရပါ။",
+                        line,
+                        left.mm_name(),
+                        right.mm_name(),
+                        op
+                    );
+                    let message = data.intern(&message);
+                    code.mov_data_address(RAX, message);
+                    let identity = data.intern("E042");
+                    code.mov_data_address(RCX, identity);
+                    code.call("rt_raise_panic");
+                    code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    return Ok(());
+                }
+                // A `null` is equal to a `null` and to nothing else, and its
+                // word is zero -- the word a float `0.0` keeps too -- so the
+                // answer comes from the kinds instead of a word comparison.
+                let nulls = u32::from(left == Kind::Null) + u32::from(right == Kind::Null);
+                if nulls > 0 {
+                    let answer = if nulls == 2 { op == "==" } else { op == "!=" };
+                    code.mov_imm32_zero(RAX, u32::from(answer));
                     self.store(code, &Operand::Temp(*dest));
                     return Ok(());
                 }
@@ -2010,7 +2079,7 @@ impl Gen {
                         code.cvtsi2sd(XMM1, R10);
                         code.jmp(&have);
                         code.label(&from_float);
-                        code.movq_gpr_xmm(XMM1, R10);
+                        code.movq_xmm_gpr(XMM1, R10);
                         code.label(&have);
                         code.load(RAX, self.var_slots[var]);
                         code.movq_xmm_gpr(XMM0, RAX);
@@ -4566,21 +4635,34 @@ impl Gen {
                     Builtin::Min => false,
                     _ => true,
                 };
-                let first = args
-                    .first()
+                args.first()
                     .ok_or_else(|| unsupported(&format!("`{}` with no argument", name)))?;
-                let kind = self.kind(first)?;
-                if !kind.is_number() {
+                let kinds = args
+                    .iter()
+                    .map(|arg| self.kind(arg))
+                    .collect::<Result<Vec<Kind>, String>>()?;
+                if let Some(bad) = kinds
+                    .iter()
+                    .find(|kind| !kind.is_number() && **kind != Kind::Null)
+                {
                     return Err(unsupported(&format!(
                         "`{}` over {} values",
                         name,
-                        kind.name()
+                        bad.name()
                     )));
                 }
-                let mixed = args
-                    .iter()
-                    .skip(1)
-                    .any(|arg| self.kind(arg).map(|other| other != kind).unwrap_or(false));
+                // A `null` candidate is the value model's no-line `E110` at
+                // run time (N1-1). Every argument is still evaluated left to
+                // right, as an eagerly evaluated call does.
+                if kinds.contains(&Kind::Null) {
+                    for arg in args {
+                        self.load(code, data, arg);
+                    }
+                    self.raise_e110_null(code, data, name);
+                    return Ok(());
+                }
+                let kind = kinds[0];
+                let mixed = kinds.iter().skip(1).any(|other| *other != kind);
                 if mixed {
                     // An int and a float together: the candidates are compared
                     // as doubles, but the answer is the winning argument

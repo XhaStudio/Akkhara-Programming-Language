@@ -45,6 +45,23 @@ const CASES: &[Case] = &[
         name: "min_mixed",
         stdout: &["1", "2.5", "1", "3", "2.0", "2"],
     },
+    // A `null` candidate in `min`/`max` is the no-line `E110` at run time and
+    // a clause for `E110` catches it (N1-1).
+    Case {
+        name: "null_minmax",
+        stdout: &[
+            "min null first",
+            "max null last",
+            "min only null",
+            "max null first float",
+            "min mixed null",
+            "max mixed null",
+            "argument",
+            "argument evaluated",
+            "2",
+            "2",
+        ],
+    },
     // A text builtin whose argument's kind is only known at run time: the tag
     // is checked where the program runs.
     Case {
@@ -83,13 +100,13 @@ const CASES: &[Case] = &[
         stdout: &[
             "12",
             "3.0",
-            "3.0",
+            "5.5",
             "int caught",
             "12",
             "float into int caught",
             "12",
             "float caught",
-            "3.0",
+            "5.5",
         ],
     },
     // `(x သည် ကိန်း)`: int/float are numbers, text counts when it reads as
@@ -1124,6 +1141,35 @@ const CASES: &[Case] = &[
         stdout: &[
             "False", "True", "True", "False", "E040", "E040 other side", "E042",
             "E042 other side", "E042 two nulls", "E110 len", "done",
+        ],
+    },
+    // A dynamic element compared with `null`: equality answers from the tag,
+    // ordering raises E042, and non-null ordering still works (N1-2).
+    Case {
+        name: "null_compare_dynamic",
+        stdout: &[
+            "True",
+            "False",
+            "False",
+            "False",
+            "False",
+            "True",
+            "False",
+            "False",
+            "True",
+            "False",
+            "True",
+            "True",
+            "True",
+            "True",
+            "True",
+            "False",
+            "caught null int",
+            "caught int null",
+            "caught two nulls",
+            "caught non-null null",
+            "caught text null",
+            "done",
         ],
     },
     // The run-time errors those values raise: the value model's sentences, each
@@ -3114,16 +3160,16 @@ fn null_is_refused_where_the_language_has_no_meaning() {
     if !cfg!(target_arch = "x86_64") {
         return;
     }
-    // A `null` condition is no longer here: it compiles and is the value
-    // model's `E043` at run time (step 8H), checked by
-    // `null_operators_fail_at_run_time`.
+    // A `null` condition (8H) and dynamic-with-null comparisons (N1-2) are no
+    // longer here: they compile and are checked at run time. What remains
+    // refused is a dynamic element handed to `min`/`max` (N1-1 boundary).
     let cases = [
         (
-            "null_dynamic",
+            "null_min_dynamic",
             "ys = [null, 1];
-print(ys[0] == null);
+print(min(ys[0], 1));
 ",
-            "comparing a value read out of a mixed collection with null",
+            "`min` over a dynamic and a int",
         ),
     ];
     let mut failures = Vec::new();
@@ -3210,6 +3256,21 @@ fn null_operators_fail_at_run_time() {
             "null_sum",
             "x = null;\nprint(sum(x));\n",
             "E110 sum() ကိန်းများ ပါသော စုစည်းမှု လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_min",
+            "x = null;\nprint(min(x, 1));\n",
+            "E110 min() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_max",
+            "x = null;\nprint(max(1, x));\n",
+            "E110 max() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်",
+        ),
+        (
+            "null_dyn_order",
+            "ys = [null, 1];\nprint(ys[0] < 1);\n",
+            "E042 လိုင်း 2 တွင် null နှင့် ကိန်းပြည့် ကို \"<\" ဖြင့် နှိုင်းယှဉ်၍မရပါ။",
         ),
     ];
     let mut failures = Vec::new();
