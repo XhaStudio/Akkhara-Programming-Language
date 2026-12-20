@@ -244,16 +244,19 @@ Response fields: `အခြေအနေကုဒ်` (status code), `အကြ�
 `အောင်မြင်မှု` (success boolean).
 
 Native backend (`akk build`): `get` and `post` both compile, for `http://` with
-a numeric IPv4 host or a host name. A URL may be a constant or a value computed
+a numeric IPv4 host or a host name, and for `https://` on Windows. A URL may be a constant or a value computed
 at run time (`base + "/a"`); a constant is read at build time, any other value
 where the request is sent. A host name is resolved where the request is sent on
 Windows; a Linux build refuses a constant host name, because its runtime links
 no resolver (a run-time name fails with `E080` there). A POST body that is not
 text is sent as the text `str(body)` writes; a collection body is refused. A
 URL may name `user:pass@`; the credentials are sent as `Authorization: Basic
-...`. A constant `https://` URL is refused with `E177` (the backend has no TLS
-stack), and a run-time `https://` URL fails with `E080`/`E081`. A failed request
-raises `E080` for `get` and `E081` for `post`.
+...`. On Windows, `https://` works for a constant and a run-time URL: the program
+sends it through WinHTTP (`winhttp.dll`), and WinHTTP validates the server
+certificate with the system trust store. There is no certificate-ignore option.
+A Linux build links no TLS stack: a constant `https://` URL is refused with
+`E177` (the message names TLS), and a run-time `https://` URL fails with
+`E080`/`E081`. A failed request raises `E080` for `get` and `E081` for `post`.
 
 ### `ကျပန်း` — random
 

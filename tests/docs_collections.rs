@@ -1,7 +1,9 @@
 //! Run every sample in `docs/COLLECTIONS.md` with `akk` and compare its output.
 //!
 //! A sample is a fenced block whose info string is exactly `akk` (run the
-//! interpreter) or `akk-build` (run `akk build`). Its expected result lives
+//! interpreter) or `akk-build` (run `akk build`; a sample with an error marker
+//! builds into an executable and then runs it, so the error is the one the
+//! program raises when it runs). Its expected result lives
 //! inside the same fence: after a `# ရလဒ်:` line one `# `-prefixed line per
 //! stdout line, and after a `# အမှား:` line one `# `-prefixed line per stderr
 //! line (a sample with an expected error must exit 1 and print nothing on
@@ -155,10 +157,36 @@ fn every_documented_collection_sample_matches_the_interpreter() {
         } else {
             run(Command::new(akk()).arg(&source))
         };
-        let actual_stdout = text(&output.stdout);
-        let actual_stderr = text(&output.stderr);
+        let mut status = output.status;
+        let mut actual_stdout = text(&output.stdout);
+        let mut actual_stderr = text(&output.stderr);
         let want_stdout = sample.stdout.trim_end();
         let want_stderr = sample.stderr.as_deref().map(str::trim_end);
+
+        // A build sample that expects an error: `akk build` must succeed (its
+        // last output line is the path of the executable) and the error comes
+        // from running the executable it wrote.
+        if sample.build && want_stderr.is_some() {
+            if !status.success() {
+                failures.push(format!(
+                    "{name}: `akk build` failed with {:?}",
+                    actual_stderr.trim_end()
+                ));
+                continue;
+            }
+            let exe = actual_stdout
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let mut command = Command::new(&exe);
+            let executed = run(&mut command);
+            status = executed.status;
+            actual_stdout = text(&executed.stdout);
+            actual_stderr = text(&executed.stderr);
+        }
 
         if actual_stdout.trim_end() != want_stdout {
             failures.push(format!(
@@ -169,8 +197,8 @@ fn every_documented_collection_sample_matches_the_interpreter() {
         }
         match want_stderr {
             Some(want) => {
-                if output.status.code() != Some(1) {
-                    failures.push(format!("{name}: expected exit 1, got {}", output.status));
+                if status.code() != Some(1) {
+                    failures.push(format!("{name}: expected exit 1, got {}", status));
                 }
                 if actual_stderr.trim_end() != want {
                     failures.push(format!(
@@ -181,10 +209,10 @@ fn every_documented_collection_sample_matches_the_interpreter() {
                 }
             }
             None => {
-                if !output.status.success() {
+                if !status.success() {
                     failures.push(format!(
                         "{name}: expected success, got {} with stderr {:?}",
-                        output.status,
+                        status,
                         actual_stderr.trim_end()
                     ));
                 }

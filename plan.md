@@ -321,7 +321,7 @@
   URL → `E080`/`E081` (request ပို့မ ဖြစ်)။ Windows/Linux နှစ်ခုလုံး အတူတူ။
   Linux တွင် host name (DNS) ကိုလည်း မ ထောက်ပံ့ (`E177`); Windows တွင်
   `gethostbyname` ဖြင့် ရသည်။
-- စစ်: `request_https_refused` (native fixture, `E177` + `TLS`);
+- စစ်: `request_https` (native fixture, `E177` + `TLS`);
   `tests/request/requestcheck.py` (dynamic https → `E080`, 14 lines အားလုံး
   အောင်); `cargo test --test native the_server_library_builds_a_serving_program`
   အောင်; `cargo test --test build` 42 အောင်၊ 0 ကျ (ဒုတိယ run; ပထမ run

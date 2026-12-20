@@ -3333,3 +3333,328 @@ frame တန်ဖိုးများမှ ဆောက်၍ `.data` slot �
 **ကန့်သတ်ချက် (ကျန်):** မရှိ။ App callback များသည် top-level binding
 ကို ဖတ်နိုင်ပြီ (button၊ `on_key`၊ `every`)။
 
+
+## N5 — Windows `https` ကို WinHTTP ဖြင့် (ရွေးချယ်မှု ၁)
+
+`plan[NEXT].md` N5 ၏ ရွေးချယ်မှု ၁ — Windows တွင် `winhttp.dll` ကို static
+PE import ဖြင့် ခေါ်ခြင်း — ကို လုပ်သည်။ Linux တွင် `https://` ကို
+`E177` (constant) / `E080`/`E081` (run time) ဆဲ ငြင်းသည်။ အဆင့်ခွဲ:
+N5-1 (runtime imports + URL split), N5-2 (request/response), N5-3
+(errors/tests), N5-4 (docs)။
+
+### N5-1 — runtime imports နှင့် URL split
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+1. `backend/request_url.rs` ၏ URL split သည် `https://` ကို ခွဲနိုင်ရမည်:
+   scheme = secure, default port 443, `target` (query အပါ), fragment ဖယ်,
+   `user:pass@` → Basic token; `Host` header သည် default port 443 ကို
+   မ ထည့်၊ explicit port (ဥပမာ 8443) ကို ထည့်သည်။ `failure`/`post_failure`
+   စာသားသည် `E080`/`E081` ပုံစံ မ ပြောင်း။
+2. `http://` URL များ၏ split (default port 80, `Host` header) မ ပြောင်း။
+3. ယခု build အပြုအမူ မ ပြောင်း: constant `https://` သည် Windows/Linux
+   နှစ်ခုလုံးတွင် `E177` (စာသားတွင် `TLS`) ဆဲ; dynamic `https://` သည်
+   run time တွင် `E080`/`E081` ဆဲ (N5-2 တွင် https လမ်းကို ချိတ်မည်)။
+4. Windows image တွင် `request` ကို သုံးသော program သည် `winhttp.dll` ၏
+   entry point ၉ ခု — `WinHttpOpen`, `WinHttpConnect`, `WinHttpOpenRequest`,
+   `WinHttpSendRequest`, `WinHttpReceiveResponse`, `WinHttpQueryHeaders`,
+   `WinHttpReadData`, `WinHttpQueryDataAvailable`, `WinHttpCloseHandle` —
+   ကို import လုပ်ရမည်; slots သည် တစ်ဆက်တည်း (contiguous) ဖြစ်ရမည်။
+   `request` မ သုံးသော program တွင် `winhttp.dll` မ ပါရ။ PE import
+   descriptor များ၏ DLL အစဉ်လိုက် အဖွဲ့သည် ဆက် မှန်ရမည်။
+5. `cargo build --bin akk`၊ `cargo test --bin akk`၊ `cargo test --test build`၊
+   `cargo test --test native the_server_library_builds_a_serving_program`၊
+   `python tests/request/requestcheck.py` အောင်။
+
+**ရလဒ် (N5-1 — ပြီး)**
+
+- `src/runtime/winhttp.rs` အသစ် — `winhttp.dll` entry point ၉ ခု
+  (`WinHttpOpen`, `WinHttpConnect`, `WinHttpOpenRequest`,
+  `WinHttpSendRequest`, `WinHttpReceiveResponse`, `WinHttpQueryHeaders`,
+  `WinHttpReadData`, `WinHttpQueryDataAvailable`, `WinHttpCloseHandle`) ကို
+  `request` ကို သုံးသော Windows program အတွက်သာ reserve လုပ်သည်; slots
+  အားလုံး တစ်ဆက်တည်း။ `rt_winhttp_utf16` helper (text descriptor →
+  `{length, utf16...}`) ကို `MultiByteToWideChar` (`file_api.multi_to_wide`)
+  ဖြင့် ထုတ်သည်။
+- `src/backend/x86_64/gen.rs` — `request_url::uses(program)` (HttpGet သို့မဟုတ်
+  `request` LibCall) ကို တွက်၍ `runtime::emit` သို့ `uses_request` ပို့သည်;
+  `runtime/mod.rs`, `serve.rs`, `request.rs` callers များ ပြင်။
+- `src/backend/request_url.rs` — `Scheme` (`Http`/`Https`), `Endpoint.scheme`,
+  `scheme()`, `secure()`, default port (80/443), `Host` header က scheme ၏
+  default port ကို မ ထည့်။ `parse()` က `https://` ကို အပြည့် ခွဲသည်;
+  `read()`/`check`/`check_post` က secure URL ကို ယခင် `E177` (TLS) စာသား
+  အတိုင်း ဆဲ ငြင်းသည် (N5-2 တွင် ဖယ်မည်)။ Unit tests ၄ ခု အသစ်
+  (https split, explicit port + auth, http 80, check refusal ဆဲ)။
+- `src/runtime/http_url.rs` — `S_HTTPS` slot, `https://` prefix ကို ခွဲ
+  (rest ptr/len 8 လျှော့), `store_default_port` (80/443), `Host` header
+  တွင် default port နှိုင်းယှဉ်, send မလုပ်မီ `hu_https_stub` က
+  `E080`/`E081` ဆဲ။
+- `src/backend/object/pe.rs` — unit tests ၂ ခု: request program တွင်
+  `winhttp.dll` နှင့် entry point ၉ ခု၊ slots contiguous, descriptors 3
+  (size 80); plain program တွင် `winhttp.dll` မ ပါ။
+- စစ်ဆေးမှု: `cargo build --bin akk` အောင်; `cargo test --bin akk` 253/0
+  (53.21 s); `cargo test --test build` 42/0 (61.07 s; integration test ကို
+  `touch tests/build.rs` ဖြင့် rebuild လုပ်ပြီးမှ — ယခင် test exe သည်
+  `C:\...\target\debug\akk.exe` လမ်းကြောင်း ဟောင်း ကို ကိုင်ထားခဲ့သည်);
+  `cargo test --test native the_server_library_builds_a_serving_program` 1/0
+  (22.38 s); `python tests/request/requestcheck.py` အောင် (14 lines +
+  dynamic 10 lines, host name resolves, run-time https က `E080` ဆဲ);
+  လက်ဖြင့် `request_body_any.akk` build exe တွင် `winhttp.dll` ၉ ခု ပါ;
+  `request_https_refused.akk` build က `E177` + TLS ဆဲ။
+- ကန့်သတ်ချက်: ဤအဆင့်တွင် `https://` ကို split သာ လုပ်သည်; ပို့/ဖတ်
+  ခြင်းက N5-2 တွင် WinHTTP ဖြင့် ချိတ်မည်။ ထို့ကြောင့် constant
+  `https://` က `E177`, dynamic `https://` က `E080`/`E081` ဆဲ။ Linux တွင်
+  `https://` ကို ဤအဆင့်စဉ်တွင် မ ထောက်ပံ့။
+
+### N5-2 — WinHTTP request/response (Windows)
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+1. Windows တွင် constant `https://` URL သည် build အောင် (GET နှင့် POST);
+   `request_https_refused.akk` သည် Windows တွင် အောင်၍ exe ထွက်; Linux
+   target တွင် `check`/`check_post` က `E177` (စာသားတွင် `TLS`) ဆဲ ငြင်း
+   (Linux host မ ရှိသဖြင့် unit test ဖြင့် စစ်)။
+2. Dynamic `https://` URL သည် Windows တွင် WinHTTP လမ်းသို့ ရောက်:
+   GET/POST နှစ်ခုလုံး status/body/`အောင်မြင်မှု` ကို interpreter နှင့်
+   တူသော response object ပြန်; (example.com GET, httpbin POST စသည့်
+   public HTTPS endpoint ဖြင့် စစ်)။
+3. Certificate validation မ ပိတ်ထား: local Python `ssl` self-signed TLS
+   server သို့ compiled GET/POST က ပို့လျှင် `E080`/`E081` ဖြင့် ကျ;
+   server က TLS ClientHello (0x16) လက်ခံရ; plain HTTP bytes မ ရောက်ရ;
+   cert-ignore flag မ ထည့်။
+4. `http://` လမ်း မ ပြောင်း: `python tests/request/requestcheck.py` အောင်
+   (dynamic `https://` က local plain port သို့ ပို့၍ `E080` ဆဲ ဖြစ်၏)။
+5. `cargo build --bin akk`၊ `cargo test --bin akk`၊ `cargo test --test build`၊
+   `cargo test --test native the_server_library_builds_a_serving_program` အောင်။
+
+**ရလဒ် (N5-2 — ပြီး)**
+
+- `src/runtime/winhttp.rs` — `rt_winhttp_request(parts, body)` ကို ထည့်။
+  `parts` = ၇ လုံးစာ block (method, host, port, target, headers သို့မဟုတ် 0,
+  failure message, identity); `body` = body descriptor သို့မဟုတ် 0။ WinHTTP
+  entry point ၉ ခုကို အစဉ်လိုက် ခေါ်သည် — `WinHttpOpen` (agent `Akkhara`,
+  default proxy) → `WinHttpConnect` (host, port) → `WinHttpOpenRequest`
+  (`WINHTTP_FLAG_SECURE`) → `WinHttpSendRequest` (headers/body) →
+  `WinHttpReceiveResponse` → `WinHttpQueryHeaders` (`WINHTTP_QUERY_STATUS_CODE |
+  WINHTTP_QUERY_FLAG_NUMBER`) → `WinHttpQueryDataAvailable`/`WinHttpReadData`
+  (body cap 32768 bytes) → `WinHttpCloseHandle` (request → connect → session)။
+  ရလဒ်ကို `request-response` object (`အခြေအနေကုဒ်`, `အကြောင်းအရာ`,
+  `အောင်မြင်မှု` < 400) အဖြစ် ပြန်; ကျလျှင် handles ပိတ်၍ `rt_raise_panic`
+  ဖြင့် `E080`/`E081` စာသား တင်။ Cert validation/proxy/host resolve ကို
+  WinHTTP က ကိုင်; cert-ignore option မ ထည့်။
+- `src/backend/request_url.rs` — `check`/`check_post` က `Target` ယူ;
+  `Target::WindowsX86_64` တွင် `https://` လက်ခံ, Linux တွင် `E177` (TLS) ဆဲ
+  ငြင်။ `parse()` ကို `pub(crate)` ဖြစ်စေ၍ analyzer (`x86_64/mod.rs`) က
+  target-မသိသော အဆင့်တွင် parse သာ လုပ်; target check ကို `gen` တွင် လုပ်။
+  `connect_host()`, `target()`, `winhttp_headers(post)` ထည့် (Authorization
+  Basic နှင့် POST Content-Type)။ Unit test ၁ ခု တိုး (Linux refusal နှင့်
+  Windows accept နှစ်ခုလုံး)။
+- `src/backend/x86_64/gen.rs` — constant `https://` GET/POST နှင့် `HttpGet`
+  အတွက် `winhttp_block` ဖြင့် parts block ဆောက်၍ `rt_winhttp_request` ခေါ်;
+  `http://` လမ်း မ ပြောင်း။ `check(url, self.target)` သုံး။
+- `src/runtime/http_url.rs` — dynamic URL တွင် `S_HTTPS` ဖြင့် host lookup
+  ကို ကျော်; Windows နှင့် `uses_request` ရှိလျှင် `hu_winhttp_prepare` က
+  method/host/target/headers descriptors နှင့် `S_PARTS` ဆောက်၍
+  `hu_https_call` က `rt_winhttp_request` ခေါ်; split ကျရှုံးလျှင်
+  `hu_https_abort` က `E080`/`E081` တင်။ WinHTTP မ ရှိသော target (Linux)
+  တွင် `hu_https_stub` က ယခင် `E080`/`E081` လမ်းအတိုင်း။ `http_url::emit`
+  က `(target, uses_request)` ယူ။
+- `src/runtime/mod.rs` — `http_url::emit(..., uses_request)`;
+  `winhttp::emit(code, data, ...)` သို့ `data` ပို့။
+- `tests/native/main.rs` — `request_https_refused` ကို Windows တွင် build
+  အောင် exe ထွက်; Linux တွင် `E177` + `TLS` ဆဲ စစ်။
+- စစ်ဆေးမှု (Windows host):
+  - `cargo build --bin akk` — အောင်။
+  - `cargo test --bin akk` — 253/0 (63.32 s); `cargo test --test build` — 42/0
+    (64.01 s); `cargo test --test native
+    the_server_library_builds_a_serving_program` — 1/0 (25.49 s);
+    `request_url` 19/0, `http_url` 1/0, `object::pe` 5/0။
+  - `AKK=D:/akk-target-win/debug/akk.exe python tests/request/requestcheck.py`
+    — exit 0 (14 + 10 lines)။
+  - Constant GET `https://example.com/` → 200, `True`, body Example Domain;
+    interpreter လည်း 200, `True`, တူသော body ။
+  - Constant POST `https://httpbin.org/post` body `x=1&y=မြန်မာ` → 200,
+    `True`; httpbin က `Content-Length: 24`, `Content-Type:
+    application/x-www-form-urlencoded`, form `x=1`, `y=မြန်မာ`,
+    `User-Agent: Akkhara` ပြန်။
+  - Dynamic URL (base + ...): example.com GET 200, query-only target 200,
+    httpbin POST 200/`True`, dynamic `user:pass@` GET က httpbin
+    `Authorization: Basic dXNlcjpwYXNz` ရ။
+  - Local Python `ssl` self-signed cert (127.0.0.1:9443): GET → exit 1, `E080`;
+    POST → exit 1, `E081`; server က ပထမ byte `0x16` (TLS ClientHello) နှစ်ကြိမ်
+    လက်ခံ; plain HTTP byte မ ရောက်။
+- ကန့်သတ်ချက်: Linux host မ ရှိသဖြင့် Linux executable ကို တကယ် build/run
+  မ စမ်းရ; `Target::LinuxX86_64` refusal ကို unit test ဖြင့်သာ စစ်။ Full
+  `cargo test --test native` (31 tests) မ run ရ; targeted test သာ run။
+  WinHTTP response သည် 32768 byte အထိ; ကျော်လျှင် request ကျသည်။
+
+### N5-3 — Errors နှင့် စမ်းသပ်မှုများ (Windows `https`)
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+1. `python tests/request/requestcheck.py` တွင် self-signed local TLS server
+   (`ssl`၊ `openssl` ဖြင့် ထုတ်သည့် တစ်ရက်စာ cert၊ `127.0.0.1:8797`) ထည့်;
+   constant `https://127.0.0.1:8797/a` GET က `E080`၊ POST က `E081` ဖြင့်
+   exit 1 ရမည်။ server က ပထမ byte `0x16` (TLS ClientHello) ကို နှစ်ကြိမ်
+   လက်ခံရမည် — plain `GET` မ ရောက်ရ။
+2. TLS stack မ ရှိသော target (Linux) တွင် ထို constant URL ကို `E177`
+   (`TLS` ပါ) ဖြင့် build-time ငြင်းရမည်; executable မ ထွက်ရ။ driver က
+   build ရလဒ်အလိုက် နှစ်ဖက်လုံးကို စစ်သည်။
+3. Public `https://` URL တစ်ခု (constant; `AKK_HTTPS_URL` ဖြင့် ပြောင်းနိုင်၊
+   default `https://example.com/`) ကို interpreter နှင့် compiled နှစ်ဖက်လုံး
+   `200`/`True` ဖတ်ရမည်; interpreter ကပါ မ ဖတ်နိုင်လျှင် (ကွန်ရက် မ ရှိ)
+   စစ်ဆေးမှုကို မှတ်ချက်ဖြင့် ကျော်သည်။
+4. `request_https_refused.akk` ကို `request_https.akk` ဟု အမည်ပြောင်း
+   (Windows တွင် အောင်မြင်၊ Linux တွင် ငြင်း); `tests/native/main.rs` ၏
+   မျှော်လင့်ချက်ကို အမည်အသစ်နှင့် ကိုက်ညီအောင် ပြင်။
+5. `cargo build --bin akk`၊ `cargo test --bin akk`၊ `cargo test --test build`၊
+   `cargo test --test native` (အပြည့်)၊ `requestcheck.py` အောင်။
+
+**ရလဒ် (N5-3 — ပြီး)**
+
+- `tests/request/requestcheck.py` — self-signed TLS server ထည့်
+  (`make_self_signed` က temp dir ထဲတွင် `openssl req -x509 -newkey rsa:2048
+  -nodes -days 1 -subj "/CN=127.0.0.1"` ဖြင့် cert ထုတ်; `TlsRecorder` က
+  port 8797 တွင် နားထောင်၍ ပထမ byte ကို မှတ်)။ Constant
+  `https://127.0.0.1:8797/a` GET → exit 1 + `E080`၊ POST → exit 1 + `E081`;
+  server က `0x16` ကို နှစ်ကြိမ် လက်ခံ — plain HTTP byte မ ရောက် (cert
+  validation ပိတ် မ ထားကြောင်း ပြ)။ Linux target တွင် ထို build နှစ်ခုကို
+  `E177` + `TLS` ဖြင့် ငြင်းသည်ကို driver က လက်ခံစစ်သည်။ `AKK_HTTPS_URL`
+  (default `https://example.com/`) constant URL ကို interpreter နှင့်
+  compiled နှစ်ဖက်လုံး ဖတ်၍ stdout တူကြောင်း စစ်; interpreter ပါ မ ဖတ်
+  နိုင်လျှင် မှတ်ချက်ဖြင့် ကျော်သည်။
+- `tests/native/fixtures/request_https_refused.akk` → `request_https.akk`
+  (`git mv`)။ Comment ကို target နှစ်ခုနှင့် ကိုက်ညီအောင် ပြင်; ယခင်
+  comment က Linux ငြင်းဆိုမှုကိုသာ ပြောခဲ့သည်။ `tests/native/main.rs` ၏
+  loop က အမည်အသစ်ကို သုံး (Windows build အောင်၊ Linux `E177` + `TLS`)။
+- စစ်ဆေးမှု (Windows host):
+  - `cargo build --bin akk` — အောင်။
+  - `cargo test --bin akk` — 253 အောင်၊ 0 ကျ (29.06 s)။
+  - `cargo test --test build` — 42 အောင်၊ 0 ကျ (33.95 s)။
+  - `cargo test --test native` (အပြည့်) — 31 အောင်၊ 0 ကျ (1199.91 s)။
+  - `AKK=D:/akk-target-win/debug/akk.exe python tests/request/requestcheck.py`
+    — exit 0 (14 + 10 lines; https checks ran, ကျော်ခဲ့သည့် စစ် မ ရှိ)။
+- ကန့်သတ်ချက်: https success စစ်သည် အင်တာနက် (`example.com`) ကို မှီသည်
+  (`AKK_HTTPS_URL` ဖြင့် ပြောင်းနိုင်); Linux host မ ရှိသဖြင့် Linux branch ကို
+  unit test နှင့် driver ၏ build ငြင်းဆိုမှုဖြင့်သာ စစ်သည်။
+
+### N5-4 — Platform စာရွက်များ (Windows `https`; Linux `E177`)
+
+**စစ်ဆေးမှု (စာရွက် မ ပြင် မီ ရေးသည်)**
+
+1. `Release.md` (v3.1.11 အပိုင်း) တွင် Windows `https` (WinHTTP၊ system trust
+   store၊ cert-ignore မ ပါ) ကို ဖော်ပြရမည်; ကန့်သတ်ချက်ပိုင်းတွင် Linux build
+   က constant `https://` ကို `E177` (TLS)၊ run-time ကို `E080`/`E081` ဟု
+   ရေးရမည်။ ယခင် "`https` (constant) က `E177`" ဟူသော စာသား မ ကျန်ရ။
+2. `KEYWORDS_AND_FUNCTIONS.md` ၏ `request` အပိုင်းတွင် "`https://` က
+   Windows တွင် ရသည် (WinHTTP); Linux build တွင် constant URL က `E177`
+   (TLS ဟု ပါ); run-time URL က `E080`/`E081`" ဟု ရေးရမည်; ယခင် "backend
+   has no TLS stack" ဟူသော စာသား မ ကျန်ရ။
+3. `src/stdlib/request/README.md` ၏ "Compiled programs" အပိုင်းတွင် "links
+   no TLS stack" ဟူသော စာသား မ ကျန်ဘဲ Windows `https` နှင့် Linux `E177`
+   ကို ဖော်ပြရမည်။ `CHANGELOG.md` ၏ 3.1.11 အပိုင်းတွင် Windows `https`
+   ထည့်ရမည်။ `knowledge.md` နှင့် `plan[NEXT].md` တွင် N5-4 ပြီးကြောင်း
+   မှတ်ရမည်။
+4. `docs/ARCHITECTURE.md` တွင် `https`/`TLS`/`winhttp` အကြောင်း ဆန့်ကျင်သော
+   စာသား မ ရှိကြောင်း စစ်ရမည်။
+5. စာရွက်သာ ပြင်သဖြင့် `cargo build`/test မ လို; စာသား ဖတ်၍ စစ်သည်။
+
+**ရလဒ် (N5-4 — ပြီး)**
+
+- `Release.md` — v3.1.11 အပိုင်းတွင် `https://` (constant + run-time) ကို
+  Windows တွင် WinHTTP ဖြင့် ပို့ကြောင်း၊ certificate ကို system trust store
+  ဖြင့် စစ်ကြောင်း၊ cert-ignore option မ ပါကြောင်း၊ Linux build က
+  `E177` (TLS) / `E080`/`E081` ငြင်းဆဲကြောင်း ရေး; ကန့်သတ်ချက်ပိုင်းတွင်
+  Windows/Linux ကွဲမှုနှင့် WinHTTP body cap 32768 byte ကို ရေး။
+- `KEYWORDS_AND_FUNCTIONS.md` — `request` အပိုင်းတွင် Windows `https`
+  (WinHTTP၊ system trust store၊ cert-ignore မ ပါ) နှင့် Linux `E177`
+  (TLS) / `E080`/`E081` ကို ရေး; "no TLS stack" စာသား ဖယ်။
+- `src/stdlib/request/README.md` ("Compiled programs") — Windows `https`
+  နှင့် Linux `E177`/`E080`/`E081` ကို ရေး; `CHANGELOG.md` 3.1.11 ၏ Added
+  တွင် Windows WinHTTP `https` bullet ထည့်။
+- `plan[NEXT].md` — N5 table row နှင့် N5-4 အပိုင်း **ပြီး**;
+  `knowledge.md` — N5 အားလုံး ပြီးကြောင်း ပြင်။
+- စစ်ဆေးမှု: စာရွက်များကို ဖတ်၍ စစ်သည် (ကုဒ် မ ပြင်သဖြင့် build/test မ လို)။
+  `cargo test --test docs_collections` ကို စမ်းကြည့်ရာ `docs/COLLECTIONS.md` ၏
+  sample 15/16/20 ကြောင့် ကျသည်။ ထို sample သုံးခုကို ပြင်ပြီးနောက် (sample
+  15/16 ၏ `E110` က `လိုင်း` မ ပါ) ထို test ကို ပြန် run ၍ 2/0 အောင်။ ထို့နောက်
+  `tests/docs_collections.rs` က `akk-build` sample တွင် error marker ပါလျှင်
+  `akk build` ၏ exe ကို run ၍ run-time stderr/exit 1 ကို စစ်အောင် တိုးချဲ့;
+  sample 20 ကို `akk-build` သို့ ပြန်ထား။ ထို test ကို ပြန် run ၍ 2/0 အောင်
+  (35.63 s)။
+- ကန့်သတ်ချက်: Linux executable ကို မ run ရ; docs က `E177` behavior ကို
+  unit test နှင့် driver build-ငြင်းဆိုမှုအပေါ် အခြေခံသည်။
+
+## N4 — Linux `App` (spike: N4-1 X11 window)
+
+### N4-1 — X11 connection, window, event loop, `WM_DELETE_WINDOW`
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+1. Linux တွင် `App` ကို ယခု လက်ခံရမည် (N4-1 အပိုင်း): `App.screen`၊
+   `App.title`၊ `App.label`၊ `App.button`၊ `App.set` (callback ထဲက
+   no-op) နှင့် `App.run` ကို `akk build` က ကုတ်နိုင်ရမည်; အခြား
+   `App.*` ကို Linux တွင် `E177` ဖြင့် ဆဲ ငြင်းရမည် (အမည်နှင့် N4-1
+   spike ကို ဖော်ပြရမည်)။
+2. `tests/app/probe_app.akk` ကို Linux တွင် `akk build` အောင်ရမည်။
+   Xvfb (`Xvfb :99 -screen 0 800x600x24 &`, `DISPLAY=:99`) အောက်တွင်
+   exe ကို run လျှင် — `/tmp/.X11-unix/X99` သို့ connect၊ setup၊
+   CreateWindow (width/height `App.screen` အတိုင်း)၊ WM_NAME = "Akkhara App probe"၊
+   MapWindow၊ event loop (32-byte X event များ)၊ `ClientMessage`
+   (type 33 — `XSendEvent` WM_DELETE_WINDOW) ရောက်လျှင် socket ပိတ်၍
+   `App.run` ပြန်မည်; ပရိုဂရမ်က `done` ကို ရိုက်ပြီး exit 0 ဖြစ်ရမည်။
+3. `DISPLAY=:99 AKK=<linux akk> python tests/app/x11check.py window_close`
+   — exit 0 ("ok   window_close") ရမည်။ Driver က window ကို XQueryTree +
+   XFetchName (WM_NAME) + XGetWindowAttributes (IsViewable) ဖြင့် ရှာ၊
+   WM_DELETE_WINDOW ClientMessage ပို့၍ ပရိုဂရမ် `done`/exit 0 ကို စစ်သည်။
+4. Windows build မ ပျက်ရ — `cargo build --bin akk` (Windows) အောင်;
+   `cargo test --bin akk` (Windows) အောင်။ Linux တွင် `cargo build --bin akk`
+   အောင်။
+5. `plan[NEXT].md` တွင် N4-1 ပြီးကြောင်း မှတ်ရမည်; ကန့်သတ်ချက် — ဤ spike
+   တွင် label/button ကို မ ဆွဲရ၊ click callback မ လုပ်ရ၊ window တစ်ခုသာ၊
+   DISPLAY က `:N` (local Unix socket) သာ။
+
+**ရလဒ် (N4-1 — ပြီး)**
+
+- `src/runtime/app_x11.rs` အသစ် — Linux `App` runtime (raw X11 protocol,
+  syscall သာ; libc/libX11 မ ချိတ်): `rt_x11_connect` (`/proc/self/environ`
+  မှ `DISPLAY` ဖတ်၍ `/tmp/.X11-unix/X<n>` socket၊ setup၊ setup reply မှ
+  window id/root/white/visual/depth/width/height ဖတ်), `rt_x11_send`/
+  `rt_x11_read_full`, `rt_x11_put16`/`rt_x11_put32`, `rt_x11_set_title`
+  (ChangeProperty WM_NAME=39/STRING=31), `rt_app_screen` (CreateWindow +
+  default title "Akkhara App" + handle; width/height clamp 120x80), `rt_app_title`,
+  `rt_app_widget` (handle object သာ; မ ဆွဲ), `rt_app_set`/`rt_app_close`
+  (no-op), `rt_app_run` (MapWindow + 32-byte event loop; byte0 & 0x7f ==
+  33 ClientMessage ရောက်လျှင် socket ပိတ်၍ ပြန်), `rt_app_fail`။
+- `src/backend/x86_64/gen.rs` — `uses_app && target != Windows` ငြင်းဆိုမှုကို
+  ဖယ်; Linux တွင် N4-1 မဟုတ်သော `App.*` ကို `E177` (အမည် + N4-1 spike)
+  ဖြင့် ငြင်းသည် (`App.ask` ကို စမ်း၍ E177 + `ask` ပါသည်)။
+  `src/runtime/mod.rs` — Linux တွင် `app_x11::emit` ကို `uses_app` ရွေးသည်။
+- စစ်ဆေးမှု (WSL Kali, Xvfb `:99 -screen 0 800x600x24 -nolisten tcp`):
+  - `cargo build --bin akk` — အောင် (49.69 s)။
+  - `tests/app/probe_app.akk` Linux build — အောင်။
+  - `DISPLAY=:99 AKK=/home/Ko/akk-target/debug/akk python3
+    tests/app/x11check.py window_close` — `ok   window_close`,
+    `1/1 checks passed`, exit 0။
+  - Windows `cargo build --bin akk` — အောင်; `cargo test --bin akk` — အောင်
+    (log: `D:/akk-target-win/bin-test.log`)။
+  - WSL Kali တွင် `cargo test --bin akk` — 253 passed, 0 failed;
+    `cargo test --test build` — 42 passed, 0 failed။ ပြင်ခဲ့သည် — (၁)
+    `tests/build.rs` `legacy_bundle` သည် Unix တွင် chmod 755 မလုပ်သဖြင့်
+    `Permission denied`; (၂) `src/cli/build.rs` `build_is_current` သည်
+    `out_time >= newest` ဖြစ်၍ clock tick တူသော source ပြင်ဆင်မှုကို
+    stale ဟု မသိသဖြင့် `method_arity...` ကို ရံဖန်ရံခါ အောင်နိုင်; `>` ဖြင့်
+    ပြင်၍ 5/5 အောင်။
+- ကန့်သတ်ချက်: N4-1 သာ — widgets မ ဆွဲရ၊ mouse/key event မ လုပ်ရ၊
+  window တစ်ခုသာ၊ dialogs/canvas/image/style/events မ ပါ။ `DISPLAY` က
+  `:N` (local socket) သာ။ WSL တွင် `/tmp/.X11-unix` က read-only tmpfs ဖြစ်ခဲ့သဖြင့်
+  `mount -o remount,rw /tmp/.X11-unix` လုပ်ပြီးမှ Xvfb :99 socket ရသည်။
+- နောက်ဆက်တွဲ (release စစ်ဆေးမှုတွင် တွေ့၍ ပြင်): `App.screen` က X11
+  connect ကို `App.run` အထိ ရွှေ့; `App.title` က title ကို သိမ်း;
+  `App.close` က closed flag ထောင်ပြီး `App.run` က ချက်ချင်း ပြန်သည် —
+  `tests/fixtures/app_run_closed.akk` ကို display မ ပါဘဲ Linux parity
+  အောင်စေသည်။ Linux `file.read` (`src/runtime/file.rs`) သည် buffer ကို
+  မ ခွဲဝေဘဲ address 8 သို့ read လုပ်သဖြင့် `E140 ... os error 14` ဖြစ်ခဲ့သည်;
+  8200 byte ကို `rt_alloc` ဖြင့် အရင် ခွဲဝေသည်။ Linux/Windows suite
+  အားလုံး အောင်; `x11check.py window_close` 1/1။
+

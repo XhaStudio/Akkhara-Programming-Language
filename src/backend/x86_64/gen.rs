@@ -176,15 +176,11 @@ impl Data {
 /// Compile a whole MIR program into one image.
 pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, String> {
     let typed = analyze(program)?;
-    // The `App` library opens a window through `user32`, so its slice is
-    // Windows only: another target is refused here, with the backend's own
-    // code, rather than linked without a window.
+    // The `App` library opens a window: `user32` on Windows, and an X11
+    // window over the local socket on Linux (N4-1: `App.*` calls outside the
+    // window spike are refused in `app_call`).
     let uses_app = crate::backend::app::uses(program);
-    if uses_app && target != Target::WindowsX86_64 {
-        return Err(unsupported(
-            "the `App` library (its window is `user32`'s, so only Windows is in the slice)",
-        ));
-    }
+    let uses_request = crate::backend::request_url::uses(program);
     // A literal path is checked here, with the interpreter's own rules and
     // sentences, before a byte is emitted; a path computed at run time is
     // checked when the registration runs (`rt_route_add`). The handler names
@@ -380,6 +376,7 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         str_mode,
         heap,
         uses_app,
+        uses_request,
     );
     if !handlers.is_empty() {
         crate::runtime::route_add::emit(&mut code, &mut data, route_table);
@@ -1010,6 +1007,19 @@ impl Gen {
         name: &str,
         args: &[Operand],
     ) -> Result<(), String> {
+        // Linux has only the N4-1 window spike so far: `screen`, `title`,
+        // `label`, `button`, `set`, `close` and `run`. The rest still names
+        // a refusal rather than a routine that does not exist.
+        if self.target == Target::LinuxX86_64
+            && !matches!(
+                name,
+                "screen" | "title" | "label" | "button" | "set" | "close" | "run"
+            )
+        {
+            return Err(unsupported(&format!(
+                "the `App` call `{name}` on Linux (N4-1 is a window spike: `screen`, `title`, `label`, `button`, `set`, `close` and `run` only)"
+            )));
+        }
         match name {
             "screen" => {
                 self.load_number(code, data, &args[0], XMM0)?;
@@ -1573,17 +1583,53 @@ impl Gen {
         let name = endpoint
             .name()
             .expect("a host that is not an address is a name");
-        if self.target != Target::WindowsX86_64 {
-            return Err(unsupported(&format!(
-                "an HTTP request to the host \"{}\" (a compiled Linux program has no DNS resolver, so the URL has to name a dotted IPv4 address such as 127.0.0.1)",
-                name
-            )));
-        }
         let text = data.intern(name);
         code.mov_data_address(RDI, text);
         code.mov_imm32_zero(RSI, u32::from(endpoint.port()));
         code.call("rt_net_lookup");
         Ok(())
+    }
+
+    /// The seven-word parts block `rt_winhttp_request` reads: method, host,
+    /// port, target, extra headers (or 0), failure message and identity. The
+    /// body descriptor, when there is one, travels in `rsi`.
+    fn winhttp_block(
+        &self,
+        data: &mut Data,
+        endpoint: &Endpoint,
+        method: &str,
+        message: &str,
+        identity: &str,
+    ) -> u32 {
+        let method_off = data.intern(method);
+        let host_off = data.intern(&endpoint.connect_host());
+        let target_off = data.intern(endpoint.target());
+        let headers = endpoint.winhttp_headers(method == "POST");
+        let headers_off = if headers.is_empty() {
+            0
+        } else {
+            data.intern(&headers)
+        };
+        let message_off = data.intern(message);
+        let identity_off = data.intern(identity);
+        let mut block = Vec::with_capacity(56);
+        block.extend_from_slice(&0u64.to_le_bytes());
+        block.extend_from_slice(&0u64.to_le_bytes());
+        block.extend_from_slice(&u64::from(endpoint.port()).to_le_bytes());
+        block.extend_from_slice(&0u64.to_le_bytes());
+        block.extend_from_slice(&0u64.to_le_bytes());
+        block.extend_from_slice(&0u64.to_le_bytes());
+        block.extend_from_slice(&0u64.to_le_bytes());
+        let at = data.blob(&block);
+        data.add_pointer(at, method_off);
+        data.add_pointer(at + 8, host_off);
+        data.add_pointer(at + 24, target_off);
+        if headers_off != 0 {
+            data.add_pointer(at + 32, headers_off);
+        }
+        data.add_pointer(at + 40, message_off);
+        data.add_pointer(at + 48, identity_off);
+        at
     }
 
     /// After the URL value is loaded into `rax`, leave it in the pair the
@@ -2721,16 +2767,26 @@ impl Gen {
                     // other URL is read where the request is sent.
                     "get" if canonical == "request" => {
                         if let Operand::Const(Const::Str(url)) = &args[0] {
-                            let endpoint = crate::backend::request_url::check(url)?;
-                            let request = data.intern(&endpoint.request_text());
-                            let message = data.intern(&endpoint.failure(*line));
-                            let identity = data.intern("E080");
-                            self.endpoint_address(code, data, &endpoint)?;
-                            code.mov_rr(RSI, RAX);
-                            code.mov_data_address(RDI, request);
-                            code.mov_data_address(RDX, message);
-                            code.mov_data_address(RCX, identity);
-                            code.call("rt_http_get");
+                            let endpoint = crate::backend::request_url::check(url, self.target)?;
+                            if endpoint.secure() {
+                                let message = endpoint.failure(*line);
+                                let block = self.winhttp_block(
+                                    data, &endpoint, "GET", &message, "E080",
+                                );
+                                code.xor_rr(RSI, RSI);
+                                code.mov_data_address(RDI, block);
+                                code.call("rt_winhttp_request");
+                            } else {
+                                let request = data.intern(&endpoint.request_text());
+                                let message = data.intern(&endpoint.failure(*line));
+                                let identity = data.intern("E080");
+                                self.endpoint_address(code, data, &endpoint)?;
+                                code.mov_rr(RSI, RAX);
+                                code.mov_data_address(RDI, request);
+                                code.mov_data_address(RDX, message);
+                                code.mov_data_address(RCX, identity);
+                                code.call("rt_http_get");
+                            }
                         } else {
                             let kind = self.kind(&args[0])?;
                             if !matches!(kind, Kind::Str | Kind::Dynamic) {
@@ -3024,30 +3080,44 @@ impl Gen {
                     // runs either way.
                     "post" => {
                         if let Operand::Const(Const::Str(url)) = &args[0] {
-                            let endpoint = crate::backend::request_url::check_post(url)?;
-                            let head = data.intern(&endpoint.post_head());
-                            let tail = data.intern(endpoint.post_tail());
-                            let message = data.intern(&endpoint.post_failure(*line));
-                            let identity = data.intern("E081");
-                            // The body's text is `str(body)`: a number's
-                            // digits, `True`/`False`, `null`, or whatever a
-                            // value read at run time displays as.
-                            self.to_str(code, data, &args[1])?;
-                            code.mov_data_address(RDI, head);
-                            code.mov_rr(RDX, RAX);
-                            code.mov_data_address(RSI, tail);
-                            code.call("rt_http_post_request");
-                            // The request text waits in the destination's slot
-                            // while the address is built: a host name is looked
-                            // up now, and that lookup clobbers the registers.
-                            let slot = self.slots[dest];
-                            code.store(slot, RAX);
-                            self.endpoint_address(code, data, &endpoint)?;
-                            code.mov_rr(RSI, RAX);
-                            code.load(RDI, slot);
-                            code.mov_data_address(RDX, message);
-                            code.mov_data_address(RCX, identity);
-                            code.call("rt_http_get");
+                            let endpoint =
+                                crate::backend::request_url::check_post(url, self.target)?;
+                            if endpoint.secure() {
+                                let message = endpoint.post_failure(*line);
+                                let block = self.winhttp_block(
+                                    data, &endpoint, "POST", &message, "E081",
+                                );
+                                // The body's text is `str(body)`; WinHTTP sends
+                                // it as the bytes of that descriptor.
+                                self.to_str(code, data, &args[1])?;
+                                code.mov_rr(RSI, RAX);
+                                code.mov_data_address(RDI, block);
+                                code.call("rt_winhttp_request");
+                            } else {
+                                let head = data.intern(&endpoint.post_head());
+                                let tail = data.intern(endpoint.post_tail());
+                                let message = data.intern(&endpoint.post_failure(*line));
+                                let identity = data.intern("E081");
+                                // The body's text is `str(body)`: a number's
+                                // digits, `True`/`False`, `null`, or whatever a
+                                // value read at run time displays as.
+                                self.to_str(code, data, &args[1])?;
+                                code.mov_data_address(RDI, head);
+                                code.mov_rr(RDX, RAX);
+                                code.mov_data_address(RSI, tail);
+                                code.call("rt_http_post_request");
+                                // The request text waits in the destination's slot
+                                // while the address is built: a host name is looked
+                                // up now, and that lookup clobbers the registers.
+                                let slot = self.slots[dest];
+                                code.store(slot, RAX);
+                                self.endpoint_address(code, data, &endpoint)?;
+                                code.mov_rr(RSI, RAX);
+                                code.load(RDI, slot);
+                                code.mov_data_address(RDX, message);
+                                code.mov_data_address(RCX, identity);
+                                code.call("rt_http_get");
+                            }
                         } else {
                             let kind = self.kind(&args[0])?;
                             if !matches!(kind, Kind::Str | Kind::Dynamic) {
@@ -3142,16 +3212,25 @@ impl Gen {
                 dest, url, line, ..
             } => {
                 if let Operand::Const(Const::Str(text)) = url {
-                    let endpoint = crate::backend::request_url::check(text)?;
-                    let request = data.intern(&endpoint.request_text());
-                    let message = data.intern(&endpoint.failure(*line));
-                    let identity = data.intern("E080");
-                    self.endpoint_address(code, data, &endpoint)?;
-                    code.mov_rr(RSI, RAX);
-                    code.mov_data_address(RDI, request);
-                    code.mov_data_address(RDX, message);
-                    code.mov_data_address(RCX, identity);
-                    code.call("rt_http_get");
+                    let endpoint = crate::backend::request_url::check(text, self.target)?;
+                    if endpoint.secure() {
+                        let message = endpoint.failure(*line);
+                        let block =
+                            self.winhttp_block(data, &endpoint, "GET", &message, "E080");
+                        code.xor_rr(RSI, RSI);
+                        code.mov_data_address(RDI, block);
+                        code.call("rt_winhttp_request");
+                    } else {
+                        let request = data.intern(&endpoint.request_text());
+                        let message = data.intern(&endpoint.failure(*line));
+                        let identity = data.intern("E080");
+                        self.endpoint_address(code, data, &endpoint)?;
+                        code.mov_rr(RSI, RAX);
+                        code.mov_data_address(RDI, request);
+                        code.mov_data_address(RDX, message);
+                        code.mov_data_address(RCX, identity);
+                        code.call("rt_http_get");
+                    }
                 } else {
                     let kind = self.kind(url)?;
                     if !matches!(kind, Kind::Str | Kind::Dynamic) {

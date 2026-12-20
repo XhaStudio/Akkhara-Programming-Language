@@ -182,6 +182,12 @@ fn legacy_bundle(dir: &Path, payload: &[u8], kind: u16, format: u16) -> PathBuf 
     fs::create_dir_all(dir).expect("create legacy dir");
     let path = dir.join("legacy.exe");
     fs::write(&path, &image).expect("write legacy bundle");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .expect("make legacy bundle executable");
+    }
     path
 }
 

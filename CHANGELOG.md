@@ -27,7 +27,34 @@
   constructor, a plain function, a class method (`Point.twice(p)`) and a
   method call through an object (`p.twice()`). The message gives both counts;
   a function with defaults says `at least R, at most N`.
+- `request` sends `https://` URLs on Windows (constant or computed at run
+  time) through WinHTTP (`winhttp.dll`), with the system trust store; a Linux
+  build still refuses a constant `https://` URL with `E177` (naming TLS) and
+  fails a run-time one with `E080`/`E081`.
+- `min(null)`/`max(null)` raise the run-time `E110` (catchable), and a mixed
+  value compared with `null` works with `==`/`!=` and raises line-bearing
+  `E042` for ordering (N1).
+- App callbacks (button, `on_key`, `every`) read top-level bindings: `App.run`
+  builds a capture descriptor per callback and passes it in `r11` (N2).
+- Linux resolves `request` host names at run time: a raw-syscall resolver
+  checks `/etc/hosts`, reads the first `nameserver` in `/etc/resolv.conf`,
+  falls back to `8.8.8.8`/`1.1.1.1`, and sends a UDP DNS A query (N3).
+- Linux `App` spike (N4-1): `src/runtime/app_x11.rs` speaks raw X11 with
+  syscalls only (connect to `/tmp/.X11-unix/X<n>`, setup, `CreateWindow`,
+  `WM_NAME`, `MapWindow`, 32-byte event loop until a `ClientMessage`).
+  Only `screen`, `title`, `label`, `button`, `set`, `close` and `run`
+  compile on Linux; other `App.*` calls are `E177`. Widgets draw nothing,
+  one window only, local `DISPLAY=:N` only. `tests/app/x11check.py
+  window_close` passes under `Xvfb`.
 - Native fixtures and build tests for every case above.
+
+### Fixed
+
+- `build_is_current` treated a source with the same modification time as the
+  output as current, so a quick edit in the same clock tick could run the
+  stale executable; it now rebuilds on a tie.
+- The `legacy_bundle` test helper now sets mode 755 on Unix so the legacy
+  bundle tests run on Linux.
 
 ### Changed
 
@@ -224,7 +251,7 @@
 - `https://` is still refused (no TLS stack is linked in), and so is a host
   name that would need a resolver: a compiled URL has to name a dotted IPv4
   address. Both refusals are `E177`, naming what to write instead
-  (`tests/native/fixtures/request_https_refused.akk`,
+  (`tests/native/fixtures/request_https.akk`,
   `request_dynamic_refused.akk`). A URL computed at run time is refused by the
   middle end with the same `E177`, because the address and the request line
   are built before the program runs.

@@ -1348,6 +1348,7 @@ mod writer_check {
             str_mode,
             heap,
             false,
+            false,
         );
         emit(
             &mut code,

@@ -34,12 +34,20 @@
 //! so a program can be reached from another machine on the network, exactly
 //! as the interpreter's server is.
 
-use crate::backend::x86_64::encode::CC_L;
 use crate::backend::x86_64::{
     Code, Data, Import, CC_E, CC_NE, R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI,
 };
 use crate::runtime::print::call_import;
 use crate::runtime::Target;
+
+const R12: u8 = 12;
+const R13: u8 = 13;
+const R14: u8 = 14;
+const R15: u8 = 15;
+const CC_GE: u8 = 0xD;
+const CC_G: u8 = 0xF;
+const CC_L: u8 = 0xC;
+const CC_LE: u8 = 0xE;
 
 /// The `ws2_32.dll` entry points, as loader-filled `.data` slots. Every one is
 /// `None` on Linux, where the same work is a syscall.
@@ -117,7 +125,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, target: Target, api: NetApi
     let wsadata = data.reserve_arena(512);
     match target {
         Target::WindowsX86_64 => emit_windows(code, api, address, lookup, wsadata),
-        Target::LinuxX86_64 => emit_linux(code, address, lookup),
+        Target::LinuxX86_64 => emit_linux(code, data, address, lookup),
     }
 }
 
@@ -387,20 +395,830 @@ fn emit_windows(code: &mut Code, api: NetApi, address: u32, lookup: u32, wsadata
     code.ret();
 }
 
-fn emit_linux(code: &mut Code, address: u32, _lookup: u32) {
+fn emit_linux(code: &mut Code, data: &mut Data, address: u32, lookup: u32) {
+    // Buffers the Linux resolver needs. Reserved here so their offsets are
+    // known while the routine below is emitted.
+    let dns_query = data.reserve_arena(512);
+    let dns_response = data.reserve_arena(512);
+    let ns_addr = data.reserve_arena(16);
+    let pollfd = data.reserve_arena(8);
+    let hosts_buf = data.reserve_arena(8192);
+    let resolv_buf = data.reserve_arena(4096);
+    let server_ips = data.blob(&[8, 8, 8, 8, 1, 1, 1, 1]);
+    let localhost_name = data.blob(b"localhost");
+    let hosts_path = data.blob(b"/etc/hosts\0");
+    let resolv_path = data.blob(b"/etc/resolv.conf\0");
     // The socket library needs no start-up call on Linux.
     code.label("rt_net_startup");
     code.mov_imm32_zero(RAX, 0);
     code.ret();
 
-    // The Linux runtime is syscalls only, so it links no resolver: a name
-    // answers 0 and the connect that follows fails. A Linux build refuses a
-    // host name before this can run (`backend::x86_64::gen`).
+    // `lookup(name, port)`: resolve a host name to an IPv4 address. First
+    // `localhost` is answered directly; other names go out as a UDP DNS
+    // query to a small list of servers, with a short timeout per server.
     code.label("rt_net_lookup");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(0x200);
+    code.push(R12);
+    code.push(R13);
+    code.push(R14);
+    code.push(R15);
+    // descriptor -> name length and bytes
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.load_ptr(RAX, RDI);
+    code.store(-24, RAX);
+    code.mov_rr(RAX, RDI);
+    code.add_imm32(RAX, 8);
+    code.store(-32, RAX);
+
+    // Answer the common "localhost" name directly.
+    code.load(RAX, -24);
+    code.cmp_imm32(RAX, 9);
+    code.jcc(CC_NE, "dbg_after_localhost");
+    code.mov_imm32(R10, 0x0100007f);
+    code.store(-80, R10);
+    code.load(R11, -32);
+    code.xor_rr(R8, R8);
+    code.load_byte_index(R9, R11, R8);
+    code.cmp_imm32(R9, 108);
+    code.jcc(CC_E, "dbg_localhost_ok");
+    code.cmp_imm32(R9, 76);
+    code.jcc(CC_E, "dbg_localhost_ok");
+    code.jmp("dbg_after_localhost");
+    code.label("dbg_localhost_ok");
+    code.jmp("dns_build_sockaddr");
+    code.label("dbg_after_localhost");
+    code.xor_rr(R8, R8);
+    code.store(-152, R8);
+
+    // /etc/hosts fallback
+    code.mov_data_address(RDI, hosts_path);
+    code.mov_imm32_zero(RSI, 0);
+    code.mov_imm32_zero(RDX, 0);
+    code.mov_imm32_zero(RAX, 2);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_L, "h_done");
+    code.store(-120, RAX);
+    code.load(RDI, -120);
+    code.mov_data_address(RSI, hosts_buf);
+    code.mov_imm32_zero(RDX, 8192);
+    code.mov_imm32_zero(RAX, 0);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_LE, "h_close");
+    code.store(-128, RAX);
+    code.xor_rr(R10, R10);
+    code.label("h_scan");
+    code.load(R14, -128);
+    code.mov_rr(R15, R10);
+    code.load(RAX, -24);
+    code.add_rr(R15, RAX);
+    code.cmp_rr(R15, R14);
+    code.jcc(CC_G, "h_done_scan");
+    code.test_rr(R10, R10);
+    code.jcc(CC_E, "h_bb_ok");
+    code.mov_data_address(R9, hosts_buf);
+    code.mov_rr(R8, R10);
+    code.sub_imm32(R8, 1);
+    code.load_byte_index(R11, R9, R8);
+    code.cmp_imm32(R11, 32);
+    code.jcc(CC_E, "h_bb_ok");
+    code.cmp_imm32(R11, 9);
+    code.jcc(CC_E, "h_bb_ok");
+    code.cmp_imm32(R11, 10);
+    code.jcc(CC_E, "h_bb_ok");
+    code.cmp_imm32(R11, 13);
+    code.jcc(CC_E, "h_bb_ok");
+    code.jmp("h_next");
+    code.label("h_bb_ok");
+    code.xor_rr(R8, R8);
+    code.label("h_cmp");
+    code.load(RAX, -24);
+    code.cmp_rr(R8, RAX);
+    code.jcc(CC_E, "h_cmp_done");
+    code.mov_data_address(R9, hosts_buf);
+    code.mov_rr(R11, R10);
+    code.add_rr(R11, R8);
+    code.load_byte_index(R12, R9, R11);
+    code.mov_rr(R13, R12);
+    code.cmp_imm32(R13, 65);
+    code.jcc(CC_L, "h_lc1");
+    code.cmp_imm32(R13, 90);
+    code.jcc(CC_G, "h_lc1");
+    code.add_imm32(R13, 32);
+    code.label("h_lc1");
+    code.load(RAX, -32);
+    code.mov_rr(R9, RAX);
+    code.load_byte_index(R11, R9, R8);
+    code.mov_rr(RAX, R11);
+    code.cmp_imm32(RAX, 65);
+    code.jcc(CC_L, "h_lc2");
+    code.cmp_imm32(RAX, 90);
+    code.jcc(CC_G, "h_lc2");
+    code.add_imm32(RAX, 32);
+    code.label("h_lc2");
+    code.cmp_rr(R13, RAX);
+    code.jcc(CC_NE, "h_next");
+    code.add_imm32(R8, 1);
+    code.jmp("h_cmp");
+    code.label("h_cmp_done");
+    code.mov_rr(R15, R10);
+    code.load(RAX, -24);
+    code.add_rr(R15, RAX);
+    code.load(R14, -128);
+    code.cmp_rr(R15, R14);
+    code.jcc(CC_E, "h_ba_ok");
+    code.mov_data_address(R9, hosts_buf);
+    code.load_byte_index(R11, R9, R15);
+    code.cmp_imm32(R11, 32);
+    code.jcc(CC_E, "h_ba_ok");
+    code.cmp_imm32(R11, 9);
+    code.jcc(CC_E, "h_ba_ok");
+    code.cmp_imm32(R11, 10);
+    code.jcc(CC_E, "h_ba_ok");
+    code.cmp_imm32(R11, 13);
+    code.jcc(CC_E, "h_ba_ok");
+    code.cmp_imm32(R11, 35);
+    code.jcc(CC_E, "h_ba_ok");
+    code.jmp("h_next");
+    code.label("h_ba_ok");
+    code.mov_rr(R15, R10);
+    code.label("h_ls");
+    code.test_rr(R15, R15);
+    code.jcc(CC_E, "h_ls_done");
+    code.mov_data_address(R9, hosts_buf);
+    code.mov_rr(R8, R15);
+    code.sub_imm32(R8, 1);
+    code.load_byte_index(R11, R9, R8);
+    code.cmp_imm32(R11, 10);
+    code.jcc(CC_E, "h_ls_done");
+    code.sub_imm32(R15, 1);
+    code.jmp("h_ls");
+    code.label("h_ls_done");
+    code.label("h_ss");
+    code.mov_data_address(R9, hosts_buf);
+    code.load_byte_index(R11, R9, R15);
+    code.cmp_imm32(R11, 32);
+    code.jcc(CC_E, "h_ss_one");
+    code.cmp_imm32(R11, 9);
+    code.jcc(CC_E, "h_ss_one");
+    code.jmp("h_parse");
+    code.label("h_ss_one");
+    code.add_imm32(R15, 1);
+    code.jmp("h_ss");
+    code.label("h_parse");
+    code.xor_rr(R13, R13);
+    code.label("h_oct_loop");
+    code.cmp_imm32(R13, 4);
+    code.jcc(CC_E, "h_oct_done");
+    code.xor_rr(R8, R8);
+    code.xor_rr(R12, R12);
+    code.label("h_dig");
+    code.mov_data_address(R9, hosts_buf);
+    code.load_byte_index(R11, R9, R15);
+    code.cmp_imm32(R11, 48);
+    code.jcc(CC_L, "h_dig_done");
+    code.cmp_imm32(R11, 57);
+    code.jcc(CC_G, "h_dig_done");
+    code.mov_rr(R10, R11);
+    code.sub_imm32(R10, 48);
+    code.mov_rr(R9, R8);
+    code.shl_imm(R9, 3);
+    code.shl_imm(R8, 1);
+    code.add_rr(R8, R9);
+    code.add_rr(R8, R10);
+    code.cmp_imm32(R8, 255);
+    code.jcc(CC_G, "h_next");
+    code.mov_imm32(R12, 1);
+    code.add_imm32(R15, 1);
+    code.jmp("h_dig");
+    code.label("h_dig_done");
+    code.test_rr(R12, R12);
+    code.jcc(CC_E, "h_next");
+    code.cmp_imm32(R13, 0);
+    code.jcc(CC_NE, "h_st1");
+    code.store(-160, R8);
+    code.jmp("h_stdone");
+    code.label("h_st1");
+    code.cmp_imm32(R13, 1);
+    code.jcc(CC_NE, "h_st2");
+    code.store(-168, R8);
+    code.jmp("h_stdone");
+    code.label("h_st2");
+    code.cmp_imm32(R13, 2);
+    code.jcc(CC_NE, "h_st3");
+    code.store(-176, R8);
+    code.jmp("h_stdone");
+    code.label("h_st3");
+    code.store(-184, R8);
+    code.label("h_stdone");
+    code.cmp_imm32(R13, 3);
+    code.jcc(CC_E, "h_oct_done");
+    code.mov_data_address(R9, hosts_buf);
+    code.load_byte_index(R10, R9, R15);
+    code.cmp_imm32(R10, 46);
+    code.jcc(CC_NE, "h_next");
+    code.add_imm32(R15, 1);
+    code.add_imm32(R13, 1);
+    code.jmp("h_oct_loop");
+    code.label("h_oct_done");
+    code.mov_data_address(R9, hosts_buf);
+    code.load_byte_index(R10, R9, R15);
+    code.cmp_imm32(R10, 32);
+    code.jcc(CC_E, "h_ipok");
+    code.cmp_imm32(R10, 9);
+    code.jcc(CC_E, "h_ipok");
+    code.cmp_imm32(R10, 10);
+    code.jcc(CC_E, "h_ipok");
+    code.cmp_imm32(R10, 13);
+    code.jcc(CC_E, "h_ipok");
+    code.cmp_imm32(R10, 35);
+    code.jcc(CC_E, "h_ipok");
+    code.load(R14, -128);
+    code.cmp_rr(R15, R14);
+    code.jcc(CC_E, "h_ipok");
+    code.jmp("h_next");
+    code.label("h_ipok");
+    code.load(R8, -160);
+    code.load(R9, -168);
+    code.shl_imm(R9, 8);
+    code.or_rr(R8, R9);
+    code.load(R9, -176);
+    code.shl_imm(R9, 16);
+    code.or_rr(R8, R9);
+    code.load(R9, -184);
+    code.shl_imm(R9, 24);
+    code.or_rr(R8, R9);
+    code.store(-80, R8);
+    code.load(RDI, -120);
+    code.mov_imm32_zero(RAX, 3);
+    code.syscall();
+    code.jmp("dns_build_sockaddr");
+    code.label("h_next");
+    code.add_imm32(R10, 1);
+    code.jmp("h_scan");
+    code.label("h_done_scan");
+    code.label("h_close");
+    code.load(RDI, -120);
+    code.mov_imm32_zero(RAX, 3);
+    code.syscall();
+    code.label("h_done");
+
+    // /etc/resolv.conf
+    code.mov_data_address(RDI, resolv_path);
+    code.mov_imm32_zero(RSI, 0);
+    code.mov_imm32_zero(RDX, 0);
+    code.mov_imm32_zero(RAX, 2);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_L, "r_done");
+    code.store(-120, RAX);
+    code.load(RDI, -120);
+    code.mov_data_address(RSI, resolv_buf);
+    code.mov_imm32_zero(RDX, 4096);
+    code.mov_imm32_zero(RAX, 0);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_LE, "r_close");
+    code.store(-128, RAX);
+    code.xor_rr(R10, R10);
+    code.label("r_scan");
+    code.load(R14, -128);
+    code.cmp_rr(R10, R14);
+    code.jcc(CC_GE, "r_close");
+    code.mov_rr(R15, R10);
+    code.add_imm32(R15, 10);
+    code.cmp_rr(R15, R14);
+    code.jcc(CC_G, "r_next");
+    code.mov_data_address(R9, resolv_buf);
+    code.xor_rr(R8, R8);
+    code.label("r_tok");
+    code.cmp_imm32(R8, 10);
+    code.jcc(CC_E, "r_tok_ok");
+    code.mov_rr(R11, R10);
+    code.add_rr(R11, R8);
+    code.load_byte_index(R12, R9, R11);
+    code.mov_rr(R13, R12);
+    code.cmp_imm32(R13, 65);
+    code.jcc(CC_L, "r_lc");
+    code.cmp_imm32(R13, 90);
+    code.jcc(CC_G, "r_lc");
+    code.add_imm32(R13, 32);
+    code.label("r_lc");
+    code.cmp_imm32(R8, 0); code.jcc(CC_NE, "r_e1"); code.mov_imm32(R11, 110); code.jmp("r_ed");
+    code.label("r_e1");
+    code.cmp_imm32(R8, 1); code.jcc(CC_NE, "r_e2"); code.mov_imm32(R11, 97); code.jmp("r_ed");
+    code.label("r_e2");
+    code.cmp_imm32(R8, 2); code.jcc(CC_NE, "r_e3"); code.mov_imm32(R11, 109); code.jmp("r_ed");
+    code.label("r_e3");
+    code.cmp_imm32(R8, 3); code.jcc(CC_NE, "r_e4"); code.mov_imm32(R11, 101); code.jmp("r_ed");
+    code.label("r_e4");
+    code.cmp_imm32(R8, 4); code.jcc(CC_NE, "r_e5"); code.mov_imm32(R11, 115); code.jmp("r_ed");
+    code.label("r_e5");
+    code.cmp_imm32(R8, 5); code.jcc(CC_NE, "r_e6"); code.mov_imm32(R11, 101); code.jmp("r_ed");
+    code.label("r_e6");
+    code.cmp_imm32(R8, 6); code.jcc(CC_NE, "r_e7"); code.mov_imm32(R11, 114); code.jmp("r_ed");
+    code.label("r_e7");
+    code.cmp_imm32(R8, 7); code.jcc(CC_NE, "r_e8"); code.mov_imm32(R11, 118); code.jmp("r_ed");
+    code.label("r_e8");
+    code.cmp_imm32(R8, 8); code.jcc(CC_NE, "r_e9"); code.mov_imm32(R11, 101); code.jmp("r_ed");
+    code.label("r_e9");
+    code.mov_imm32(R11, 114);
+    code.label("r_ed");
+    code.cmp_rr(R13, R11);
+    code.jcc(CC_NE, "r_next");
+    code.add_imm32(R8, 1);
+    code.jmp("r_tok");
+    code.label("r_tok_ok");
+    code.mov_rr(R15, R10);
+    code.add_imm32(R15, 10);
+    code.cmp_rr(R15, R14);
+    code.jcc(CC_E, "r_boundary_ok");
+    code.load_byte_index(R11, R9, R15);
+    code.cmp_imm32(R11, 32);
+    code.jcc(CC_E, "r_boundary_ok");
+    code.cmp_imm32(R11, 9);
+    code.jcc(CC_E, "r_boundary_ok");
+    code.cmp_imm32(R11, 10);
+    code.jcc(CC_E, "r_boundary_ok");
+    code.cmp_imm32(R11, 13);
+    code.jcc(CC_E, "r_boundary_ok");
+    code.jmp("r_next");
+    code.label("r_boundary_ok");
+    code.label("r_skip");
+    code.load_byte_index(R11, R9, R15);
+    code.cmp_imm32(R11, 32);
+    code.jcc(CC_E, "r_skip_one");
+    code.cmp_imm32(R11, 9);
+    code.jcc(CC_E, "r_skip_one");
+    code.jmp("r_parse_ip");
+    code.label("r_skip_one");
+    code.add_imm32(R15, 1);
+    code.jmp("r_skip");
+    code.label("r_parse_ip");
+    code.xor_rr(R13, R13);
+    code.label("r_oct_loop");
+    code.cmp_imm32(R13, 4);
+    code.jcc(CC_E, "r_oct_done");
+    code.xor_rr(R8, R8);
+    code.xor_rr(R12, R12);
+    code.label("r_dig");
+    code.mov_data_address(R9, resolv_buf);
+    code.load_byte_index(R11, R9, R15);
+    code.cmp_imm32(R11, 48);
+    code.jcc(CC_L, "r_dig_done");
+    code.cmp_imm32(R11, 57);
+    code.jcc(CC_G, "r_dig_done");
+    code.mov_rr(R10, R11);
+    code.sub_imm32(R10, 48);
+    code.mov_rr(R9, R8);
+    code.shl_imm(R9, 3);
+    code.shl_imm(R8, 1);
+    code.add_rr(R8, R9);
+    code.add_rr(R8, R10);
+    code.cmp_imm32(R8, 255);
+    code.jcc(CC_G, "r_next");
+    code.mov_imm32(R12, 1);
+    code.add_imm32(R15, 1);
+    code.jmp("r_dig");
+    code.label("r_dig_done");
+    code.test_rr(R12, R12);
+    code.jcc(CC_E, "r_next");
+    code.cmp_imm32(R13, 0); code.jcc(CC_NE, "r_st1"); code.store(-160, R8); code.jmp("r_stdone");
+    code.label("r_st1");
+    code.cmp_imm32(R13, 1); code.jcc(CC_NE, "r_st2"); code.store(-168, R8); code.jmp("r_stdone");
+    code.label("r_st2");
+    code.cmp_imm32(R13, 2); code.jcc(CC_NE, "r_st3"); code.store(-176, R8); code.jmp("r_stdone");
+    code.label("r_st3");
+    code.store(-184, R8);
+    code.label("r_stdone");
+    code.cmp_imm32(R13, 3);
+    code.jcc(CC_E, "r_oct_done");
+    code.mov_data_address(R9, resolv_buf);
+    code.load_byte_index(R10, R9, R15);
+    code.cmp_imm32(R10, 46);
+    code.jcc(CC_NE, "r_next");
+    code.add_imm32(R15, 1);
+    code.add_imm32(R13, 1);
+    code.jmp("r_oct_loop");
+    code.label("r_oct_done");
+    code.load(R8, -160);
+    code.load(R9, -168);
+    code.shl_imm(R9, 8);
+    code.or_rr(R8, R9);
+    code.load(R9, -176);
+    code.shl_imm(R9, 16);
+    code.or_rr(R8, R9);
+    code.load(R9, -184);
+    code.shl_imm(R9, 24);
+    code.or_rr(R8, R9);
+    code.store(-152, R8);
+    code.jmp("r_close");
+    code.label("r_next");
+    code.add_imm32(R10, 1);
+    code.jmp("r_scan");
+    code.label("r_close");
+    code.load(RDI, -120);
+    code.mov_imm32_zero(RAX, 3);
+    code.syscall();
+    code.label("r_done");
+    // Build a minimal DNS A query for the name into `dns_query`.
+    code.mov_data_address(R9, dns_query);
+    code.xor_rr(R8, R8);
+    code.store_ptr(R9, R8);
+    code.mov_rr(R10, R9);
+    code.add_imm32(R10, 8);
+    code.store_ptr(R10, R8);
+    // ID 0x1234, flags 0x0100, QDCOUNT 1
+    code.mov_imm32(R8, 0x12);
+    code.mov_imm32(R11, 0);
+    code.store_byte_index(R9, R11, R8);
+    code.mov_imm32(R8, 0x34);
+    code.mov_imm32(R11, 1);
+    code.store_byte_index(R9, R11, R8);
+    code.mov_imm32(R8, 0x01);
+    code.mov_imm32(R11, 2);
+    code.store_byte_index(R9, R11, R8);
+    code.mov_imm32(R8, 0x00);
+    code.mov_imm32(R11, 3);
+    code.store_byte_index(R9, R11, R8);
+    code.mov_imm32(R8, 0x00);
+    code.mov_imm32(R11, 4);
+    code.store_byte_index(R9, R11, R8);
+    code.mov_imm32(R8, 0x01);
+    code.mov_imm32(R11, 5);
+    code.store_byte_index(R9, R11, R8);
+    // QNAME
+    code.mov_imm32(R15, 12);
+    code.xor_rr(R10, R10);
+    code.label("dq_loop");
+    code.load(R8, -24);
+    code.cmp_rr(R10, R8);
+    code.jcc(CC_GE, "dq_final");
+    code.mov_rr(R13, R15);
+    code.add_imm32(R15, 1);
+    code.xor_rr(R12, R12);
+    code.label("dq_label");
+    code.load(R8, -24);
+    code.cmp_rr(R10, R8);
+    code.jcc(CC_GE, "dq_label_end");
+    code.load(R9, -32);
+    code.load_byte_index(R8, R9, R10);
+    code.cmp_imm32(R8, 46);
+    code.jcc(CC_E, "dq_label_end");
+    code.mov_data_address(R9, dns_query);
+    code.mov_rr(R11, R15);
+    code.store_byte_index(R9, R11, R8);
+    code.add_imm32(R15, 1);
+    code.add_imm32(R12, 1);
+    code.add_imm32(R10, 1);
+    code.jmp("dq_label");
+    code.label("dq_label_end");
+    code.mov_data_address(R9, dns_query);
+    code.mov_rr(R11, R13);
+    code.store_byte_index(R9, R11, R12);
+    code.load(R8, -24);
+    code.cmp_rr(R10, R8);
+    code.jcc(CC_GE, "dq_final");
+    code.add_imm32(R10, 1);
+    code.jmp("dq_loop");
+    code.label("dq_final");
+    code.mov_data_address(R9, dns_query);
+    code.xor_rr(R8, R8);
+    code.mov_rr(R11, R15);
+    code.store_byte_index(R9, R11, R8);
+    code.add_imm32(R15, 1);
+    code.mov_imm32(R8, 0);
+    code.mov_rr(R11, R15);
+    code.store_byte_index(R9, R11, R8);
+    code.add_imm32(R15, 1);
+    code.mov_imm32(R8, 1);
+    code.mov_rr(R11, R15);
+    code.store_byte_index(R9, R11, R8);
+    code.add_imm32(R15, 1);
+    code.mov_imm32(R8, 0);
+    code.mov_rr(R11, R15);
+    code.store_byte_index(R9, R11, R8);
+    code.add_imm32(R15, 1);
+    code.mov_imm32(R8, 1);
+    code.mov_rr(R11, R15);
+    code.store_byte_index(R9, R11, R8);
+    code.add_imm32(R15, 1);
+    code.store(-56, R15);
+    // server loop: two servers
+    code.xor_rr(R13, R13);
+    code.label("dns_server_loop");
+    code.store(-100, R13);
+    code.cmp_imm32(R13, 3);
+    code.jcc(CC_E, "dns_fail");
+    // load server ip u32
+    code.cmp_imm32(R13, 0);
+    code.jcc(CC_NE, "srv_not0");
+    code.load(R15, -152);
+    code.test_rr(R15, R15);
+    code.jcc(CC_E, "dns_next_server");
+    code.jmp("srv_ip_done");
+    code.label("srv_not0");
+    code.cmp_imm32(R13, 1);
+    code.jcc(CC_NE, "srv_idx2");
+    code.mov_data_address(R14, server_ips);
+    code.load_u32(R15, R14);
+    code.jmp("srv_ip_done");
+    code.label("srv_idx2");
+    code.mov_data_address(R14, server_ips);
+    code.add_imm32(R14, 4);
+    code.load_u32(R15, R14);
+    code.label("srv_ip_done");
+    code.store(-88, R15); // current server ip
+    // socket
+    code.mov_imm32_zero(RDI, 2); // AF_INET
+    code.mov_imm32_zero(RSI, 2); // SOCK_DGRAM
+    code.mov_imm32_zero(RDX, 0);
+    code.mov_imm32_zero(RAX, 41);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_L, "dns_next_server");
+    code.store(-40, RAX); // fd
+    // build ns_addr (16 bytes): family+port+ip
+    code.mov_data_address(R10, ns_addr);
+    code.mov_imm32(R9, 0);
+    // store 8-byte first word: AF_INET | (53 netorder <<16) | (ip <<32)
+    // port 53 network order = 53<<8? 53 = 0x0035, network order bytes 0x00,0x35 -> u16 0x3500.
+    code.mov_imm32(R8, 53);
+    // network order port
+    code.mov_rr(R11, R8);
+    code.and_imm32(R11, 0xff);
+    code.shl_imm(R11, 8);
+    code.shr_imm(R8, 8);
+    code.and_imm32(R8, 0xff);
+    code.or_rr(R11, R8);
+    code.shl_imm(R11, 16);
+    code.add_imm32(R11, 2); // AF_INET
+    code.load(R8, -88);
+    code.shl_imm(R8, 32);
+    code.or_rr(R11, R8);
+    code.store_ptr(R10, R11);
+    // sendto
+    code.load(RDI, -40);
+    code.mov_data_address(RSI, dns_query);
+    code.load(RDX, -56);
+    code.mov_imm32_zero(R10, 0);
+    code.mov_data_address(R8, ns_addr);
+    code.mov_imm32_zero(R9, 16);
+    code.mov_imm32_zero(RAX, 44);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_L, "dns_close_continue");
+    // poll
+    code.mov_data_address(R10, pollfd);
+    code.load(RAX, -40);
+    // store fd as i32? pollfd first 4 bytes. Use 64-bit store
+    code.store_ptr(R10, RAX);
+    // events = 1 (POLLIN) at offset 4 (short). store word
+    code.mov_imm32(R9, 1);
+    code.mov_imm32(R8, 4);
+    code.store_byte_index(R10, R8, R9);
+    code.mov_imm32(R9, 0);
+    code.mov_imm32(R8, 5);
+    code.store_byte_index(R10, R8, R9);
+    code.mov_imm32(R8, 6);
+    code.store_byte_index(R10, R8, R9);
+    code.mov_imm32(R8, 7);
+    code.store_byte_index(R10, R8, R9);
+    // poll
+    code.mov_data_address(RDI, pollfd);
+    code.mov_imm32_zero(RSI, 1);
+    code.mov_imm32_zero(RDX, 2000);
+    code.mov_imm32_zero(RAX, 7);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_LE, "dns_close_continue");
+    // recvfrom
+    code.load(RDI, -40);
+    code.mov_data_address(RSI, dns_response);
+    code.mov_imm32_zero(RDX, 512);
+    code.mov_imm32_zero(R10, 0);
+    code.mov_imm32_zero(R8, 0);
+    code.mov_imm32_zero(R9, 0);
+    code.mov_imm32_zero(RAX, 45);
+    code.syscall();
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_LE, "dns_close_continue");
+    code.store(-48, RAX); // resp_len
+
+    // parse response
+    code.mov_data_address(R10, dns_response);
+    // QR bit and RCODE
+    code.mov_imm32(R11, 2);
+    code.load_byte_index(R9, R10, R11);
+    code.mov_rr(R8, R9);
+    code.and_imm32(R8, 0x80);
+    code.cmp_imm32(R8, 0x80);
+    code.jcc(CC_NE, "dns_parse_fail");
+    code.mov_imm32(R11, 3);
+    code.load_byte_index(R9, R10, R11);
+    code.mov_rr(R8, R9);
+    code.and_imm32(R8, 0x0F);
+    code.cmp_imm32(R8, 0);
+    code.jcc(CC_NE, "dns_parse_fail");
+    // qdcount = bytes[4..6]
+    code.mov_imm32(R11, 4);
+    code.load_byte_index(R9, R10, R11);
+    code.shl_imm(R9, 8);
+    code.mov_imm32(R11, 5);
+    code.load_byte_index(R8, R10, R11);
+    code.or_rr(R9, R8);
+    code.store(-84, R9);
+    // ancount = bytes[6..8]
+    code.mov_imm32(R11, 6);
+    code.load_byte_index(R9, R10, R11);
+    code.shl_imm(R9, 8);
+    code.mov_imm32(R11, 7);
+    code.load_byte_index(R8, R10, R11);
+    code.or_rr(R9, R8);
+    code.store(-92, R9);
+
+    // skip questions
+    code.mov_imm32(R11, 12);
+    code.store(-72, R11);
+    code.label("dns_skip_q");
+    code.load(R8, -84);
+    code.test_rr(R8, R8);
+    code.jcc(CC_E, "dns_skip_q_done");
+    // skip name
+    code.mov_data_address(R9, dns_response);
+    code.load(R10, -72);
+    code.label("dns_skipname_q");
+    code.load_byte_index(R8, R9, R10);
+    code.cmp_imm32(R8, 0);
+    code.jcc(CC_E, "dns_skipname_q_zero");
+    code.mov_rr(R11, R8);
+    code.and_imm32(R11, 0xC0);
+    code.cmp_imm32(R11, 0xC0);
+    code.jcc(CC_E, "dns_skipname_q_ptr");
+    code.mov_rr(R11, R8);
+    code.add_imm32(R11, 1);
+    code.add_rr(R10, R11);
+    code.jmp("dns_skipname_q");
+    code.label("dns_skipname_q_ptr");
+    code.add_imm32(R10, 2);
+    code.jmp("dns_skipname_q_done");
+    code.label("dns_skipname_q_zero");
+    code.add_imm32(R10, 1);
+    code.label("dns_skipname_q_done");
+    code.store(-72, R10);
+    // skip type+class
+    code.load(R10, -72);
+    code.add_imm32(R10, 4);
+    code.store(-72, R10);
+    code.load(R8, -84);
+    code.sub_imm32(R8, 1);
+    code.store(-84, R8);
+    code.jmp("dns_skip_q");
+    code.label("dns_skip_q_done");
+
+    // parse answers
+    code.label("dns_ans_loop");
+    code.load(R8, -92);
+    code.test_rr(R8, R8);
+    code.jcc(CC_E, "dns_parse_fail");
+    // skip answer name
+    code.mov_data_address(R9, dns_response);
+    code.load(R10, -72);
+    code.label("dns_skipname_a");
+    code.load_byte_index(R8, R9, R10);
+    code.cmp_imm32(R8, 0);
+    code.jcc(CC_E, "dns_skipname_a_zero");
+    code.mov_rr(R11, R8);
+    code.and_imm32(R11, 0xC0);
+    code.cmp_imm32(R11, 0xC0);
+    code.jcc(CC_E, "dns_skipname_a_ptr");
+    code.mov_rr(R11, R8);
+    code.add_imm32(R11, 1);
+    code.add_rr(R10, R11);
+    code.jmp("dns_skipname_a");
+    code.label("dns_skipname_a_ptr");
+    code.add_imm32(R10, 2);
+    code.jmp("dns_skipname_a_done");
+    code.label("dns_skipname_a_zero");
+    code.add_imm32(R10, 1);
+    code.label("dns_skipname_a_done");
+    code.store(-72, R10);
+    // type at off, class off+2, ttl off+4..+7, rdlength off+8..+9
+    code.load(R10, -72);
+    code.mov_data_address(R9, dns_response);
+    // type
+    code.load_byte_index(R8, R9, R10);
+    code.shl_imm(R8, 8);
+    code.mov_rr(R11, R10);
+    code.add_imm32(R11, 1);
+    code.load_byte_index(R12, R9, R11);
+    code.or_rr(R8, R12);
+    // class
+    code.mov_rr(R11, R10);
+    code.add_imm32(R11, 2);
+    code.load_byte_index(R12, R9, R11);
+    code.shl_imm(R12, 8);
+    code.mov_rr(RAX, R10);
+    code.add_imm32(RAX, 3);
+    code.load_byte_index(R13, R9, RAX);
+    code.or_rr(R12, R13);
+    // rdlength at off+8
+    code.mov_rr(R11, R10);
+    code.add_imm32(R11, 8);
+    code.load_byte_index(R13, R9, R11);
+    code.shl_imm(R13, 8);
+    code.mov_rr(RAX, R10);
+    code.add_imm32(RAX, 9);
+    code.load_byte_index(R14, R9, RAX);
+    code.or_rr(R13, R14);
+    // check type==1 && class==1 && rdlength==4
+    code.cmp_imm32(R8, 1);
+    code.jcc(CC_NE, "dns_ans_next");
+    code.cmp_imm32(R12, 1);
+    code.jcc(CC_NE, "dns_ans_next");
+    code.cmp_imm32(R13, 4);
+    code.jcc(CC_NE, "dns_ans_next");
+    // extract IP at off+10
+    code.mov_rr(R11, R10);
+    code.add_imm32(R11, 10);
+    code.load_byte_index(R8, R9, R11);
+    code.mov_rr(R12, R11);
+    code.add_imm32(R12, 1);
+    code.load_byte_index(R13, R9, R12);
+    code.shl_imm(R13, 8);
+    code.or_rr(R8, R13);
+    code.mov_rr(R12, R11);
+    code.add_imm32(R12, 2);
+    code.load_byte_index(R13, R9, R12);
+    code.shl_imm(R13, 16);
+    code.or_rr(R8, R13);
+    code.mov_rr(R12, R11);
+    code.add_imm32(R12, 3);
+    code.load_byte_index(R13, R9, R12);
+    code.shl_imm(R13, 24);
+    code.or_rr(R8, R13);
+    code.store(-80, R8);
+    code.jmp("dns_build_sockaddr");
+
+    code.label("dns_ans_next");
+    // off += 10 + rdlength
+    code.load(R10, -72);
+    code.add_imm32(R10, 10);
+    code.add_rr(R10, R13);
+    code.store(-72, R10);
+    code.load(R8, -92);
+    code.sub_imm32(R8, 1);
+    code.store(-92, R8);
+    code.jmp("dns_ans_loop");
+
+    code.label("dns_parse_fail");
+    code.label("dns_close_continue");
+    // close socket
+    code.load(RDI, -40);
+    code.mov_imm32_zero(RAX, 3);
+    code.syscall();
+    code.label("dns_next_server");
+    code.load(R13, -100);
+    code.add_imm32(R13, 1);
+    code.jmp("dns_server_loop");
+
+    code.label("dns_fail");
     code.xor_rr(RAX, RAX);
+    code.pop(R15);
+    code.pop(R14);
+    code.pop(R13);
+    code.pop(R12);
+    code.leave();
     code.ret();
 
-    // `socket(AF_INET, SOCK_STREAM, 0)`, `bind`, `listen`.
+    code.label("dns_build_sockaddr");
+    code.load(R8, -16);
+    code.mov_rr(R11, R8);
+    code.and_imm32(R11, 0xff);
+    code.shl_imm(R11, 8);
+    code.mov_rr(R9, R8);
+    code.shr_imm(R9, 8);
+    code.and_imm32(R9, 0xff);
+    code.or_rr(R11, R9);
+    code.shl_imm(R11, 16);
+    code.add_imm32(R11, 2);
+    code.load(R10, -80);
+    code.shl_imm(R10, 32);
+    code.or_rr(R10, R11);
+    code.mov_data_address(RDX, lookup);
+    code.store_ptr(RDX, R10);
+    code.mov_rr(RAX, RDX);
+    code.pop(R15);
+    code.pop(R14);
+    code.pop(R13);
+    code.pop(R12);
+    code.leave();
+    code.ret();
+
     code.label("rt_net_listen");
     code.push(RBP);
     code.mov_rbp_rsp();

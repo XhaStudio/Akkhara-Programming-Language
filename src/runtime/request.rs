@@ -696,6 +696,7 @@ mod request_check {
             str_mode,
             heap,
             false,
+            false,
         );
         emit(&mut code, &mut data);
         let (text, data_fixups) = code.finish().expect("the request runtime assembles");

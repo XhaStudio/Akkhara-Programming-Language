@@ -2,8 +2,7 @@
 #
 # `requestcheck.py` က ဤပရိုဂရမ်ကို build ပြီး run သည်။ server သည်
 # 127.0.0.1:8795 တွင် နားထောင်သည်; `localhost` ကို runtime က resolve လုပ်သည်။
-# Windows တွင် `200`၊ body နှင့် `True` ထွက်ရမည်။ Linux တွင် resolver မ ရှိ
-# သဖြင့် build က `E177` ဖြင့် ငြင်းရမည်။
+# Windows နှင့် Linux နှစ်ခုလုံးတွင် `200`၊ body နှင့် `True` ထွက်ရမည်။
 request ကို သုံးပါ။
 
 named သည် request ၏ "http://localhost:8795/hello" ဖြစ်၏။

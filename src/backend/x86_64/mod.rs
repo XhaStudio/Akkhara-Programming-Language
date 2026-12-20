@@ -1282,7 +1282,9 @@ fn learn_instruction(
             }
             match url {
                 Operand::Const(Const::Str(text)) => {
-                    crate::backend::request_url::check(text)?;
+                    // The target-aware refusal (https is Windows-only) happens
+                    // in `gen`, which knows the image being written.
+                    crate::backend::request_url::parse(text, "get")?;
                 }
                 other => {
                     if let Some(kind) = kind_of(other, typed) {
@@ -1895,7 +1897,7 @@ fn learn_instruction(
                 "get" if canonical == "request" => {
                     match &args[0] {
                         Operand::Const(Const::Str(url)) => {
-                            crate::backend::request_url::check(url)?;
+                            crate::backend::request_url::parse(url, "get")?;
                         }
                         other => {
                             if let Some(kind) = kind_of(other, typed) {
@@ -1918,7 +1920,7 @@ fn learn_instruction(
                 "post" => {
                     match &args[0] {
                         Operand::Const(Const::Str(url)) => {
-                            crate::backend::request_url::check_post(url)?;
+                            crate::backend::request_url::parse(url, "post")?;
                         }
                         other => {
                             if let Some(kind) = kind_of(other, typed) {

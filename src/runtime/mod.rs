@@ -12,6 +12,7 @@
 
 pub(crate) mod alloc;
 pub(crate) mod app;
+pub(crate) mod app_x11;
 pub(crate) mod case;
 pub(crate) mod collections;
 pub(crate) mod dynamic;
@@ -40,6 +41,7 @@ pub(crate) mod string;
 pub(crate) mod text;
 pub(crate) mod time;
 pub(crate) mod value;
+pub(crate) mod winhttp;
 
 use crate::backend::x86_64::{Code, Data, Import};
 
@@ -88,6 +90,7 @@ pub(crate) fn emit(
     str_mode: u32,
     heap: heap::Heap,
     uses_app: bool,
+    uses_request: bool,
 ) {
     // The import slots are reserved before any string, so they stay one
     // contiguous `FirstThunk` array for the Windows import descriptor.
@@ -108,6 +111,9 @@ pub(crate) fn emit(
     // The socket slots come after the file ones, still before any string, so
     // the image's `FirstThunk` array stays one contiguous run.
     let net_api = net::declare_imports(data, imports, target);
+    // `winhttp.dll` comes last, and only for a Windows program that sends a
+    // request (N5-1), so a program without `request` names no WinHTTP DLL.
+    let winhttp_api = winhttp::declare_imports(data, imports, target, uses_request);
     print::emit_write_and_exit(code, &platform);
     // The two raise routines first: a run-time failure is a pending error, and
     // every panic below marks it through `rt_raise_panic`.
@@ -145,14 +151,19 @@ pub(crate) fn emit(
     http::emit(code, data);
     request::emit(code, data);
     request_client::emit(code, data);
-    http_url::emit(code, data);
+    http_url::emit(code, data, target, uses_request);
     object::emit(code, data);
     server::emit(code, data);
     // The window a compiled `App` program opens, its controls and the loop
     // that runs them: only a program that calls the library carries them.
+    // Windows uses `user32`; Linux speaks X11 over the local socket (N4-1).
     if uses_app {
-        if let Some(api) = app_api {
-            app::emit(code, data, api);
+        match app_api {
+            Some(api) => app::emit(code, data, api),
+            None => app_x11::emit(code, data),
         }
     }
+    // The WinHTTP layer: the UTF-16 helper and, on Windows, the request and
+    // response routine that sends an `https://` URL.
+    winhttp::emit(code, data, target, winhttp_api, file_api.multi_to_wide);
 }

@@ -1197,7 +1197,8 @@ fn emit_linux_read(code: &mut Code, words: &Words) {
     code.cmp_imm32(RAX, 0);
     code.jcc(CC_L, "file_read_open_failed");
     code.store(-24, RAX);
-    code.mov_imm32_zero(RAX, 0);
+    code.mov_imm32_zero(RDI, 8200);
+    code.call("rt_alloc");
     code.store(-32, RAX);
     code.mov_imm32_zero(RAX, 8192);
     code.store(-40, RAX);

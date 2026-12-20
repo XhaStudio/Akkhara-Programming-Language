@@ -1,12 +1,14 @@
 # Akkhara `v3.1.11` — ထွက်ရှိမှု မှတ်တမ်း
 
-**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၁၃
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၀
 **အထူးအဆင့် (tag):** `v3.1.11`
 
 ဤဗားရှင်းသည် `plan.md` ၏ အဆင့် ၁ မှ ၇D အထိ ပြီးစီးသည်။ Native backend က
 ယခင် `E177`/`E176` ဖြင့် ငြင်းခဲ့သည့် အပိုင်းများကို compile လုပ်ပြီး၊
 constructor၊ function နှင့် class method တို့၏ argument အရေအတွက်ကို build
-အချိန်တွင် စစ်သည်။
+အချိန်တွင် စစ်သည်။ ထို့အပြင် `plan[NEXT].md` ၏ N1 (null ကိုင်တွယ်မှု)၊
+N2 (App callback capture)၊ N3 (Linux DNS)၊ N4-1 (Linux `App` X11 window
+spike) နှင့် N5 (Windows `https` — WinHTTP) တို့ ပါဝင်သည်။
 
 ## ၁။ ဗားရှင်း
 
@@ -70,9 +72,15 @@ constructor၊ function နှင့် class method တို့၏ argument �
 - `break`/`continue`/`return` သည် ကျော်မည့် `finally` block များကို အရင်
   လုပ်သည်။
 
-- `request` ၏ URL တွင် ဂဏန်း IPv4 အပြင် host name ကို လက်ခံပြီ — Windows
-  runtime က `gethostbyname` ဖြင့် request ပို့သည့်နေရာတွင် resolve သည်
-  (`request_name_ok.akk`, `probe_dns.akk`)။ Linux build က `E177`။
+**`request` နှင့် `https`:**
+
+- `request` ၏ URL တွင် ဂဏန်း IPv4 အပြင် host name ကို လက်ခံပြီ —
+  Windows runtime က `gethostbyname` ဖြင့် request ပို့သည့်နေရာတွင် resolve သည်
+  (`request_name_ok.akk`, `probe_dns.akk`)။ Linux build က host name ကို
+  ယခု မ ငြင်းတော့ဘဲ run time တွင် raw syscall resolver ဖြင့် resolve သည် —
+  `/etc/hosts` ကို အရင် စစ်၊ `/etc/resolv.conf` မှ ပထမ `nameserver`၊ မ ရှိလျှင်
+  `8.8.8.8`/`1.1.1.1`; UDP DNS A query ပို့၍ ပြန်လာသော answer ကို ဖတ်သည်
+  (N3)။
 - `request.post` ၏ body သည် text မ ဟုတ်လည်း ရပြီ — `str(body)` ၏ စာသား
   (int၊ float၊ bool၊ null၊ dynamic၊ object) အဖြစ် ပို့သည်; collection body က
   `E177` (`request_body_any.akk`, `probe_request.akk`)။
@@ -81,10 +89,22 @@ constructor၊ function နှင့် class method တို့၏ argument �
 - `request` ၏ URL ကို run time တွင် တွက်နိုင်ပြီ (variable၊ `+`) — GET/POST
   နှစ်ခုလုံး; `https://` (run time) က `E080`/`E081`, မ မှန်သော scheme က
   `E079` (`request_dynamic_ok.akk`, `probe_dynamic.akk`)။
+- `https://` ကို Windows တွင် ထောက်ပံ့ပြီ — constant နှင့် run-time URL
+  နှစ်ခုလုံးကို `winhttp.dll` (WinHTTP) ဖြင့် ပို့သည်။ WinHTTP က server
+  certificate ကို system trust store ဖြင့် စစ်သည်; cert-ignore option မ ပါ။
+  Linux build က TLS stack မ ချိတ်သဖြင့် constant `https://` ကို `E177`
+  (TLS)၊ run-time `https://` ကို `E080`/`E081` ဖြင့် ဆဲ ငြင်းသည်
+  (`requestcheck.py`, `request_https`; N5)။
+
+**`server`:**
+
 - `server` ၏ route path ကို run time တွင် တွက်နိုင်ပြီ (variable၊ `+`) — route
   table ကို ပရိုဂရမ်ကိုယ်တိုင် `rt_route_add` ဖြင့် ဆောက်သည်; မ မှန်သော path၊
   ထပ်သော route၊ စာသား မ ဟုတ်သော path ကို registration run သည့်အခါ `E130`
   ပစ်သည် (`server_dynamic_route_ok.akk`, `probe_dynamic.akk`)။
+
+**`App` (Windows):**
+
 - `App` တွင် window တစ်ခုထက်ပို ဖွင့်နိုင်ပြီ — window တစ်ခုစီတွင် ကိုယ်ပိုင်
   handle နှင့် title/widget များ ရှိသည်; `App.run(w)` သည် ပွင့်နေသော window
   အားလုံးကို ပြ၍ `w` ပိတ်သည့်အခါ ပြန်သည်; button callback သည် active
@@ -112,11 +132,27 @@ constructor၊ function နှင့် class method တို့၏ argument �
 - `App.on_key` (key binding; `WM_KEYDOWN`) နှင့် `App.every` (`SetTimer` +
   `WM_TIMER`) ကို ထောက်ပံ့ပြီ — callback ကို build time တွင် function အတိုင်း
   ချိတ်သည်; key အမည် မ မှန်/ms 0 → `E124` (`probe_events.akk`, `appcheck.py`)။
-- `https` ငြင်းဆဲမှုကို အပြီးသတ် စစ်ဆေးပြီး စာရွက်တင် — `requestcheck.py`
-  (dynamic https → `E080`), `request_https_refused` (`E177` + `TLS`)။
-- Linux (x86_64) တွင် `cargo test --test native` အပြည့် အောင် (31/0); `f += xs[i]`
-  compound assignment တွင် dynamic float ကို XMM1 သို့ မှားသော helper ဖြင့်
-  ကူးသည့် bug ကို Linux run က ဖမ်းမိ၍ `movq_xmm_gpr` ဟု ပြင် (`5.5`)။
+- App callback function (button၊ `on_key`၊ `every`) များသည် top-level binding
+  ကို ဖတ်နိုင်ပြီ — `App.run` က callback တစ်ခုစီ၏ capture descriptor ကို
+  လက်ရှိ frame မှ ဆောက်၍ `.data` slot တွင် သိမ်း၊ `native_app_click` က
+  `r11` ဖြင့် ပို့သည် (`probe_app.akk`, `probe_events.akk`; N2)။
+
+**`App` (Linux — N4-1 spike):**
+
+- Linux build တွင် `App` ကို ယခု လက်ခံပြီ — raw X11 protocol (syscall သာ;
+  libc/libX11 မ ချိတ်) ဖြင့် `src/runtime/app_x11.rs` က ကိုင်တွယ်သည်။
+  `App.screen` က size ကို သိမ်း၍ handle သာ လုပ်သည် (X server ကို မ ဆက်သေး);
+  `App.title` က title ကို သိမ်း; `App.close` က window ကို ပိတ်ဟု မှတ်သည်။
+  `App.run` သည် ပိတ်ထားသော window အတွက် ချက်ချင်း ပြန်သည်; မ ပိတ်လျှင်
+  `DISPLAY` (`/proc/self/environ`) မှ `/tmp/.X11-unix/X<n>` သို့ ဆက်၊ setup
+  handshake လုပ်၊ `CreateWindow`၊ `ChangeProperty` (`WM_NAME`)၊ `MapWindow`
+  ပို့၍ 32-byte event များကို `ClientMessage` (type 33 —
+  `WM_DELETE_WINDOW`) မရောက်မချင်း ဖတ်သည်။
+- Linux တွင် `App.screen`, `App.title`, `App.label`, `App.button`, `App.set`,
+  `App.close` နှင့် `App.run` သာ compile သည်; အခြား `App.*` ကို `E177`
+  (အမည် + N4-1 spike) ဖြင့် ငြင်းသည်။ label/button သည် handle သာ လုပ်ပြီး
+  မ ဆွဲရ; window တစ်ခုသာ; click/key event မ ရ (N4-2…N4-5 ကျန်)။
+  `tests/app/x11check.py window_close` က Xvfb အောက်တွင် အောင်။
 
 ## ၃။ Argument အရေအတွက်ကို build အချိန်တွင် စစ်ခြင်း
 
@@ -135,24 +171,42 @@ constructor၊ function နှင့် class method တို့၏ argument �
 - default တန်ဖိုးကို named call တွင် callee frame ထဲ ဖြည့်သဖြင့်
   `fn f(a, b = a + 1, c = b * 2)` က `f(1)` တွင် `[1, 2, 4]` ပြန်သည်။
 
-## ၄။ စစ်ဆေးမှု အခြေအနေ
+## ၄။ ပြင်ဆင်မှုများ
+
+- App callback (button၊ `on_key`၊ `every`) ထဲက top-level binding ဖတ်လျှင်
+  capture descriptor မ ပါသဖြင့် access violation ဖြစ်ခဲ့သည်; `App.run` က
+  capture descriptor ဆောက်၍ `r11` ဖြင့် ပို့သည် (N2)။
+- Linux `f += xs[i]` compound assignment တွင် dynamic float ကို မှားသော
+  helper (`movq_gpr_xmm`) ဖြင့် ကူးသဖြင့် stale XMM1 ရခဲ့သည်; `movq_xmm_gpr`
+  ဟု ပြင် (`5.5`)။
+- `build_is_current` က input နှင့် output ၏ modification time တူလျှင် current
+  ဟု ယူခဲ့သဖြင့် clock tick တစ်ခုတည်းအတွင်း ပြင်သော source ကို မ ပြန်
+  build ဘဲ exe ဟောင်း run နိုင်ခဲ့သည်; ယခု `out_time > newest` ဖြစ်သည်။
+- `tests/build.rs` ၏ `legacy_bundle` က Unix တွင် executable bit မ ပေးသဖြင့်
+  Linux ၌ `Permission denied` ဖြစ်ခဲ့သည်; mode 755 ပေးသည်။
+- Linux `file.read` သည် buffer ကို မ ခွဲဝေဘဲ address 8 သို့ read လုပ်သဖြင့်
+  `E140 ... Unknown error 14 (os error 14)` (EFAULT) ဖြစ်ခဲ့သည်; ယခု 8200
+  byte ကို အရင် `rt_alloc` လုပ်သည်။
+- `docs/COLLECTIONS.md` sample 15/16/20 ၏ ရလဒ်/အမှား marker နှင့်
+  `tests/docs_collections.rs` ၏ `akk-build` စစ်ဆေးမှုကို ပြင်သည်။
+
+## ၅။ စစ်ဆေးမှု အခြေအနေ
 
 | စစ်ဆေးမှု                                      | ရလဒ်                | မှတ်ချက်                                  |
 | ---------------------------------------------- | ------------------- | ----------------------------------------- |
-| `cargo build --bin akk`                        | အောင်               | error ၀                                   |
-| `target/debug/akk.exe --version`               | `akk 3.1.11`        | exit 0                                    |
-| `cargo test --test cli`                        | **၇ အောင်၊ ၀ ကျ**   | `--version` စစ်ချက် ပါသည်                 |
-| `cargo test --test build`                      | **၄၁ အောင်၊ ၀ ကျ**  | ၉၈.၈ စက္ကန့်; arity စမ်းသပ်မှု ၃ ခု ပါသည် |
-| `cargo test --test native`                     | **၃၁ အောင်၊ ၀ ကျ**  | ၈၂၇.၂ စက္ကန့်; ဗားရှင်း မပြောင်းမီ run    |
-| `cargo test --test parity`                     | **၃ အောင်၊ ၀ ကျ**   | ၁၇၄.၄ စက္ကန့်; ဗားရှင်း မပြောင်းမီ run    |
-| `cargo test --bin akk`                         | **၂၄၀ အောင်၊ ၀ ကျ** | ၈၀.၅ စက္ကန့်; ဗားရှင်း မပြောင်းမီ run     |
-| `tests/native/fixtures/methods.akk` (လက်ဖြင့်) | အောင်               | `6`, `6`, `10`, `7`, `6`, exit 0          |
+| `cargo build --bin akk`                        | အောင်               | Windows နှင့် WSL Kali; error ၀            |
+| `Cargo.toml` / `Cargo.lock`                    | `3.1.11`            | `akk --version` စစ်ချက် ပါသည်             |
+| `cargo test --bin akk`                         | **၂၅၃ အောင်၊ ၀ ကျ** | Windows ၆၃.၅၂ s / Linux ၄၄.၆၇ s         |
+| `cargo test --test build`                      | **၄၂ အောင်၊ ၀ ကျ**  | Windows ၄၅.၂၇ s / Linux ၃၂.၂၆ s         |
+| `cargo test --test parity`                     | **၃ အောင်၊ ၀ ကျ**   | Windows ၁၁၃.၉၆ s / Linux ၆၉.၁၈ s        |
+| `cargo test --test cli`                        | **၇ အောင်၊ ၀ ကျ**   | Windows ၉.၅၇ s / Linux ၂.၂၆ s            |
+| `cargo test --test cli_project`                | **အားလုံး အောင်**     | Windows ၁၃/၀ / Linux ၁၄/၀                |
+| `cargo test --test docs_collections`           | **၂ အောင်၊ ၀ ကျ**   | Windows ၅၈.၉၂ s / Linux ၂၂.၀၃ s         |
+| `cargo test --test native`                     | **၃၁ အောင်၊ ၀ ကျ**  | Linux ၆၂၇.၃၄ s; Windows သည် N5-3 run အတိုင်း |
+| `python tests/app/x11check.py window_close`    | **၁ အောင်၊ ၀ ကျ**   | WSL Kali + Xvfb :99                        |
+| `python tests/request/requestcheck.py`         | အောင်               | Windows; N5-3                                |
 
-ဗားရှင်း ပြောင်းခြင်းသည် ကုဒ် မ ပြောင်းသဖြင့် build နှင့် `--test cli` ကိုသာ
-ပြန် run သည်။ ကျန် suite များ၏ ရလဒ်သည် ဗားရှင်း မပြောင်းမီ (၃.၁.၁၀) ၏
-run ဖြစ်သည်။
-
-## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+## ၆။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
 
 - Object သည် constructor မဟုတ်ဘဲ function ရလဒ် (`q = make()`) သို့မဟုတ်
   parameter မှ ရောက်လာလျှင်လည်း class ကို build အချိန်တွင် သိနိုင်ပြီ —
@@ -173,9 +227,8 @@ run ဖြစ်သည်။
   element shape အမျိုးမျိုးဖြင့် ခေါ်နိုင်ပြီ — shape များ `Mixed` သို့ ချဲ့ပြီး
   ဒြပ်စင် ဖတ်ချက်ကို run-time tag အလိုက် ဖြေသည် (`collection_param.akk`)။
   ဒြပ်စင်ကို arithmetic စသည့် static kind လိုသော နေရာတွင် သုံးလျှင်
-  `E177` ငြင်းဆဲသည်။
-  dynamic element ကို `min`/`max` တွင် သုံးခြင်း (`min(ys[0], 1)`) က `E177`
-  ဆဲ။
+  `E177` ငြင်းဆဲသည်။ dynamic element ကို `min`/`max` တွင် သုံးခြင်း
+  (`min(ys[0], 1)`) က `E177` ဆဲ။
 - အလွတ် list ကို `map`/`filter`/`reduce` သို့ ပေးလျှင်၊ `filter` ၏ callback က
   bool မ ပြန်လျှင် `E177`။
 - `x :float = 3;` ကို လက်ခံသော်လည်း int ကို float အဖြစ် မ ပြောင်းသေးပါ
@@ -184,25 +237,26 @@ run ဖြစ်သည်။
   run time တွင် ပစ်ပြီ — `catch` ဖြင့် ဖမ်းနိုင်သည်။ program မ ထုတ်သော
   code အတွက် `catch` clause ကို build အချိန် မ ငြင်းတော့ဘဲ clause က
   မ ကိုက်ဘဲ ကျော်သည်။
-- Native run-test များကို Windows host ပေါ်တွင်သာ run သည်; Linux လမ်းကြောင်းကို
-  compile သာ စစ်သည်။
-- `request` ၏ host name (DNS) ကို Windows တွင်သာ တကယ် resolve လုပ်သည်
-  (အဆင့် 8I-1); Linux build တွင် resolver မ ရှိသဖြင့် `E177`။ Run-time URL ထဲက
-  host name က Linux တွင် `E080` ဖြင့် ကျရှုံးသည် (resolver မ ရှိ)။ `https`
-  (constant) က `E177`၊ run-time `https://` က `E080`/`E081` ဆဲ။
+- `request` ၏ host name (DNS) ကို Windows တွင် `gethostbyname` ဖြင့်၊ Linux
+  တွင် raw syscall resolver (`/etc/hosts`၊ `/etc/resolv.conf` သို့မဟုတ်
+  `8.8.8.8`/`1.1.1.1`၊ UDP A query) ဖြင့် run time ၌ resolve သည်။ IPv6
+  (AAAA) မ ရပါ။ `https://` က Windows တွင်သာ ရသည် (WinHTTP; response body
+  ကို 32768 byte အထိ ဖတ်သည်၊ ကျော်လျှင် request ကျသည်)။ Linux build တွင်
+  TLS stack မ ရှိသဖြင့် constant `https://` က `E177` (TLS)၊ run-time `https://`
+  က `E080`/`E081`။
 - `server` route table သည် run time တွင် ဆောက်ပြီး route ၂၅၆ ခုအထိ ထည့်နိုင်သည်;
   handler အမည်ကို route မှတ်သည့်နေရာတွင် literal ရေးရမည် (`E177`)။
-- `App` သည် window ၁၆ ခုအထိ ဖွင့်နိုင်သည်; ၁၇ ခုမြောက်က run time စာကြောင်း
-  နှင့် exit 1 (interpreter တွင် ကန့်သတ်မရှိ)။ active window မဟုတ်သော
-  window ၏ button click က callback မ run။
-- `App` library သည် Windows တွင်သာ; Linux build တွင် `E177`။ `on_key` key
-  binding ၃၂ ခုအထိ, `every` timer ၃၂ ခုအထိ (ms ကို 1..86,400,000 clamp);
-  `on_key` သည် `WM_KEYDOWN` သာ ဖမ်းပြီး text box တွင် Enter/Escape/Tab/
-  arrows ၄ ခုသာ ရောက်သည်; window ပိတ်လျှင် timer ကို `KillTimer` မ ခေါ်ဘဲ
-  active မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်။ App callback function များသည်
-  top-level binding ကို ဖတ်နိုင်ပြီ (button၊ `on_key`၊ `every` အားလုံး;
-  `App.run` က capture descriptor ဆောက်၍ `native_app_click` က `r11` ဖြင့်
-  ပို့သည်)။
+- Windows `App` သည် window ၁၆ ခုအထိ ဖွင့်နိုင်သည်; ၁၇ ခုမြောက်က run time
+  စာကြောင်းနှင့် exit 1။ active window မဟုတ်သော window ၏ button click က
+  callback မ run။ `on_key` key binding ၃၂ ခုအထိ, `every` timer ၃၂ ခုအထိ
+  (ms ကို 1..86,400,000 clamp); `on_key` သည် `WM_KEYDOWN` သာ ဖမ်းပြီး text box
+  တွင် Enter/Escape/Tab/arrows ၄ ခုသာ ရောက်သည်; window ပိတ်လျှင် timer ကို
+  `KillTimer` မ ခေါ်ဘဲ active မ ဟုတ်သဖြင့် လျစ်လျူရှုသည်။ App callback
+  function များသည် top-level binding ကို ဖတ်နိုင်ပြီ (N2)။
+- Linux `App` သည် N4-1 spike သာ ဖြစ်သည် — `screen`, `title`, `label`,
+  `button`, `set`, `close`, `run` သာ; အခြား `App.*` ကို `E177`။ widget မ
+  ဆွဲရ၊ click/key event မ ရ၊ window တစ်ခုသာ၊ `DISPLAY` က `:N` (local Unix
+  socket) သာ။ N4-2…N4-5 (widgets, events, dialogs, canvas/image/style) ကျန်။
 - canvas သည် shape ၂၅၆ ခုအထိ သိမ်းသည်; `set(image, path)`
   က path စာသားကိုသာ ပြောင်းပြီး ပုံကို ပြန် မ load; `image`/GDI+ သည်
   Windows တွင်သာ (Linux build တွင် `E177`)။ `App.color` ၏ button/checkbox

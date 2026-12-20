@@ -117,18 +117,24 @@ Use `E ကို ဖမ်းပါ။` to catch any error regardless of code.
 
 ## Compiled programs (`akk build`)
 
-The library also compiles. A compiled program links no TLS stack, so it
-supports only part of what an interpreted run does:
+The library also compiles. A compiled program supports part of what an
+interpreted run does:
 
-- `http://` only; an `https://` URL is refused (no TLS stack is linked in)
+- `http://` on Windows and Linux; `https://` on Windows only. A Windows
+  program sends `https://` through WinHTTP (`winhttp.dll`), for a constant
+  and a run-time URL, and WinHTTP validates the server certificate with the
+  system trust store (there is no certificate-ignore option). A Linux build
+  links no TLS stack, so a constant `https://` URL is refused with `E177`
+  (the message names TLS), and a run-time `https://` URL fails with
+  `E080`/`E081`
 - a dotted IPv4 address, or a host name that the Windows runtime resolves
   where the request is sent (`gethostbyname`). A Linux program links no
   resolver, so a Linux build refuses a host name
 - the URL may be a constant (its request line and address are built before
   the program runs) or a value computed at run time (`base + "/a"`), which
-  is parsed where the request is sent. A run-time `https://` URL fails with
-  `E080`/`E081`; a run-time URL with a bad scheme raises `E079`; a run-time
-  host name needs the Windows resolver (on Linux it fails with `E080`)
+  is parsed where the request is sent. A run-time URL with a bad scheme
+  raises `E079`; a run-time host name needs the Windows resolver (on Linux it
+  fails with `E080`)
 - a URL that names `user:pass@` sends the credentials as
   `Authorization: Basic ...`, for a GET and a POST alike
 - A GET is written `<var> သည် request ၏ "http://127.0.0.1/a" ဖြစ်၏။` or

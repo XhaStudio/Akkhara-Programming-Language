@@ -286,6 +286,62 @@ mod tests {
     }
 
     #[test]
+    fn a_request_program_imports_winhttp_on_windows() {
+        let mut image = image_for(
+            "request ကို သုံးပါ။\nrequest ၏ \"http://127.0.0.1:9/a\" ကို ဖော်ပြပါ။\n",
+        );
+        let file = write(&mut image).expect("pe");
+        let dll = b"winhttp.dll\0";
+        assert!(
+            file.windows(dll.len()).any(|window| window == dll),
+            "the image should import winhttp.dll"
+        );
+        for name in [
+            "WinHttpOpen",
+            "WinHttpConnect",
+            "WinHttpOpenRequest",
+            "WinHttpSendRequest",
+            "WinHttpReceiveResponse",
+            "WinHttpQueryHeaders",
+            "WinHttpReadData",
+            "WinHttpQueryDataAvailable",
+            "WinHttpCloseHandle",
+        ] {
+            let wanted = format!("{name}\0");
+            assert!(
+                file.windows(wanted.len())
+                    .any(|window| window == wanted.as_bytes()),
+                "the image should import {name}"
+            );
+        }
+        // The nine slots are one contiguous FirstThunk run.
+        let slots: Vec<u32> = image
+            .imports
+            .iter()
+            .filter(|import| import.dll == "winhttp.dll")
+            .map(|import| import.slot)
+            .collect();
+        assert_eq!(slots.len(), 9);
+        for (index, slot) in slots.iter().enumerate() {
+            assert_eq!(*slot, slots[0] + 8 * index as u32);
+        }
+        // Three DLLs now: kernel32, ws2_32 and winhttp, plus the terminator.
+        let directories = 0x58 + 112;
+        let size = u32::from_le_bytes(file[directories + 12..directories + 16].try_into().unwrap());
+        assert_eq!(size, 80);
+    }
+
+    #[test]
+    fn a_plain_program_does_not_import_winhttp() {
+        let mut image = image_for("1 ကို ဖော်ပြပါ။");
+        let file = write(&mut image).expect("pe");
+        assert!(
+            !file.windows(12).any(|window| window == b"winhttp.dll\0"),
+            "a program without request should not import winhttp.dll"
+        );
+    }
+
+    #[test]
     fn the_import_directory_names_each_dll() {
         let mut image = image_for("1 ကို ဖော်ပြပါ။");
         let file = write(&mut image).expect("pe");

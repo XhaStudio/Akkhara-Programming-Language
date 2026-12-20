@@ -104,8 +104,11 @@ pub(crate) fn build_is_current(
     let Ok(out_time) = fs::metadata(out).and_then(|m| m.modified()) else {
         return false;
     };
+    // An input written in the same clock tick as the output has the same
+    // timestamp as the output. Treat a tie as stale: the input may have
+    // changed after the build and a coarse clock cannot tell the two apart.
     match newest_input(root, skip, extra) {
-        Some(newest) => out_time >= newest,
+        Some(newest) => out_time > newest,
         None => true,
     }
 }

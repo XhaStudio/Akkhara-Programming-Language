@@ -1513,23 +1513,15 @@ fn the_server_library_builds_a_serving_program() {
         let source = dir.join(format!("{name}.akk"));
         fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
 
-        let built = build(&source, true);
+                let built = build(&source, true);
         let stderr = text(&built.stderr);
-        if cfg!(windows) {
-            if !built.status.success() {
-                failures.push(format!(
-                    "{name}: `akk build` refused a host name: {stderr}"
-                ));
-            } else if !executable_for(&source).exists() {
-                failures.push(format!("{name}: the build wrote no executable"));
-            }
-        } else if built.status.success() {
+        if !built.status.success() {
             failures.push(format!(
-                "{name}: a Linux build should refuse a host name (no resolver)"
+                "{name}: `akk build` refused a host name: {stderr}"
             ));
-        } else if !stderr.contains("E177") || !stderr.contains("DNS resolver") {
+        } else if !executable_for(&source).exists() {
             failures.push(format!(
-                "{name}: the refusal should carry E177 and name the DNS resolver, got: {stderr}"
+                "{name}: the build wrote no executable"
             ));
         }
     }
@@ -1551,15 +1543,25 @@ fn the_server_library_builds_a_serving_program() {
             failures.push(format!("{name}: the build wrote no executable"));
         }
     }
-    // `https://` is the documented refusal: `E177`, naming what has to be
-    // written instead.
-    for (name, reason) in [("request_https_refused", "TLS")] {
+    // `https://` builds on Windows (WinHTTP, N5-2) and is refused with `E177`
+    // (naming TLS) on Linux, where no TLS stack is linked.
+    for (name, reason) in [("request_https", "TLS")] {
         let dir = work_dir(name, "refuse");
         let source = dir.join(format!("{name}.akk"));
         fs::copy(fixtures().join(format!("{name}.akk")), &source).expect("the fixture");
 
         let built = build(&source, true);
         let stderr = text(&built.stderr);
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            if !built.status.success() {
+                failures.push(format!(
+                    "{name}: Windows should build https through WinHTTP, got: {stderr}"
+                ));
+            } else if !executable_for(&source).exists() {
+                failures.push(format!("{name}: the build wrote no executable"));
+            }
+            continue;
+        }
         if built.status.success() {
             failures.push(format!("{name}: `akk build` succeeded, it should refuse"));
             continue;

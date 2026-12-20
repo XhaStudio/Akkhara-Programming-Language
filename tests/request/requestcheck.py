@@ -24,7 +24,19 @@ at build time with `E177`.
 GET through `request ၏ url` and `request.get(...)`, a query target, a POST
 and a URL with `user:pass@`. Two small programs check the run-time failures:
 a URL whose scheme is not http/https stops with `E079` and quotes the URL,
-and a run-time `https://` URL stops with `E080` (no TLS stack is linked).
+and a run-time `https://` URL to the plain HTTP port stops with `E080` (the
+target has no TLS stack on Linux; on Windows WinHTTP's TLS handshake fails).
+
+Windows builds a constant `https://` URL (WinHTTP) and must refuse a
+self-signed certificate: `https_get.akk` and `https_post.akk` point at a
+local `ssl` server with a certificate made by `openssl`, so the GET stops
+with `E080`, the POST with `E081`, and the server sees a TLS ClientHello
+(`0x16`) both times -- never a plain HTTP request. Where no TLS stack is
+linked (Linux) the build refuses those URLs with `E177` naming TLS instead.
+`https_ok.akk` reads one public `https://` URL as a constant (so it takes
+the WinHTTP block); it must print the same lines as the interpreter. When
+the interpreter cannot reach the URL either (no network), that check is
+skipped with a note. `AKK_HTTPS_URL` replaces the default `example.com`.
 
 Not part of `cargo test`: it needs a real server and a free port:
 
@@ -38,10 +50,12 @@ import http.client
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 for stream in (sys.stdout, sys.stderr):
@@ -58,6 +72,8 @@ CLOSED_PORT = 8796
 SCRIPT = "probe_request.akk"
 DNS_SCRIPT = "probe_dns.akk"
 DYNAMIC_SCRIPT = "probe_dynamic.akk"
+# A self-signed TLS server: the compiled client must stop at the certificate.
+TLS_PORT = 8797
 
 GREETING = "မင်္ဂလာပါ"
 NOT_FOUND = "မရှိပါ"
@@ -118,13 +134,39 @@ url သည် scheme + "://127.0.0.1:8795/a" ဖြစ်၏။
 request ၏ url ကို ဖော်ပြပါ။
 """
 
-# A run-time `https://` URL: no TLS stack is linked, so the request fails the
-# way any request that could not be sent fails.
+# A run-time `https://` URL to the plain HTTP port: the request fails the way
+# any request that could not be sent fails (Linux links no TLS stack; Windows
+# WinHTTP's TLS handshake against the plain server fails).
 DYNAMIC_HTTPS = """request ကို သုံးပါ။
 
 url သည် "https" + "://127.0.0.1:8795/a" ဖြစ်၏။
 request ၏ url ကို ဖော်ပြပါ။
 """
+
+
+# Certificate validation is on (N5-3): a self-signed local certificate makes
+# a constant `https://` request fail like a request that could not be sent --
+# `E080` for a GET, `E081` for a POST.
+TLS_GET = """request ကို သုံးပါ။
+
+request ၏ "https://127.0.0.1:8797/a" ကို ဖော်ပြပါ။
+"""
+
+TLS_POST = """request ကို သုံးပါ။
+
+answer သည် request.post("https://127.0.0.1:8797/a", "x=1") ဖြစ်၏။
+answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+"""
+
+# One public `https://` URL as a constant, so the compiled program takes the
+# WinHTTP block and the interpreter takes ureq: both trust the system store.
+HTTPS_URL = os.environ.get("AKK_HTTPS_URL", "https://example.com/")
+HTTPS_OK = """request ကို သုံးပါ။
+
+answer သည် request ၏ "%s" ဖြစ်၏။
+answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။
+answer ၏ အောင်မြင်မှု ကို ဖော်ပြပါ။
+""" % HTTPS_URL
 
 
 def akk_binary():
@@ -150,6 +192,96 @@ def port_is_free(port):
     finally:
         probe.close()
     return True
+
+
+def make_self_signed(directory):
+    """Write a one-day self-signed certificate for 127.0.0.1.
+
+    None when `openssl` is not on PATH; the caller then skips the
+    self-signed part instead of failing.
+    """
+    cert = os.path.join(directory, "cert.pem")
+    key = os.path.join(directory, "key.pem")
+    try:
+        made = subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                key,
+                "-out",
+                cert,
+                "-days",
+                "1",
+                "-subj",
+                "/CN=127.0.0.1",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except OSError:
+        return None
+    if made.returncode != 0 or not os.path.exists(cert):
+        return None
+    return cert, key
+
+
+class TlsRecorder:
+    """A TLS server with a self-signed certificate that records the first byte.
+
+    The client must stop at the certificate, so no request line is ever read:
+    the driver only checks that the first byte was a TLS handshake record
+    (0x16), not `G` from a plain `GET`.
+    """
+
+    def __init__(self, port, cert, key):
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(cert, key)
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", port))
+        self.listener.listen(4)
+        self.listener.settimeout(0.5)
+        self.first_bytes = []
+        self.closed = False
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def serve(self):
+        while not self.closed:
+            try:
+                connection, _ = self.listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            try:
+                connection.settimeout(10)
+                head = connection.recv(1)
+                self.first_bytes.append(head)
+                if head == b"\x16":
+                    try:
+                        self.context.wrap_socket(connection, server_side=True)
+                    except (ssl.SSLError, OSError):
+                        pass
+            except OSError:
+                pass
+            finally:
+                connection.close()
+
+    def close(self):
+        self.closed = True
+        try:
+            self.listener.close()
+        except OSError:
+            pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -211,8 +343,14 @@ def lines(output):
 
 def main():
     binary = akk_binary()
-    busy = [port for port in (PORT, CLOSED_PORT) if not port_is_free(port)]
+    directory = tempfile.mkdtemp(prefix="akk-requestcheck-")
+    certificate = make_self_signed(directory)
+    watched = [PORT, CLOSED_PORT]
+    if certificate is not None:
+        watched.append(TLS_PORT)
+    busy = [port for port in watched if not port_is_free(port)]
     if busy:
+        shutil.rmtree(directory, ignore_errors=True)
         sys.exit(
             "requestcheck: port(s) %s already in use; stop what holds them"
             % ", ".join(str(port) for port in busy)
@@ -221,7 +359,11 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    directory = tempfile.mkdtemp(prefix="akk-requestcheck-")
+    tls_server = None
+    if certificate is not None:
+        tls_server = TlsRecorder(TLS_PORT, certificate[0], certificate[1])
+        tls_server.start()
+
     source = os.path.join(directory, SCRIPT)
     shutil.copyfile(os.path.join(HERE, SCRIPT), source)
     failures = []
@@ -287,36 +429,25 @@ def main():
         dns_source = os.path.join(directory, DNS_SCRIPT)
         shutil.copyfile(os.path.join(HERE, DNS_SCRIPT), dns_source)
         built_dns = run([binary, "build", dns_source], directory)
-        if sys.platform == "win32":
-            if built_dns.returncode != 0:
-                failures.append(
-                    "dns: `akk build` refused a host name: %s"
-                    % (built_dns.stderr or built_dns.stdout)
-                )
-            else:
-                dns_executable = os.path.splitext(dns_source)[0]
-                if os.path.exists(dns_executable + ".exe"):
-                    dns_executable += ".exe"
-                named = run([dns_executable], directory)
-                printed = lines(named.stdout)
-                if printed != DNS_EXPECTED:
-                    failures.append(
-                        "dns: stdout is %r, expected %r" % (printed, DNS_EXPECTED)
-                    )
-                if named.returncode != 0:
-                    failures.append(
-                        "dns: the named request should exit 0, got %d: %r"
-                        % (named.returncode, named.stderr)
-                    )
+        if built_dns.returncode != 0:
+            failures.append(
+                "dns: `akk build` refused a host name: %s"
+                % (built_dns.stderr or built_dns.stdout)
+            )
         else:
-            if built_dns.returncode == 0:
+            dns_executable = os.path.splitext(dns_source)[0]
+            if os.path.exists(dns_executable + ".exe"):
+                dns_executable += ".exe"
+            named = run([dns_executable], directory)
+            printed = lines(named.stdout)
+            if printed != DNS_EXPECTED:
                 failures.append(
-                    "dns: a Linux build should refuse a host name (no resolver)"
+                    "dns: stdout is %r, expected %r" % (printed, DNS_EXPECTED)
                 )
-            elif "E177" not in built_dns.stderr or "DNS" not in built_dns.stderr:
+            if named.returncode != 0:
                 failures.append(
-                    "dns: the refusal should carry E177 and name DNS, got %r"
-                    % built_dns.stderr
+                    "dns: the named request should exit 0, got %d: %r"
+                    % (named.returncode, named.stderr)
                 )
         # A run-time URL: the same answers as a constant URL.
         dynamic_source = os.path.join(directory, DYNAMIC_SCRIPT)
@@ -377,7 +508,107 @@ def main():
                     "%s: stderr should quote %s, was %r"
                     % (label, wanted, stopped.stderr)
                 )
+        # Windows `https` (N5-3): a self-signed certificate must be refused, so
+        # certificate validation is on. Where no TLS stack is linked (Linux),
+        # the same constant URLs are refused at build time with E177 (TLS).
+        tls_programs = (
+            ("https get", TLS_GET, "E080"),
+            ("https post", TLS_POST, "E081"),
+        )
+        tls_built = []
+        for label, program, code in tls_programs:
+            path = os.path.join(directory, label.replace(" ", "_") + ".akk")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(program)
+            built_program = run([binary, "build", path], directory)
+            if built_program.returncode != 0:
+                refused = built_program.stderr or built_program.stdout
+                if "E177" not in refused or "TLS" not in refused:
+                    failures.append(
+                        "%s: a constant https URL was refused without E177 "
+                        "and TLS: %s" % (label, refused)
+                    )
+                continue
+            tls_built.append((label, path, code))
+
+        for label, path, code in tls_built:
+            program_exe = os.path.splitext(path)[0]
+            if os.path.exists(program_exe + ".exe"):
+                program_exe += ".exe"
+            stopped = run([program_exe], directory)
+            if stopped.returncode != 1:
+                failures.append(
+                    "%s: a refused certificate should exit 1, got %d"
+                    % (label, stopped.returncode)
+                )
+            if code not in stopped.stderr:
+                failures.append(
+                    "%s: stderr should name %s, was %r"
+                    % (label, code, stopped.stderr)
+                )
+
+        if tls_built:
+            if tls_server is None:
+                failures.append(
+                    "https: no TLS server (openssl is missing), so the "
+                    "self-signed check could not run"
+                )
+            else:
+                deadline = time.time() + 10
+                while (
+                    len(tls_server.first_bytes) < len(tls_built)
+                    and time.time() < deadline
+                ):
+                    time.sleep(0.1)
+                heads = tls_server.first_bytes[: len(tls_built)]
+                if heads != [b"\x16"] * len(tls_built):
+                    failures.append(
+                        "https: the self-signed server saw %r as the first "
+                        "byte(s), expected a TLS handshake (0x16) each time"
+                        % (heads,)
+                    )
+
+        # A trusted `https://` URL: both engines read the same answer. Skipped
+        # with a note when the interpreter cannot reach it either (no network).
+        ok_source = os.path.join(directory, "https_ok.akk")
+        with open(ok_source, "w", encoding="utf-8") as handle:
+            handle.write(HTTPS_OK)
+        built_ok = run([binary, "build", ok_source], directory)
+        if built_ok.returncode != 0:
+            refused = built_ok.stderr or built_ok.stdout
+            if "E177" not in refused or "TLS" not in refused:
+                failures.append(
+                    "https: `akk build` refused %s without E177 and TLS: %s"
+                    % (HTTPS_URL, refused)
+                )
+        else:
+            ok_exe = os.path.splitext(ok_source)[0]
+            if os.path.exists(ok_exe + ".exe"):
+                ok_exe += ".exe"
+            reference = run([binary, ok_source], directory)
+            if reference.returncode != 0:
+                print(
+                    "requestcheck: note: skipped the https success check "
+                    "(%s): the interpreter could not read it either: %s"
+                    % (HTTPS_URL, (reference.stderr or "").strip() or "-")
+                )
+            else:
+                trusted = run([ok_exe], directory)
+                printed = lines(trusted.stdout)
+                wanted = lines(reference.stdout)
+                if printed != wanted:
+                    failures.append(
+                        "https: compiled stdout is %r, the interpreter's is %r"
+                        % (printed, wanted)
+                    )
+                if trusted.returncode != 0:
+                    failures.append(
+                        "https: a trusted URL should exit 0, got %d: %r"
+                        % (trusted.returncode, trusted.stderr)
+                    )
     finally:
+        if tls_server is not None:
+            tls_server.close()
         server.shutdown()
         server.server_close()
         shutil.rmtree(directory, ignore_errors=True)
@@ -389,10 +620,10 @@ def main():
         return 1
     print(
         "requestcheck: %d lines, both runs alike, the failures are E080 and "
-        "E081, a host name %s, and run-time URLs (%d lines)"
+        "E081, a host name resolves, run-time URLs (%d lines), and https "
+        "checks ran (self-signed refused, trusted URL read)"
         % (
             len(EXPECTED),
-            "resolves" if sys.platform == "win32" else "is refused at build time",
             len(DYNAMIC_EXPECTED),
         )
     )

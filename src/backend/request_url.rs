@@ -8,8 +8,9 @@
 //!
 //! What a compiled request does, and what it refuses rather than guesses:
 //!
-//! * `http://` only. `https://` would need a TLS stack, which no compiled
-//!   program links in, so it is refused with `E177`.
+//! * `http://` and, on Windows only, `https://`. Windows sends `https://`
+//!   through `winhttp.dll` (N5); a Linux program links no TLS stack, so an
+//!   `https://` URL is refused there with `E177`.
 //! * a dotted IPv4 address, whose sixteen `sockaddr_in` bytes are built here,
 //!   or a host name, whose address `rt_net_lookup` resolves where the request
 //!   is sent (`gethostbyname` on Windows, step 8I). A Linux program links no
@@ -26,14 +27,31 @@
 //! `request::get` runs first, so a build reports the `E079` sentence a run
 //! reports, with its own words.
 
-/// The port a URL without one names.
-const HTTP_PORT: u16 = 80;
+use crate::runtime::Target;
+
+/// The scheme a URL names: `http://` or `https://`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scheme {
+    Http,
+    Https,
+}
+
+impl Scheme {
+    /// The port a URL of this scheme names when it names none.
+    pub(crate) fn default_port(self) -> u16 {
+        match self {
+            Scheme::Http => 80,
+            Scheme::Https => 443,
+        }
+    }
+}
 
 /// One endpoint, as the URL where the call is named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Endpoint {
     /// The URL exactly as written, so a failure quotes it.
     url: String,
+    scheme: Scheme,
     host: Host,
     port: u16,
     /// The request target: the path and the query, always starting with `/`.
@@ -61,11 +79,22 @@ impl Endpoint {
             ),
             Host::Name(name) => name.clone(),
         };
-        if self.port == HTTP_PORT {
+        if self.port == self.scheme.default_port() {
             host
         } else {
             format!("{}:{}", host, self.port)
         }
+    }
+
+    /// The scheme the URL named.
+    #[allow(dead_code)]
+    pub(crate) fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
+    /// True when the endpoint is `https://`, so its connection needs TLS.
+    pub(crate) fn secure(&self) -> bool {
+        self.scheme == Scheme::Https
     }
 
     /// The `Authorization` header a URL with `user:pass@` names, or nothing:
@@ -105,6 +134,33 @@ impl Endpoint {
         bytes[2..4].copy_from_slice(&self.port.to_be_bytes());
         bytes[4..8].copy_from_slice(address);
         Some(bytes)
+    }
+
+    /// The host without its port: what `WinHttpConnect` names when the
+    /// connection is opened.
+    pub(crate) fn connect_host(&self) -> String {
+        match &self.host {
+            Host::Address(address) => format!(
+                "{}.{}.{}.{}",
+                address[0], address[1], address[2], address[3]
+            ),
+            Host::Name(name) => name.clone(),
+        }
+    }
+
+    /// The request target, always starting with `/`.
+    pub(crate) fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// The extra headers a WinHTTP request carries: the `Authorization`
+    /// header when the URL names userinfo, plus the POST content type.
+    pub(crate) fn winhttp_headers(&self, post: bool) -> String {
+        let mut headers = self.authorization();
+        if post {
+            headers.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+        }
+        headers
     }
 
     /// The host name a resolver has to read, when the URL names one.
@@ -162,19 +218,39 @@ impl Endpoint {
 /// Read the endpoint out of `url`, or answer the refusal: the interpreter's
 /// `E079` sentence for a URL it would not send, the build's `E177` for one
 /// that is reachable but outside what a compiled client can do.
-pub(crate) fn check(url: &str) -> Result<Endpoint, String> {
-    read(url, "get")
+pub(crate) fn check(url: &str, target: Target) -> Result<Endpoint, String> {
+    read(url, "get", target)
 }
 
 /// The `post` spelling of [`check`]: the same URL rules, with the method named
 /// in a refusal.
-pub(crate) fn check_post(url: &str) -> Result<Endpoint, String> {
-    read(url, "post")
+pub(crate) fn check_post(url: &str, target: Target) -> Result<Endpoint, String> {
+    read(url, "post", target)
 }
 
-fn read(url: &str, method: &str) -> Result<Endpoint, String> {
+fn read(url: &str, method: &str, target: Target) -> Result<Endpoint, String> {
+    let endpoint = parse(url, method)?;
+    // `https://` is WinHTTP's on Windows (N5). A Linux image links neither a
+    // TLS stack nor WinHTTP, so it is still refused where the URL is written.
+    if endpoint.secure() && target != Target::WindowsX86_64 {
+        return Err(unsupported(
+            method,
+            "an \"https://\" URL (no TLS stack is linked into a compiled program)",
+        ));
+    }
+    Ok(endpoint)
+}
+
+/// Read the endpoint out of `url`, including an `https://` URL: [`read`]
+/// decides whether this target can send it. The analyzer uses this directly so
+/// an `https://` URL reaches the target check in `gen`.
+pub(crate) fn parse(url: &str, method: &str) -> Result<Endpoint, String> {
     crate::stdlib::request::check_url(url)?;
-    let Some(rest) = url.strip_prefix("http://") else {
+    let (scheme, rest) = if let Some(rest) = url.strip_prefix("http://") {
+        (Scheme::Http, rest)
+    } else if let Some(rest) = url.strip_prefix("https://") {
+        (Scheme::Https, rest)
+    } else {
         return Err(unsupported(
             method,
             "an \"https://\" URL (no TLS stack is linked into a compiled program)",
@@ -204,7 +280,7 @@ fn read(url: &str, method: &str) -> Result<Endpoint, String> {
     };
     let host = host_value(host, method)?;
     let port = match port {
-        None | Some("") => HTTP_PORT,
+        None | Some("") => scheme.default_port(),
         Some(digits) => digits.parse::<u16>().map_err(|_| {
             unsupported(
                 method,
@@ -224,11 +300,29 @@ fn read(url: &str, method: &str) -> Result<Endpoint, String> {
     };
     Ok(Endpoint {
         url: url.to_string(),
+        scheme,
         host,
         port,
         target,
         authorization,
     })
+}
+
+/// Whether the program sends an HTTP request at all: a `request` program
+/// imports `winhttp.dll` on Windows so its runtime can call WinHTTP (N5-1).
+pub(crate) fn uses(program: &crate::ir::mir::MirProgram) -> bool {
+    program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.insts)
+        .any(|instruction| match instruction {
+            crate::ir::mir::MirInst::HttpGet { .. } => true,
+            crate::ir::mir::MirInst::LibCall { lib, .. } => {
+                crate::stdlib::resolve_library(lib, &program.libraries) == Some("request")
+            }
+            _ => false,
+        })
 }
 
 /// `text` in base64, the encoding `Authorization: Basic` names. The whole
@@ -303,7 +397,7 @@ mod tests {
     use super::*;
 
     fn endpoint(url: &str) -> Endpoint {
-        check(url).expect("a dotted address over http is one endpoint")
+        check(url, Target::LinuxX86_64).expect("a dotted address over http is one endpoint")
     }
 
     #[test]
@@ -352,10 +446,85 @@ mod tests {
     }
 
     #[test]
-    fn https_is_refused_with_e177() {
-        let refused = check("https://127.0.0.1/a").expect_err("https needs TLS");
+    fn an_https_url_splits_with_443_and_hides_the_default_port() {
+        let secure = parse("https://127.0.0.1/a#top", "get").expect("the split reads https");
+        assert_eq!(secure.scheme(), Scheme::Https);
+        assert!(secure.secure());
+        assert_eq!(secure.port(), 443);
+        assert_eq!(secure.target, "/a");
+        assert_eq!(secure.host(), "127.0.0.1");
+        assert_eq!(
+            secure.request_text(),
+            "GET /a HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        );
+        assert_eq!(
+            secure.failure(4),
+            "E080 request ၏ GET \"https://127.0.0.1/a#top\" တောင်းဆိုမှု မအောင်မြင်ပါ (လိုင်း 4)"
+        );
+    }
+
+    #[test]
+    fn an_explicit_https_port_and_basic_auth_stay_in_the_split() {
+        let secure = parse("https://user:pass@example.com:8443/users/42?x=1", "post")
+            .expect("the split reads https");
+        assert_eq!(secure.port(), 8443);
+        assert_eq!(secure.host(), "example.com:8443");
+        assert_eq!(secure.target, "/users/42?x=1");
+        assert_eq!(
+            secure.post_head(),
+            "POST /users/42?x=1 HTTP/1.1\r\nHost: example.com:8443\r\nAuthorization: Basic dXNlcjpwYXNz\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "
+        );
+        assert_eq!(
+            secure.post_failure(2),
+            "E081 request ၏ POST \"https://user:pass@example.com:8443/users/42?x=1\" တောင်းဆိုမှု မအောင်မြင်ပါ (လိုင်း 2)"
+        );
+        let bare = parse("https://example.com?q=1", "get").expect("one endpoint");
+        assert_eq!(bare.target, "/?q=1");
+        assert_eq!(bare.host(), "example.com");
+    }
+
+    #[test]
+    fn an_http_url_still_names_80() {
+        let plain = parse("http://127.0.0.1/a", "get").expect("one endpoint");
+        assert_eq!(plain.scheme(), Scheme::Http);
+        assert!(!plain.secure());
+        assert_eq!(plain.port(), 80);
+        assert_eq!(plain.host(), "127.0.0.1");
+    }
+
+    #[test]
+    fn https_is_refused_on_linux_and_sent_on_windows() {
+        let refused = check("https://127.0.0.1/a", Target::LinuxX86_64)
+            .expect_err("https needs TLS");
         assert!(refused.starts_with("E177"), "{}", refused);
         assert!(refused.contains("TLS"), "{}", refused);
+        let refused = check_post("https://127.0.0.1/a", Target::LinuxX86_64)
+            .expect_err("https needs TLS");
+        assert!(refused.starts_with("E177"), "{}", refused);
+        assert!(refused.contains("TLS"), "{}", refused);
+        let built = check("https://127.0.0.1/a", Target::WindowsX86_64)
+            .expect("Windows sends https through WinHTTP");
+        assert!(built.secure());
+        let posted = check_post("https://127.0.0.1/a", Target::WindowsX86_64)
+            .expect("Windows sends https through WinHTTP");
+        assert!(posted.secure());
+        assert_eq!(
+            posted.winhttp_headers(true),
+            "Content-Type: application/x-www-form-urlencoded\r\n"
+        );
+        assert_eq!(posted.winhttp_headers(false), "");
+        let authed = parse("https://user:pass@example.com:8443/a?q=1", "get")
+            .expect("one endpoint");
+        assert_eq!(authed.connect_host(), "example.com");
+        assert_eq!(authed.target(), "/a?q=1");
+        assert_eq!(
+            authed.winhttp_headers(false),
+            "Authorization: Basic dXNlcjpwYXNz\r\n"
+        );
+        assert_eq!(
+            authed.winhttp_headers(true),
+            "Authorization: Basic dXNlcjpwYXNz\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+        );
     }
 
     #[test]
@@ -375,10 +544,11 @@ mod tests {
 
     #[test]
     fn an_ipv6_address_and_a_url_without_a_host_are_refused_with_e177() {
-        let ipv6 = check("http://[::1]:8795/a").expect_err("IPv6 is not in the slice");
+        let ipv6 = check("http://[::1]:8795/a", Target::LinuxX86_64)
+            .expect_err("IPv6 is not in the slice");
         assert!(ipv6.starts_with("E177"), "{}", ipv6);
         assert!(ipv6.contains("IPv6"), "{}", ipv6);
-        let empty = check("http:///a").expect_err("no host");
+        let empty = check("http:///a", Target::LinuxX86_64).expect_err("no host");
         assert!(empty.starts_with("E177"), "{}", empty);
         assert!(empty.contains("no host"), "{}", empty);
     }
@@ -386,10 +556,11 @@ mod tests {
     #[test]
     fn the_url_the_interpreter_refuses_is_refused_with_its_sentence() {
         assert_eq!(
-            check("").expect_err("an empty url"),
+            check("", Target::LinuxX86_64).expect_err("an empty url"),
             "E079 request ၏ url တန်ဖိုးသည် ဗလာ ဖြစ်နေပါသည်။ URL တစ်ခု ပေးပါ။"
         );
-        let refused = check("ftp://127.0.0.1/a").expect_err("no client for that scheme");
+        let refused = check("ftp://127.0.0.1/a", Target::LinuxX86_64)
+            .expect_err("no client for that scheme");
         assert!(refused.starts_with("E079"), "{}", refused);
     }
 
@@ -407,16 +578,18 @@ mod tests {
 
     #[test]
     fn the_post_spelling_checks_the_same_url_and_names_post() {
-        let named = check_post("http://localhost/a").expect("a host name is one endpoint");
+        let named = check_post("http://localhost/a", Target::LinuxX86_64)
+            .expect("a host name is one endpoint");
         assert_eq!(named.name(), Some("localhost"));
-        let refused = check_post("http://[::1]/a").expect_err("IPv6 is not in the slice");
+        let refused = check_post("http://[::1]/a", Target::LinuxX86_64)
+            .expect_err("IPv6 is not in the slice");
         assert!(refused.starts_with("E177"), "{}", refused);
         assert!(refused.contains("an HTTP post"), "{}", refused);
-        assert!(check_post("https://127.0.0.1/a")
+        assert!(check_post("https://127.0.0.1/a", Target::LinuxX86_64)
             .expect_err("https needs TLS")
             .contains("TLS"));
         assert_eq!(
-            check_post("http://127.0.0.1:8795/a?x=1")
+            check_post("http://127.0.0.1:8795/a?x=1", Target::LinuxX86_64)
                 .expect("one endpoint")
                 .target,
             "/a?x=1"

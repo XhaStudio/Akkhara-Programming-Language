@@ -19,8 +19,9 @@
 //!   is the library's `E079` sentence (the URL is quoted for a wrong scheme);
 //! * a URL that is not text (a value read at run time holds something else)
 //!   is `E079` too;
-//! * `https://` has no TLS stack to stand on, so it fails like any request
-//!   that could not be sent (`E080` for `get`, `E081` for `post`);
+//! * `https://` goes through WinHTTP on Windows (`rt_winhttp_request`); a
+//!   Linux image links no TLS stack, so there it fails like any request that
+//!   could not be sent (`E080` for `get`, `E081` for `post`);
 //! * the fragment is dropped, the first `/` or `?` ends the authority, the
 //!   userinfo before the last `@` becomes `Authorization: Basic <base64>`,
 //!   the port is the digits after the last `:` (80 when absent or empty);
@@ -38,6 +39,7 @@
 use crate::backend::x86_64::encode::*;
 use crate::backend::x86_64::{Code, Data, R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI};
 use crate::runtime::value::TAG_STR;
+use crate::runtime::Target;
 
 /// The library's own sentences, in the pieces a run-time URL is quoted into.
 /// The test at the bottom checks every piece against `check_url` and the
@@ -87,10 +89,21 @@ const S_OCTET3: i32 = -240;
 const S_TMP2: i32 = -248;
 const S_TMP3: i32 = -256;
 const S_OK: i32 = -264;
+/// Non-zero when the URL named `https://`; the split is the same, the default
+/// port becomes 443 and Windows sends it through WinHTTP.
+const S_HTTPS: i32 = -300;
 /// The builder's three words: capacity, length, block.
 const BUILDER: i32 = -292;
-/// The frame size: a multiple of 16, down past the builder's last word.
-const FRAME: u32 = 0x140;
+/// The WinHTTP parts a dynamic `https://` URL builds: method, host, port,
+/// target, headers (the message and identity are filled in by the send).
+const S_WH_METHOD: i32 = -312;
+const S_WH_HOST: i32 = -320;
+const S_WH_TARGET: i32 = -328;
+const S_WH_HEADERS: i32 = -336;
+const S_PARTS: i32 = -400;
+const S_WINREADY: i32 = -408;
+/// The frame size: a multiple of 16, down past the WinHTTP slots.
+const FRAME: u32 = 0x200;
 
 /// The interned offsets and blobs the routine names.
 struct Names {
@@ -118,6 +131,9 @@ struct Names {
     post_tail: u32,
     root: u32,
     alphabet: u32,
+    win_get: u32,
+    win_post: u32,
+    content_type: u32,
 }
 
 /// `rt_raise_panic` with a static sentence, then `null` in `rax`.
@@ -150,8 +166,25 @@ fn append_at(code: &mut Code, slot: i32) {
     code.call("rt_sb_append");
 }
 
-/// Emit both run-time URL routines.
-pub(crate) fn emit(code: &mut Code, data: &mut Data) {
+/// Load the scheme's default port (80 for `http`, 443 for `https`) into `rax`
+/// and store it in `S_PORT`.
+fn store_default_port(code: &mut Code, tag: &str) {
+    code.load(RAX, S_HTTPS);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, &format!("{tag}_80"));
+    code.mov_imm32_zero(RAX, 443);
+    code.jmp(&format!("{tag}_done"));
+    code.label(&format!("{tag}_80"));
+    code.mov_imm32_zero(RAX, 80);
+    code.label(&format!("{tag}_done"));
+    code.store(S_PORT, RAX);
+}
+
+/// Emit both run-time URL routines. `target` and `uses_request` decide whether
+/// an `https://` URL calls WinHTTP (a Windows program that sends a request) or
+/// fails like a request that cannot connect.
+pub(crate) fn emit(code: &mut Code, data: &mut Data, target: Target, uses_request: bool) {
+    let winhttp = target == Target::WindowsX86_64 && uses_request;
     let names = Names {
         e079_empty: data.intern(E079_EMPTY),
         e079_not_text: data.intern(E079_NOT_TEXT),
@@ -179,6 +212,9 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
         post_tail: data.intern("\r\nConnection: close\r\n\r\n"),
         root: data.intern("/"),
         alphabet: data.blob(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"),
+        win_get: data.intern("GET"),
+        win_post: data.intern("POST"),
+        content_type: data.intern("Content-Type: application/x-www-form-urlencoded\r\n"),
     };
 
     // `rt_http_url_get(tag, word, line)`.
@@ -209,6 +245,10 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.jcc(CC_NE, "hu_not_text");
 
     code.label("hu_common");
+    // Neither scheme until the prefix check says otherwise.
+    code.xor_rr(RAX, RAX);
+    code.store(S_HTTPS, RAX);
+    code.store(S_WINREADY, RAX);
     // The URL's length; an empty one is the library's `E079`.
     code.load(RAX, S_URL);
     code.load_ptr(RAX, RAX);
@@ -274,7 +314,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.label("hu_https_cmp");
     code.load(R10, S_I);
     code.cmp_imm32(R10, 8);
-    code.jcc(CC_GE, "hu_fail");
+    code.jcc(CC_GE, "hu_https_ok");
     code.load(R11, S_URL_PTR);
     code.load_byte_index(RAX, R11, R10);
     code.mov_data_address(R11, names.https_raw);
@@ -285,6 +325,15 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.inc(R10);
     code.store(S_I, R10);
     code.jmp("hu_https_cmp");
+    code.label("hu_https_ok");
+    code.mov_imm32(RAX, 1);
+    code.store(S_HTTPS, RAX);
+    code.load(RAX, S_URL_PTR);
+    code.add_imm8(RAX, 8);
+    code.store(S_REST_PTR, RAX);
+    code.load(RAX, S_URL_LEN);
+    code.sub_imm8(RAX, 8);
+    code.store(S_REST_LEN, RAX);
 
     // The fragment never travels: cut the rest at the first `#`.
     code.label("hu_after_scheme");
@@ -423,15 +472,13 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.store(S_HOST_PTR, R11);
     code.load(R11, S_HP_LEN);
     code.store(S_HOST_LEN, R11);
-    code.mov_imm32_zero(RAX, 80);
-    code.store(S_PORT, RAX);
+    store_default_port(code, "hu_default_a");
     code.jmp("hu_host_ready");
     code.label("hu_colon_found");
     code.load(R11, S_HP_PTR);
     code.store(S_HOST_PTR, R11);
     code.store(S_HOST_LEN, R10);
-    code.mov_imm32_zero(RAX, 80);
-    code.store(S_PORT, RAX);
+    store_default_port(code, "hu_default_b");
     code.load(R11, S_HP_LEN);
     code.sub_rr(R11, R10);
     code.sub_imm8(R11, 1);
@@ -480,6 +527,12 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.load(RAX, S_HOST_LEN);
     code.test_rr(RAX, RAX);
     code.jcc(CC_E, "hu_fail");
+
+    // WinHTTP resolves the host itself and does not need a `sockaddr_in`, so
+    // an `https://` URL skips the address parse and the name lookup below.
+    code.load(RAX, S_HTTPS);
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_NE, "hu_address_ready");
 
     // A dotted host of four byte parts is an address; anything else is a
     // name. The four octets wait in their slots until the parse ends.
@@ -740,6 +793,15 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.xor_rr(R10, R10);
     code.store(S_TOKEN, R10);
     code.label("hu_token_ready");
+    // Windows sends `https://` through WinHTTP; elsewhere it takes the failure
+    // path without building a plain HTTP request to the TLS port.
+    code.load(RAX, S_HTTPS);
+    code.test_rr(RAX, RAX);
+    if winhttp {
+        code.jcc(CC_NE, "hu_winhttp_prepare");
+    } else {
+        code.jcc(CC_NE, "hu_https_stub");
+    }
 
     // The request text, joined piece by piece: method, target, host, the
     // port when it is not 80, the credentials when there are any, and the
@@ -781,7 +843,13 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.store(S_PIECE, RAX);
     append_at(code, S_PIECE);
     code.load(RAX, S_PORT);
-    code.cmp_imm32(RAX, 80);
+    code.mov_imm32_zero(RCX, 80);
+    code.load(R11, S_HTTPS);
+    code.test_rr(R11, R11);
+    code.jcc(CC_E, "hu_app_port_ready");
+    code.mov_imm32_zero(RCX, 443);
+    code.label("hu_app_port_ready");
+    code.cmp_rr(RAX, RCX);
     code.jcc(CC_E, "hu_app_crlf");
     append_const(code, names.colon);
     code.load(RAX, S_PORT);
@@ -828,6 +896,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
 
     // The failure sentence: `E080`/`E081`, the URL quoted, and the line.
     code.label("hu_send_block");
+    code.label("hu_message");
     code.load(RAX, S_IS_POST);
     code.test_rr(RAX, RAX);
     code.jcc(CC_NE, "hu_msg_post");
@@ -854,8 +923,16 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.call("rt_concat_str");
     code.store(S_MESSAGE, RAX);
 
-    // Send it; `rt_http_get` answers the response object, or `null` with the
-    // error pending.
+    if winhttp {
+        code.load(RAX, S_HTTPS);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_NE, "hu_https_call");
+    }
+    code.jmp("hu_http_call");
+
+    // Send plain HTTP; `rt_http_get` answers the response object, or `null`
+    // with the error pending.
+    code.label("hu_http_call");
     code.load(RDI, S_REQUEST);
     code.load(RSI, S_ADDR);
     code.load(RDX, S_MESSAGE);
@@ -870,6 +947,127 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     code.call("rt_http_get");
     code.leave();
     code.ret();
+
+    if winhttp {
+        // Windows `https://`: fill in the failure sentence and identity, then
+        // send through WinHTTP. A split failure before the parts were built
+        // raises the same sentence without opening a connection.
+        code.label("hu_https_call");
+        code.load(RAX, S_WINREADY);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, "hu_https_abort");
+        code.load(RAX, S_MESSAGE);
+        code.store(S_PARTS + 40, RAX);
+        code.load(RAX, S_IS_POST);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_NE, "hu_https_post_id");
+        code.mov_data_address(RCX, names.id_e080);
+        code.jmp("hu_https_id");
+        code.label("hu_https_post_id");
+        code.mov_data_address(RCX, names.id_e081);
+        code.label("hu_https_id");
+        code.store(S_PARTS + 48, RCX);
+        code.lea_disp32(RDI, RBP, S_PARTS);
+        code.load(RSI, S_BODY);
+        code.call("rt_winhttp_request");
+        code.leave();
+        code.ret();
+
+        code.label("hu_https_abort");
+        code.load(RAX, S_MESSAGE);
+        code.load(RCX, S_IS_POST);
+        code.test_rr(RCX, RCX);
+        code.jcc(CC_NE, "hu_https_abort_post");
+        code.mov_data_address(RCX, names.id_e080);
+        code.jmp("hu_https_abort_id");
+        code.label("hu_https_abort_post");
+        code.mov_data_address(RCX, names.id_e081);
+        code.label("hu_https_abort_id");
+        code.call("rt_raise_panic");
+        code.xor_rr(RAX, RAX);
+        code.leave();
+        code.ret();
+
+        // Build the descriptors and parts block `rt_winhttp_request` reads.
+        code.label("hu_winhttp_prepare");
+        code.mov_imm32_zero(RAX, 1);
+        code.store(S_WINREADY, RAX);
+        code.load(RAX, S_IS_POST);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, "hu_wh_method_get");
+        code.mov_data_address(RAX, names.win_post);
+        code.jmp("hu_wh_method_done");
+        code.label("hu_wh_method_get");
+        code.mov_data_address(RAX, names.win_get);
+        code.label("hu_wh_method_done");
+        code.store(S_WH_METHOD, RAX);
+        code.load(RDI, S_HOST_PTR);
+        code.load(RSI, S_HOST_LEN);
+        code.call("rt_http_slice");
+        code.store(S_WH_HOST, RAX);
+        code.load(RAX, S_TARGET_LEN);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, "hu_wh_target_root");
+        code.load(RDI, S_TARGET_PTR);
+        code.load(RSI, S_TARGET_LEN);
+        code.call("rt_http_slice");
+        code.store(S_WH_TARGET, RAX);
+        code.load(R11, S_TARGET_PTR);
+        code.xor_rr(R9, R9);
+        code.load_byte_index(RAX, R11, R9);
+        code.cmp_imm32(RAX, '?' as i32);
+        code.jcc(CC_NE, "hu_wh_target_done");
+        code.mov_data_address(RAX, names.root);
+        code.load(RCX, S_WH_TARGET);
+        code.call("rt_concat_str");
+        code.store(S_WH_TARGET, RAX);
+        code.jmp("hu_wh_target_done");
+        code.label("hu_wh_target_root");
+        code.mov_data_address(RAX, names.root);
+        code.store(S_WH_TARGET, RAX);
+        code.label("hu_wh_target_done");
+        builder_rdi(code);
+        code.call("rt_sb_init");
+        code.load(RAX, S_AUTH_LEN);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, "hu_wh_no_auth");
+        append_const(code, names.auth_pre);
+        append_at(code, S_TOKEN);
+        append_const(code, names.crlf);
+        code.label("hu_wh_no_auth");
+        code.load(RAX, S_IS_POST);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, "hu_wh_no_ct");
+        append_const(code, names.content_type);
+        code.label("hu_wh_no_ct");
+        builder_rdi(code);
+        code.call("rt_sb_finish");
+        code.load_ptr(RCX, RAX);
+        code.test_rr(RCX, RCX);
+        code.jcc(CC_NE, "hu_wh_headers_keep");
+        code.xor_rr(RAX, RAX);
+        code.label("hu_wh_headers_keep");
+        code.store(S_WH_HEADERS, RAX);
+        code.load(RAX, S_WH_METHOD);
+        code.store(S_PARTS, RAX);
+        code.load(RAX, S_WH_HOST);
+        code.store(S_PARTS + 8, RAX);
+        code.load(RAX, S_PORT);
+        code.store(S_PARTS + 16, RAX);
+        code.load(RAX, S_WH_TARGET);
+        code.store(S_PARTS + 24, RAX);
+        code.load(RAX, S_WH_HEADERS);
+        code.store(S_PARTS + 32, RAX);
+        code.jmp("hu_message");
+    }
+
+    // The https placeholder for a target without WinHTTP (Linux): no
+    // connection, the same failure sentence.
+    code.label("hu_https_stub");
+    code.xor_rr(RAX, RAX);
+    code.store(S_ADDR, RAX);
+    code.store(S_REQUEST, RAX);
+    code.jmp("hu_message");
 
     // The `E079` exits: an empty URL, a value that is not text, and a URL
     // whose scheme is neither `http://` nor `https://`.
@@ -905,13 +1103,15 @@ mod tests {
             crate::stdlib::request::check_url("x").expect_err("no scheme")
         );
         let endpoint =
-            crate::backend::request_url::check("http://127.0.0.1/a").expect("one endpoint");
+            crate::backend::request_url::check("http://127.0.0.1/a", Target::WindowsX86_64)
+                .expect("one endpoint");
         assert_eq!(
             format!("{}{}{}{}{}", E080_PRE, "http://127.0.0.1/a", FAIL_MID, 7, FAIL_END),
             endpoint.failure(7)
         );
         let posted =
-            crate::backend::request_url::check_post("http://127.0.0.1/a").expect("one endpoint");
+            crate::backend::request_url::check_post("http://127.0.0.1/a", Target::WindowsX86_64)
+                .expect("one endpoint");
         assert_eq!(
             format!("{}{}{}{}{}", E081_PRE, "http://127.0.0.1/a", FAIL_MID, 3, FAIL_END),
             posted.post_failure(3)
