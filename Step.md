@@ -3658,3 +3658,61 @@ N5-1 (runtime imports + URL split), N5-2 (request/response), N5-3
   8200 byte ကို `rt_alloc` ဖြင့် အရင် ခွဲဝေသည်။ Linux/Windows suite
   အားလုံး အောင်; `x11check.py window_close` 1/1။
 
+
+### N4-2 — label/button ဆွဲခြင်း, button click callback, `App.set`
+
+**စစ်ဆေးမှု (ကုဒ် မ ပြင် မီ ရေးသည်)**
+
+1. Linux တွင် `App.label` နှင့် `App.button` ကို တကယ် ဆွဲရမည် — window
+   ပေါ်တွင် label ၏ စာသား၊ button ၏ အနားသတ်နှင့် ကိုယ်ထည် (မီးခိုးရောင်)
+   ပေါ်လာရမည်; `XGetImage` ဖြင့် button နေရာ၏ pixel သည် window
+   နောက်ခံနှင့် မ တူရ။
+2. `ButtonRelease` ကို button ၏ စတုဂံအတွင်း ပို့လျှင် ထို button ၏
+   build-time callback id ဖြင့် `native_app_click` ကို ခေါ်ရမည်;
+   callback က `clicked` ရိုက်ပြီး `App.title` ဖြင့် title ပြောင်းရမည်
+   (WM_NAME အသစ်ကို driver က XFetchName ဖြင့် မြင်ရမည်)။ စတုဂံအပြင်ဘက်
+   click က ဘာ callback မ လုပ်ရ။
+3. `App.set(label, "…")` က caption ကို ပြောင်းပြီး running window တွင်
+   ချက်ချင်း ပြန်ဆွဲရမည်; စာသားအဟောင်း မ ကျန်ရ။
+4. `DISPLAY=:99 … python tests/app/x11check.py` — `window_close` နှင့်
+   `app_click` နှစ်ခုလုံး အောင် (2/2)။ ကျန် check များ (values/lists_table/
+   dialogs/events/canvas) ကို `skip` ဟု ပြရမည်၊ fail မ ဖြစ်ရ။
+5. Windows မ ပျက်ရ (`cargo build --bin akk`); Linux `cargo test --bin akk`
+   အောင်။ `input`/`textarea`/`checkbox`/`get`/`move`/`size`/`show`/`hide`/
+   `enable`/`disable` ကို Linux တွင် `E177` ဆဲ ငြင်းရမည်။
+
+**ရလဒ် (N4-2 — ပြီး; `input`/`textarea`/`checkbox` ကို N4-2b အဖြစ် ကျန်)**
+
+- `src/runtime/app_x11.rs`:
+  - widget table အသစ် — record တစ်ခုလျှင် 64 byte (kind, caption descriptor,
+    x, y, w, h, button id, handle), အများဆုံး 64 record; `rt_app_widget` က
+    x/y/w/h (double bits) ကို pixel ပြောင်း၊ width/height 0 ဖြစ်လျှင်
+    ကိုယ်ပိုင် အရွယ် (label = စာလုံး ၈ pixel + 4, အမြင့် 20; button 28)။
+  - `rt_x11_new_id` — GC/font id များကို client ၏ resource range
+    (`base`, `base|1` ကို window ယူ) အတွင်းမှ ပေးသည်; မဟုတ်လျှင် server က
+    `BadIDChoice` ဖြင့် ငြင်းသည်။
+  - `rt_x11_init_draw` — OpenFont `fixed`၊ CreateGC သုံးခု (text = အနက်ရောင် +
+    `GCFont`၊ fill = 0xC8C8C8၊ back = screen ၏ white pixel)။
+  - `rt_x11_draw_widget`/`rt_x11_draw_all` — label က နောက်ခံဖြင့် ကိုယ့်နေရာ
+    ရှင်းပြီး `ImageText8`; button က `PolyFillRectangle` + `PolyRectangle` +
+    `ImageText8` (baseline y+19; label y+14)။
+  - `rt_x11_hit` — pointer က button စတုဂံအတွင်းဖြစ်လျှင် callback id ပြန်။
+  - `rt_app_run` — CreateWindow တွင် `CWEventMask` ထည့် (ExposureMask |
+    ButtonReleaseMask = 0x8008); MapWindow ပြီးနောက် တစ်ခါ ဆွဲ၊
+    `Expose` (12) တိုင်း ပြန်ဆွဲ၊ `ButtonRelease` (5) ကို hit-test လုပ်၍
+    `native_app_click` ခေါ်; callback က error တင်လျှင် (`rdx == 0xFFFF`)
+    loop ရပ်; `ClientMessage` (33) က loop ရပ်။
+  - `rt_app_set` — handle ဖြင့် record ရှာ၍ caption အသစ်သိမ်း၊ fd ရှိလျှင်
+    ချက်ချင်း ပြန်ဆွဲ။ `rt_app_title` က running window တွင် WM_NAME ပြန်ပို့။
+- စစ်ဆေးမှု (WSL Kali, Xvfb `:99 -screen 0 800x600x24 -nolisten tcp`):
+  `DISPLAY=:99 AKK=/home/Ko/akk-target/debug/akk python3 tests/app/x11check.py`
+  — `ok window_close`, `ok app_click`, `2/2 checks passed`, exit 0။
+  button pixel = `0xc8c8c8` (နောက်ခံ `0xffffff` နှင့် မ တူ)။
+- လမ်းတွင် တွေ့၍ ပြင်ခဲ့သည်: (၁) `rt_x11_connect` က screen ၏ width/height ကို
+  `ST_WIDTH`/`ST_HEIGHT` တွင် ပြန်ရေးသဖြင့် window က 800x600 ဖြစ်နေခဲ့သည် —
+  ထို store နှစ်ခုကို ဖယ်သည်; (၂) GC/font id များ `1,2,3,4` ဖြစ်၍ client ၏
+  resource range ပြင်ပတွင် ရှိသဖြင့် server က `BadIDChoice`/`BadGC` ပြန်ခဲ့သည် —
+  `base + n*4` သို့ ပြောင်း; (၃) `ImageText8` က font ကို GC မှ ဖတ်သဖြင့်
+  text GC တွင် `GCFont` ထည့်သည်။
+- ကန့်သတ်ချက်: core X font က 8-bit ဖြစ်၍ Latin စာသားသာ ပေါ်သည်
+  (မြန်မာစာ N4-5); window တစ်ခုသာ; `DISPLAY=:N` သာ။

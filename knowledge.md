@@ -9,7 +9,7 @@ left: `akk file.akk` and `akk build` both compile, then run or write the
 executable.
 
 Binary: `akk` (`src/main.rs` → `target/{debug,release}/akk.exe`).
-Version lives in `Cargo.toml` (3.1.11) and is printed by `akk --version`.
+Version lives in `Cargo.toml` (3.1.12) and is printed by `akk --version`.
 `akk file.akk` is `akk run`: it reuses a current executable and compiles a
 stale one. A few test helpers still say "interpret", but they just run
 `akk <source>` (no interpreter code exists).
@@ -32,8 +32,8 @@ stale one. A few test helpers still say "interpret", but they just run
 | `src/text/` | grapheme-cluster indexing, case tables |
 | `src/project/` | `akk.toml` manifest, builds, install |
 | `src/shared/errors.rs` | refusal wording (`E177`) and shared error text |
-| `docs/` | `ARCHITECTURE.md`, `COLLECTIONS.md`, `adr/0001-runtime-value-representation.md` |
-| `tests/` | `build.rs`, `parity/`, `native/`, `cli.rs`, `cli_project.rs`, `docs_collections.rs`, plus Python drivers in `app/`, `request/`, `server/` |
+| `docs/` | `ARCHITECTURE.md`, `COLLECTIONS.md` (every `akk` sample in `COLLECTIONS.md` is run by a test) |
+| `tests/` | `build.rs`, `cli.rs`, `cli_project.rs`, `docs_collections.rs`, the tests `parity/main.rs` and `native/main.rs`, fixtures in `fixtures/` and `native/fixtures/`, plus Python drivers in `app/`, `request/`, `server/` |
 
 Language reference: `README.md`. Keyword list: `KEYWORDS_AND_FUNCTIONS.md`.
 
@@ -45,6 +45,20 @@ Build (use the GNU toolchain on this Windows machine):
 export RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu
 cargo build --bin akk            # or: cargo build --release
 ```
+
+Build and test on Linux (WSL Kali only; the Windows PATH breaks bash, so
+call it through a login shell that resets `PATH`):
+
+```bash
+wsl.exe -d kali-linux -e bash -lc 'cd /mnt/c/Users/<user>/Downloads/Akkhara-compiler-research && \
+  export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=/home/Ko/akk-target && \
+  cargo build --bin akk'
+```
+
+Linux `App` checks need a headless X server. As root in WSL:
+`mount -o remount,rw /tmp/.X11-unix`, then
+`Xvfb :99 -screen 0 800x600x24 -nolisten tcp -ac &`; run the driver with
+`DISPLAY=:99 AKK=<linux akk> python3 tests/app/x11check.py`.
 
 Run a program: `./target/debug/akk.exe path/to/prog.akk`
 Write an executable: `./target/debug/akk.exe build path/to/prog.akk`
@@ -62,10 +76,10 @@ Tests:
 | `cargo test --test cli` / `--test cli_project` | CLI and project commands |
 | `cargo test --test docs_collections` | runs every `akk`/`akk-build` sample in `docs/COLLECTIONS.md` and compares output (~35–65 s) |
 | `python tests/app/appcheck.py` | Windows desktop only: App windows, widgets, dialogs, events (~30 s; needs `target/debug/akk.exe`) |
-| `python tests/app/x11check.py [check]` | Linux driver (ctypes `libX11` under `Xvfb`, `DISPLAY=:99`); `window_close` passes (N4-1), other checks untested |
+| `python tests/app/x11check.py [check]` | Linux driver (ctypes `libX11` under `Xvfb`, `DISPLAY=:99`); `window_close` and `app_click` pass (N4-1/N4-2), other checks print `skip` until their step lands |
 | `python tests/request/requestcheck.py` | local HTTP and TLS servers: request probes, DNS, run-time URLs, Windows https (self-signed refused, trusted URL read) |
 | `python tests/server/servercheck.py`, `python tests/server/nativecheck.py` | local server probes and compiled server checks |
-| `./check.sh` | full sweep, logs to `/tmp/akk-check`; writes files under a temp dir |
+| `./check.sh` | full sweep, logs to `/tmp/akk-check`; writes files under a temp dir. It still calls `cargo test --test bundle`, which no longer exists (no `tests/bundle.rs`), so that step always fails; read the other steps |
 
 Python drivers take `AKK=path/to/akk` (default `target/debug/akk.exe`, then `akk`).
 They are not part of `cargo test`. CI (`.github/workflows/ci.yml`) runs plain
@@ -98,30 +112,43 @@ On this Windows machine the C: drive is small. Keep the Windows build cache on
   and the 8I fixes are done). In `plan[NEXT].md`, N1 (null handling), N2 (App
   callback captures), N3 (Linux DNS), N5 (Windows `https` through WinHTTP,
   including N5-4 docs) are done. N4 (Linux `App`) is a spike: N4-1 (X11
-  window, `src/runtime/app_x11.rs`) is done; N4-2..N4-5 are open. Each step
+  window) and N4-2 (label/button drawing, button click callbacks, `App.set`)
+  are done; N4-2b (input/textarea/checkbox) and N4-3..N4-5 are open. Each step
   writes its check into `Step.md` **before** the code, then records the
   result. Keep `plan.md`, `plan[NEXT].md`, `Step.md`, `Release.md` §၅ and the
   ADR in sync with the code.
-- **Release state (as of 2026-12-20).** `Cargo.toml`, `Release.md` and
-  `CHANGELOG.md` say `3.1.11`. The N3, N4-1 and https work is uncommitted, and
-  `Release.md` still says Linux has no DNS and refuses `App` — update the
-  release docs and run the remaining suites before publishing.
+- **Release state (as of 2026-12-20).** `3.1.12` covers the Linux `App` N4-2
+  work (label/button drawing, click callbacks, `App.set`); `Cargo.toml`,
+  `Cargo.lock`, `Release.md` and `CHANGELOG.md` say so. `3.1.11` is the
+  previous commit `5918be5` (Windows `https`, Linux DNS, Linux `App` N4-1).
+  Before a tag: run Windows `cargo test --bin akk` and WSL
+  `cargo test --test native`; they were not re-run for N4-2 (only Linux
+  `--bin akk`, Windows `cargo build` and `x11check.py` were).
 - **`https://` works on Windows only.** Windows sends it through WinHTTP, for
   constant and run-time URLs. Linux links no TLS stack: a constant URL stops at
   build time with `E177` (names TLS), and a run-time URL fails with
   `E080`/`E081`. WinHTTP validates certificates with the system store; there is
   no cert-ignore option.
-- **Linux `App` is N4-1 only.** `src/runtime/app_x11.rs` speaks raw X11
+- **Linux `App` is N4-2.** `src/runtime/app_x11.rs` speaks raw X11
   (syscalls only). `App.screen` stores the size and makes the handle without
-  touching X; `App.title` stores the title; `App.close` marks the window
-  closed; `App.run` returns at once for a closed window (so
-  `tests/fixtures/app_run_closed.akk` passes without a display). Otherwise
-  `run` connects to `/tmp/.X11-unix/X<n>` (display number from `DISPLAY` in
-  `/proc/self/environ`), reads the setup reply, sends CreateWindow,
-  ChangeProperty `WM_NAME` (atom 39, STRING 31) and MapWindow, and loops on
-  32-byte events until a `ClientMessage` (type 33). Only `screen`, `title`,
-  `label`, `button`, `set`, `close` and `run` compile on Linux; other `App.*`
-  calls are `E177`. Widgets make handles but draw nothing; one window only.
+  touching X; `App.title` stores the title (and sends `WM_NAME` when the
+  window runs); `App.close` marks the window closed; `App.run` returns at once
+  for a closed window (so `tests/fixtures/app_run_closed.akk` passes without a
+  display). Otherwise `run` connects to `/tmp/.X11-unix/X<n>` (display number
+  from `DISPLAY` in `/proc/self/environ`), reads the setup reply, sends
+  CreateWindow (event mask `ExposureMask | ButtonReleaseMask`), ChangeProperty
+  `WM_NAME` (atom 39, STRING 31) and MapWindow, opens the core font `fixed`
+  and three GCs, draws every recorded widget, then loops on 32-byte events:
+  `Expose` (12) redraws, a `ButtonRelease` (5) inside a button's rectangle
+  calls `native_app_click(id)`, and a `ClientMessage` (33) ends the loop.
+  Only `screen`, `title`, `label`, `button`, `set`, `close` and `run` compile
+  on Linux; other `App.*` calls are `E177`. The core X font is 8-bit, so only
+  Latin captions show; one window only, `DISPLAY=:N` only.
+- **X11 ids and sizes on Linux.** Every GC and font id must fall inside the
+  client's range (`rt_x11_new_id` hands out `base + n*4`; the window took
+  `base | 1`), or the server answers `BadIDChoice`. `ImageText8` takes its
+  font from the GC (`GCFont`), not from the request. `rt_x11_connect` must not
+  write the screen's width and height over the window's `App.screen` size.
   Test with `DISPLAY=:99 Xvfb :99 -screen 0 800x600x24 -nolisten tcp` in WSL
   and `python3 tests/app/x11check.py window_close`. In WSL, `/tmp/.X11-unix`
   can be a read-only tmpfs: as root, `mount -o remount,rw /tmp/.X11-unix`.

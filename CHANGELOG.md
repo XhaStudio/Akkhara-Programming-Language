@@ -1,5 +1,35 @@
 # Changelog
 
+## 3.1.12
+
+### Added
+
+- Linux `App` (N4-2): `App.label` and `App.button` are drawn on the raw-X11
+  window, a `ButtonRelease` inside a button runs its compiled callback
+  (`native_app_click`), `App.set` changes a label and redraws it at once, and
+  `App.title` on a running window re-sends `WM_NAME`. The window asks for
+  `ExposureMask | ButtonReleaseMask`; `Expose` redraws every widget.
+- `tests/app/x11check.py` checks the button pixel with `XGetImage` (the
+  button is `0xC8C8C8`, the background `0xFFFFFF`). Checks that need a later
+  step print `skip`.
+
+### Fixed
+
+- Linux `App`: the screen width and height no longer overwrite the window
+  size (`App.screen` 320x200 opened as 800x600).
+- Linux `App`: graphics-context and font ids now fall inside the client's X
+  resource range (`base + n*4`); they were `1,2,3,4` and drew nothing
+  (`BadIDChoice`).
+- Linux `App`: the text graphics context carries `GCFont`, because
+  `ImageText8` reads the font from the GC.
+
+### Limits
+
+- Linux `App` still refuses `input`, `textarea`, `checkbox`, `get`, `move`,
+  `size`, `show`, `hide`, `enable`, `disable` and the later widgets with
+  `E177` (N4-2b, N4-3..N4-5). The core X font is 8-bit, so captions are Latin
+  only.
+
 ## 3.1.11
 
 ### Added

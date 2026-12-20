@@ -8,10 +8,12 @@ close request). The compiled program itself must use raw syscalls and the X11
 protocol, because a native image links no library; only this Python driver
 links `libX11`.
 
-It is a draft: no Linux `App` runtime exists yet, so nothing here has been
-run against a built program. The checks assume the X11 runtime keeps the same
-probe programs and the same stdout lines as the Windows one, and that it
-registers its top-level window with the title the probe sets (`App.title`).
+N4-1 built the window and N4-2 draws labels and buttons, runs a button's
+callback on a click and redraws a label `set` changes. The checks below that
+need a later step are listed as pending, so a run reports them as skipped
+rather than failed. The checks assume the X11 runtime keeps the same probe
+programs and the same stdout lines as the Windows one, and that it registers
+its top-level window with the title the probe sets (`App.title`).
 
 Environment:
 
@@ -26,10 +28,10 @@ Checks and the N4 sub-steps they cover:
 
     window_close   N4-1  window appears, maps, WM_DELETE_WINDOW closes it,
                          `App.run` returns and the program prints `done`.
-    app_click      N4-1/2  one window with a label and a button; a
-                         ButtonPress/ButtonRelease on the button runs the
+    app_click      N4-2  one window with a label and a button; the button is
+                         painted, a ButtonPress/ButtonRelease on it runs the
                          callback, prints `clicked` and changes the title.
-    values         N4-2  input/textarea/checkbox `get`/`set` (stdout only).
+    values         N4-2b input/textarea/checkbox `get`/`set` (pending).
     lists_table    N4-3  choice/listbox/table `get`/`set`/`items`/`set_items`
                          (stdout only; the driver only closes the window).
     events         N4-5  `on_key` for "a" and Enter (synthetic KeyPress) and
@@ -499,14 +501,23 @@ def check_window_close(x11, akk):
 
 
 def check_app_click(x11, akk):
-    """N4-1/2: a click on the button runs the callback and changes the title.
+    """N4-2: the button is painted, and a click runs the callback.
 
     The click coordinates assume the X11 runtime lays widgets out with the
-    same rects as the Windows one: button at (20, 60), about 80x28.
+    same rects as the Windows one: button at (20, 60), about 100x28.
     """
     probe = Probe(akk, "probe_app.akk")
     try:
         window = open_window(x11, probe, "Akkhara App probe")
+        # Let the first Expose draw the widgets.
+        time.sleep(0.3)
+        body = x11.pixel(window, 60, 74)
+        background = x11.pixel(window, 280, 160)
+        need(body is not None and background is not None,
+             "XGetImage failed on the window")
+        need(body != background,
+             f"button pixel {body:#x} equals background {background:#x}; "
+             "the button was not painted")
         x11.click(window, 60, 74)
         need(probe.wait_line("clicked", timeout=5.0),
              f"callback did not print `clicked`: {probe.lines!r}")
@@ -610,11 +621,16 @@ def check_dialogs(x11, akk):
 CHECKS = {
     "window_close": check_window_close,
     "app_click": check_app_click,
-    "values": check_values,
-    "lists_table": check_lists_table,
-    "events": check_events,
-    "canvas": check_canvas,
-    "dialogs": check_dialogs,
+}
+
+# Written, but waiting for a later step: a run reports them as skipped. The
+# step in front of each name is the one that makes it pass.
+PENDING = {
+    "values": (check_values, "N4-2b"),
+    "lists_table": (check_lists_table, "N4-3"),
+    "dialogs": (check_dialogs, "N4-4"),
+    "events": (check_events, "N4-5"),
+    "canvas": (check_canvas, "N4-5"),
 }
 
 
@@ -640,12 +656,18 @@ def main(argv):
             sys.exit("x11check: no akk binary; run `cargo build` or set AKK=/path/to/akk")
     wanted = [a for a in argv if not a.startswith("-")]
     names = wanted or list(CHECKS)
+    every = list(CHECKS) + list(PENDING)
     for name in names:
-        if name not in CHECKS:
-            sys.exit(f"x11check: unknown check {name!r}; choose from {', '.join(CHECKS)}")
+        if name not in every:
+            sys.exit(f"x11check: unknown check {name!r}; choose from {', '.join(every)}")
     x11 = X11()
     failed = 0
+    ran = 0
     for name in names:
+        if name in PENDING:
+            print(f"skip {name}: needs {PENDING[name][1]}")
+            continue
+        ran += 1
         try:
             CHECKS[name](x11, akk)
             print(f"ok   {name}")
@@ -655,7 +677,7 @@ def main(argv):
         except Exception as error:  # noqa: BLE001 - a driver reports every failure
             failed += 1
             print(f"FAIL {name}: {type(error).__name__}: {error}")
-    print(f"{len(names) - failed}/{len(names)} checks passed")
+    print(f"{ran - failed}/{ran} checks passed")
     return 0 if failed == 0 else 1
 
 

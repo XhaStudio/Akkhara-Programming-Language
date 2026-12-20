@@ -1007,9 +1007,9 @@ impl Gen {
         name: &str,
         args: &[Operand],
     ) -> Result<(), String> {
-        // Linux has only the N4-1 window spike so far: `screen`, `title`,
-        // `label`, `button`, `set`, `close` and `run`. The rest still names
-        // a refusal rather than a routine that does not exist.
+        // Linux has the N4-2 window so far: `screen`, `title`, `label`,
+        // `button`, `set`, `close` and `run`. The rest still names a refusal
+        // rather than a routine that does not exist.
         if self.target == Target::LinuxX86_64
             && !matches!(
                 name,
@@ -1017,7 +1017,7 @@ impl Gen {
             )
         {
             return Err(unsupported(&format!(
-                "the `App` call `{name}` on Linux (N4-1 is a window spike: `screen`, `title`, `label`, `button`, `set`, `close` and `run` only)"
+                "the `App` call `{name}` on Linux (N4-2 has `screen`, `title`, `label`, `button`, `set`, `close` and `run` only)"
             )));
         }
         match name {

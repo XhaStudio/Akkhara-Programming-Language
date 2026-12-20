@@ -15,7 +15,7 @@ fixture ထည့် → စစ်ဆေးမှု အောင်မှ ပ�
 | N1-2 | mixed value ကို `null` နှင့် နှိုင်းယှဉ်ခြင်း (`==`/`!=`/`<` ... | အလယ် | **ပြီး** |
 | N2 | App callback function ထဲက top-level binding ဖတ်ခြင်း | အလယ် | **ပြီး** |
 | N3 | Linux: DNS အမည် (`gethostbyname` အစား resolver) | အလယ် | လုပ်ပြီး |
-| N4 | Linux: `App` library | အလွန်ကြီး | N4-1 ပြီး (X11 window spike); N4-2…N4-5 ကျန် |
+| N4 | Linux: `App` library | အလွန်ကြီး | N4-1၊ N4-2 ပြီး (X11 window + label/button/click); N4-2b…N4-5 ကျန် |
 | N5 | `https` (TLS) — Windows နှင့် Linux | အလွန်ကြီး | **ပြီး** (Windows WinHTTP; Linux `E177`) |
 
 **မှတ်ချက်:** N1-1၊ N1-2၊ N2 သည် ကုဒ် အနည်းငယ်သာ ပြင်ရသည်။ N3 သည်
@@ -129,6 +129,21 @@ Linux syscall ဖြင့် DNS query ရေးရသည်။ N4 နှင့
   မ လုပ်ပါ (IPv4 သာ, ယခု Windows `gethostbyname` အတိုင်း)။
 
 ## N4 — Linux `App` library
+
+### N4-2 — label/button ဆွဲခြင်း + click callback + `App.set` — **ပြီး**
+
+- `src/runtime/app_x11.rs`: widget table (64 record × 64 byte), `OpenFont
+  fixed`, GC သုံးခု၊ `Expose` တွင် ပြန်ဆွဲ၊ `ButtonRelease` hit-test →
+  `native_app_click`၊ `App.set` က label caption ပြောင်း၍ ချက်ချင်း ပြန်ဆွဲ၊
+  `App.title` က running window ၏ WM_NAME ပြန်ပို့။ `CreateWindow` တွင်
+  `ExposureMask | ButtonReleaseMask`။
+- ပြင်ခဲ့သည်: screen width/height က window size ကို ဖျက်ခြင်း; GC/font id
+  များ client resource range ပြင်ပ (`BadIDChoice`) ဖြစ်ခြင်း; `ImageText8`
+  အတွက် font ကို GC တွင် မ ထည့်ခြင်း။
+- စစ်: WSL Kali + Xvfb :99 — `x11check.py` `window_close` + `app_click`
+  2/2 အောင်; Windows `cargo build --bin akk` အောင်။
+- ကျန်: N4-2b (`input`/`textarea`/`checkbox` + `get`/`move`/`size`/`show`/
+  `hide`/`enable`/`disable`)၊ N4-3 … N4-5။
 
 ### N4-1 — X11 connection + window + event loop — **ပြီး (spike)**
 

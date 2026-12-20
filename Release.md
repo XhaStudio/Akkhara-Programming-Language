@@ -1,3 +1,101 @@
+# Akkhara `v3.1.12` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၀
+**အထူးအဆင့် (tag):** `v3.1.12`
+
+ဤဗားရှင်းသည် `plan[NEXT].md` ၏ N4-2 ကို ပြီးစီးသည်။ Linux `App` library သည်
+X11 window ပေါ်တွင် label နှင့် button ကို တကယ် ဆွဲသည်။ button ကို click
+လုပ်လျှင် callback run သည်။ `App.set` က label စာသားကို ချက်ချင်း ပြောင်းသည်။
+N4-1 (window ဖွင့်/ပိတ်) နှင့် N4-2 သာ ပါသည်; `input`/`textarea`/`checkbox` နှင့်
+ကျန် `App.*` ကို Linux တွင် `E177` ဖြင့် ဆဲ ငြင်းသည်။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ                        | ယခင်         | အခု          |
+| --------------------------- | ------------ | ------------ |
+| `Cargo.toml` / `Cargo.lock` | `3.1.11`     | `3.1.12`     |
+| `akk --version`             | `akk 3.1.11` | `akk 3.1.12` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မ ပြောင်းပါ။
+
+## ၂။ `App` (Linux) — N4-2
+
+`src/runtime/app_x11.rs` သည် raw X11 protocol (syscall သာ; libc/libX11 မ ချိတ်)
+ဖြင့် အောက်ပါအရာများကို ယခု လုပ်သည်:
+
+- **widget မှတ်တမ်း:** `App.label` နှင့် `App.button` တစ်ခုစီကို record
+  (kind, caption, x, y, w, h, callback id, handle) အဖြစ် table တွင် သိမ်းသည်
+  (အများဆုံး record ၆၄ ခု)။ width/height ကို 0 ပေးလျှင် label က စာလုံး
+  ၈ pixel + 4 (အမြင့် 20)၊ button က 28 pixel အမြင့်ကို ယူသည်။
+- **ဆွဲခြင်း:** `App.run` က core font `fixed` နှင့် GC သုံးခု (စာသား အနက်ရောင်၊
+  button ကိုယ်ထည် မီးခိုးရောင် `#C8C8C8`၊ နောက်ခံ အဖြူ) ကို ဖွင့်သည်။
+  label က ကိုယ့်နေရာကို နောက်ခံဖြင့် ရှင်းပြီး စာသားကို ဆွဲသည်။ button က
+  မီးခိုးရောင် ကိုယ်ထည်၊ အနက်ရောင် အနားသတ်နှင့် စာသားကို ဆွဲသည်။
+  `Expose` event တိုင်း အားလုံးကို ပြန်ဆွဲသည်။
+- **click event:** window က `ExposureMask | ButtonReleaseMask` ကို တောင်းသည်။
+  `ButtonRelease` ရောက်လျှင် pointer နေရာကို button များ၏ စတုဂံနှင့် စစ်သည်။
+  ကိုက်လျှင် ထို button ၏ build-time callback id ဖြင့် `native_app_click` ကို
+  ခေါ်သည်; callback က error တင်လျှင် event loop ရပ်ပြီး `App.run` ပြန်သည်။
+  စတုဂံအပြင်ဘက် click က ဘာ callback မ လုပ်ပါ။
+- **`App.set`:** label ၏ caption ကို အသစ်ထည့်ပြီး window ပွင့်နေလျှင် ချက်ချင်း
+  ပြန်ဆွဲသည် (စာသားအဟောင်း မ ကျန်)။ `App.title` ကို window ပွင့်နေစဉ်
+  ခေါ်လျှင် `WM_NAME` ကို အသစ် ပြန်ပို့သည်။
+- **`App.close`/`App.run`:** ပိတ်ထားသော window အတွက် `App.run` က X server ကို
+  မ ဆက်ဘဲ ချက်ချင်း ပြန်သည် (N4-1 အတိုင်း)။ window မပိတ်လျှင်
+  `ClientMessage` (type 33 — `WM_DELETE_WINDOW`) ရောက်သည်အထိ ဖတ်သည်။
+
+Linux တွင် compile သည့် `App` call များ: `screen`, `title`, `label`, `button`,
+`set`, `close`, `run`။ `input`, `textarea`, `checkbox`, `get`, `move`, `size`,
+`show`, `hide`, `enable`, `disable`, `choice`, `listbox`, `table`, `canvas`,
+`image`, `style`, `number`, `color`, `font`, `on_key`, `every`, `message`,
+`ask`, `pick_file` တို့ကို `E177` (အမည် + N4-2 ကို ဖော်ပြသော စာသား) ဖြင့်
+ငြင်းသည်။
+
+## ၃။ ပြင်ဆင်မှုများ (N4-2 လမ်းတွင် တွေ့ခဲ့သည်)
+
+- `rt_x11_connect` က screen ၏ width/height ကို window ၏ `App.screen` size ပေါ်
+  ပြန်ရေးသဖြင့် window သည် 320x200 အစား 800x600 ဖြစ်နေခဲ့သည်; ထို ရေးမှုကို
+  ဖယ်သည်။
+- GC နှင့် font id များကို `1, 2, 3, 4` ပေးသဖြင့် client ၏ X resource range
+  အပြင်တွင် ရှိခဲ့သည်; X server က `BadIDChoice`/`BadGC` ပြန်၍ ဘာ မ ပေါ်ခဲ့ပါ။
+  ယခု `rt_x11_new_id` က `base + n*4` (window က `base | 1`) ပေးသည်။
+- `ImageText8` က font ကို GC မှ ဖတ်သဖြင့် စာသား GC တွင် `GCFont` ထည့်သည်။
+- `tests/app/x11check.py` ၏ `app_click` က button ၏ pixel ကို `XGetImage` ဖြင့်
+  စစ်သည် (button `0xC8C8C8`၊ နောက်ခံ `0xFFFFFF`); နောက်အဆင့်များ၏ check များကို
+  `skip` ဟု ပြသည်။
+
+## ၄။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု                                       | ရလဒ်              | မှတ်ချက်                         |
+| ----------------------------------------------- | ------------------ | -------------------------------- |
+| `cargo build --bin akk`                         | အောင်              | Windows                          |
+| `cargo test --bin akk`                          | 253 အောင်၊ 0 ကျ   | WSL Kali (43.70 s)               |
+| `python tests/app/x11check.py`                  | 2/2 အောင်          | WSL Kali + Xvfb :99              |
+| `Cargo.toml` / `Cargo.lock`                     | `3.1.12`           | `akk --version` စစ်ချက် ပါသည်  |
+
+`x11check.py` ၏ `window_close` (N4-1) နှင့် `app_click` (N4-2) နှစ်ခုလုံး အောင်သည်။
+`app_click` တွင် button pixel က နောက်ခံနှင့် မ တူခြင်း၊ callback က `clicked`
+ရိုက်ခြင်း၊ title က `Akkhara App clicked` သို့ ပြောင်းခြင်းကို စစ်သည်။
+window တွင် label ၏ စာသား (non-background pixel 321) နှင့် button ၏ စာသား
+(pixel 124) ပေါ်ကြောင်းကို pixel ရေတွက်၍ စစ်ခဲ့သည်။
+
+မ ပြန်စစ်ရသေးသည့် အရာ: Windows `cargo test --bin akk`၊ Linux
+`cargo test --test native`၊ Windows `tests/app/appcheck.py` (Windows `App`
+ကုဒ် မ ပြင်ခဲ့ပါ)။
+
+## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- Linux `App` တွင် `input`, `textarea`, `checkbox` (နှင့် `get`, `move`, `size`,
+  `show`, `hide`, `enable`, `disable`) ကို N4-2b အဖြစ် ကျန်သေးသည်; ယခု
+  `E177` ဖြင့် ငြင်းသည်။
+- core X font က 8-bit ဖြစ်သဖြင့် စာသားသည် Latin သာ ပေါ်သည်။ မြန်မာစာ
+  ပြရန် font လမ်းကြောင်းကို N4-5 တွင် လုပ်ရမည်။
+- window တစ်ခုသာ; `DISPLAY` က `:N` (local Unix socket) သာ။
+- N4-3 (choice/listbox/table), N4-4 (dialog), N4-5 (canvas/image/style/events)
+  ကျန်သည်။
+
+---
+
 # Akkhara `v3.1.11` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၀
