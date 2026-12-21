@@ -1708,6 +1708,47 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         }
     }
 
+    // --- Argument-first library or class call:
+    //       `<arg> ကို <lib or class> ၏ <fn>။`
+    //       `<var> အတွက် <arg> ကို <lib or class> ၏ <fn>။`
+    //     The same call as the short member form `<lib or class> ၏ <arg>
+    //     ကို <fn>။`, written with the arguments before the particle. It is
+    //     stored as LibCall / LibCallAssign so classes, script libraries and
+    //     built-in libraries resolve exactly as they do for that spelling. ---
+    if end_present && body.len() >= 5 {
+        let particle = body.len() - 4;
+        if ident_eq(&body[particle + 2].tok, KW_OF)
+            && ident_eq(&body[particle].tok, KW_PARTICLE)
+        {
+            let lib_name = match &body[particle + 1].tok {
+                Tok::Ident(name) => Some(name.clone()),
+                _ => None,
+            };
+            let fn_name = match &body[particle + 3].tok {
+                Tok::Ident(name) if !is_reserved_word(name) => Some(name.clone()),
+                _ => None,
+            };
+            if let (Some(lib), Some(fn_name)) = (lib_name, fn_name) {
+                let (assign_name, arg_tokens) = if particle >= 2
+                    && matches!(body[0].tok, Tok::Ident(_))
+                    && ident_eq(&body[1].tok, KW_FOR)
+                {
+                    let name = match &body[0].tok {
+                        Tok::Ident(s) => s.clone(),
+                        _ => unreachable!(),
+                    };
+                    (Some(name), &body[2..particle])
+                } else {
+                    (None, &body[..particle])
+                };
+                if !arg_tokens.is_empty() {
+                    let args = parse_call_args(arg_tokens, line)?;
+                    return Ok(lib_call_stmt(assign_name, lib, fn_name, args, line));
+                }
+            }
+        }
+    }
+
     // --- Print statement: ... ကို ဖော်ပြပါ။ ---
     if let Some(idx) = find_kw(&body, KW_PRINT).or_else(|| find_kw(&body, KW_PRINT_ALT)) {
         let value = parse_particle_call(&body, idx, KW_PRINT, line)?;
@@ -2377,6 +2418,7 @@ pub(crate) fn try_parse_postfix_guard(body: &[Token], line: usize) -> Result<Opt
             cond: Some(cond),
             negate: false,
             body: vec![guarded],
+            line,
         }],
     }))
 }
@@ -2424,6 +2466,7 @@ pub(crate) fn try_parse_one_line_guard(
             cond: Some(cond),
             negate: which >= 2,
             body: parse_block(&guarded)?,
+            line,
         }],
     }))
 }
@@ -2598,6 +2641,7 @@ pub(crate) fn var_if_statement(chain: &VarIfChain, line: usize) -> Result<Stmt, 
                 value: parse_expr(&branch.value, line)?,
                 line,
             }],
+            line,
         });
     }
     Ok(Stmt::If { branches })

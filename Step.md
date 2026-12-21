@@ -3716,3 +3716,89 @@ N5-1 (runtime imports + URL split), N5-2 (request/response), N5-3
   text GC တွင် `GCFont` ထည့်သည်။
 - ကန့်သတ်ချက်: core X font က 8-bit ဖြစ်၍ Latin စာသားသာ ပေါ်သည်
   (မြန်မာစာ N4-5); window တစ်ခုသာ; `DISPLAY=:N` သာ။
+
+### check — later `(condition) ဖြစ်ရင်` / `(condition) မဖြစ်ရင်` branch ကို else-if အဖြစ် လက်ခံခြင်း (၂၀၂၆ ဒီဇင်ဘာ ၂၁)
+
+**စစ်မည့်အချက်:**
+
+1. ပထမ branch နောက်မှ လာသော `(condition) ဖြစ်ရင်` သို့မဟုတ်
+   `(condition) မဖြစ်ရင်` သည် `အခြား` မလိုဘဲ else-if branch အဖြစ်
+   parse ဖြစ်ပြီး run ရမည်။
+2. `(အသက် >= ၁၈) ဖြစ်ရင် ... (အသက် <= ၀) ဖြစ်ရင် ... မဖြစ်ရင် ...
+   ပြီး။` (အသက် = ၁၉) သည် `လူကြီး` ထုတ်ရမည်။
+3. `(အသက် >= ၁၈) မဖြစ်ရင် ... (အသက် <= ၀) မဖြစ်ရင် ... မဖြစ်ရင် ...
+   ပြီး။` (အသက် = ၁၉) သည် `မှားယွန်းနေပါသည်` ထုတ်ရမည်; နောက်ဆုံး
+   `မဖြစ်ရင်` သည် else ဖြစ်သည်ဟု ဆက်လုပ်ရမည်။
+4. ရှိပြီးသား `အခြား`/`သို့မဟုတ်` chain, conditional-value chain
+   (`var အတွက် ...`), one-line guard, switch arm နှင့် nested block များ
+   မပျက်ရ။
+5. `cargo test --bin akk`, `cargo test --test cli` နှင့်
+   `cargo test --test build` အောင်ရမည်; Windows/Linux နှစ်ခုလုံး။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/frontend/parser/mod.rs`: `normalize_bare_elif` အသစ် — block if-chain
+  တွင် ပထမ branch နောက်မှ လာသော condition terminator ကို တွေ့လျှင် ထို
+  header ရှေ့၌ `အခြား` token ထည့်သည် (split မလုပ်မီ)။ `scan_var_if_chain`,
+  guard, switch, bracket နှင့် nested block များကို ကျော်သည်။
+- `tests/fixtures/age_if_chain.akk` နှင့် `tests/fixtures/age_if_chain_negated.akk`
+  အသစ် + `tests/cli.rs` `CASES` နှစ်ခု; parser unit test နှစ်ခု။
+- `tests/parity/expectations.txt` တွင် fixture နှစ်ခုကို `match` အဖြစ်
+  ထည့်ပြီး `tests/parity/golden/` တွင် `.code`/`.out`/`.err` ဖန်တီးသည်။
+- `README.md`, `KEYWORDS_AND_FUNCTIONS.md`, `CHANGELOG.md` တွင်
+  later branch သည် `အခြား` မလိုဘဲ else-if ဖြစ်ကြောင်း ရေးသည်။
+
+**ရလဒ် (ပြီး; reviewer pass ပြီးနောက် ရိုးရှင်းအောင် ပြန်ပြင်):**
+
+- `normalize_bare_elif` ကို ရိုးရှင်းအောင် ပြန်ရေးသည် — bracket အတွင်းကို
+  ကျော်၍ `block_depth` ကို သီးခြားထိန်းသည်; `last_boundary` နှင့်
+  `at_stmt_start` ကို ဖယ်၍ `header_start` ဖြင့် header အစကို နောက်သို့
+  ရှာသည်; guard stack ကို `Vec<(i32, bool)>` တစ်ခုတည်း လုပ်သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo build --bin akk` (Windows) | အောင် | ၂၀.၇၄ စက္ကန့် |
+| `cargo test --bin akk frontend::parser` (Windows) | **၁၃ အောင်၊ ၀ ကျ** | ရိုးရှင်းပြီးနောက် |
+| `cargo test --bin akk frontend::parser` (WSL Kali) | **၁၃ အောင်၊ ၀ ကျ** | ၃၁.၉၅ စက္ကန့် compile |
+| `cargo test --test cli` (WSL Kali) | **၇ အောင်၊ ၀ ကျ** | ၂.၈၉ စက္ကန့်; `every_fixture_is_covered` ပါ |
+| လက်ဖြင့် `akk` (Windows 3.1.12 build) | အောင် | ex1 → `လူကြီး`; ex2 → `မှားယွန်းနေပါသည်`; နှစ်ခုလုံး exit 0 |
+
+- ယခင် မူလ version အတွက် Windows `cargo test --bin akk` (၂၅၅ အောင်),
+  `--test cli` (၇), `--test build` (၄၂), `--test parity` (၃) အောင်ခဲ့သည်။
+- လမ်းတွင် တွေ့၍ ပြင်: fixture အသစ် ၂ ခုကို parity golden corpus
+  (`tests/parity/golden/`) နှင့် `expectations.txt` တွင် ထည့်သည်။
+
+### check — if-structure validation (`E097`–`E099`, `W009`) နှင့် arguments-first library/class call (၂၀၂၆ ဒီဇင်ဘာ ၂၁)
+
+**စစ်မည့်အချက်:**
+
+1. `ဖြစ်ရင်` ရှေ့တွင် condition မရှိလျှင် `E097`; condition branch မရှိဘဲ
+   `မဖြစ်ရင်` (else) လျှင် `E098`; else နောက်တွင် branch ထပ်လျှင် `E099`
+   ဖြင့် exit 1 ၍ ဘာ output မ ထုတ်ရ။
+2. branch တွင် command မရှိလျှင် `W009` ပြပြီး ပရိုဂရမ် ဆက်လက် run ရ။
+3. ပြဿနာအားလုံးကို လိုင်းအစဉ်အတိုင်း တစ်ကြောင်းလျှင် တစ်ခု တင်ရ;
+   လိုင်းနံပါတ်ကို မြန်မာဂဏန်းဖြင့် ရေးရ။
+4. `<arg> ကို <lib or class> ၏ <fn>။` နှင့်
+   `<var> အတွက် <arg> ကို <lib or class> ၏ <fn>။` တို့သည် class method
+   နှင့် library function များကို ခေါ်နိုင်ရ။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/frontend/parser/mod.rs`: `normalize_bare_elif` (later branch ကို
+  else-if လုပ်သည်) နှင့် `check_if_statements` (E097–E099/W009 စစ်သည်)။
+- `src/frontend/parser/error.rs`: `myanmar_digits` နှင့် `E097`–`E099`,
+  `W009` စာသားများ။
+- `src/frontend/parser/stmt.rs`: arguments-first library/class call parser;
+  `LibCall` / `LibCallAssign` ကို `lib_call_stmt` ဖြင့် ဆောက်သည်။
+- `src/sema/warnings.rs`: empty if branch အတွက် `W009` (branch header လိုင်း)။
+- `src/diagnostics/codes.rs`: registry တွင် `E097`, `E098`, `E099`, `W009`။
+- Test များ: parser unit tests, `sema::warnings` test, codes registry test,
+  CLI `if_structure_problems_report_and_control_execution` နှင့်
+  `argument_first_calls_work_for_functions_classes_and_libraries`။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo test --bin akk frontend::parser` (Windows) | **၁၇ အောင်၊ ၀ ကျ** | |
+| `cargo test --bin akk sema::warnings` (Windows) | **၁ အောင်၊ ၀ ကျ** | |
+| `cargo test --bin akk diagnostics::codes` (Windows) | **၂ အောင်၊ ၀ ကျ** | |
+| `cargo test --test cli` (Windows) | **၉ အောင်၊ ၀ ကျ** | |

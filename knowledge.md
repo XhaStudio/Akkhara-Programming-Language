@@ -9,7 +9,7 @@ left: `akk file.akk` and `akk build` both compile, then run or write the
 executable.
 
 Binary: `akk` (`src/main.rs` → `target/{debug,release}/akk.exe`).
-Version lives in `Cargo.toml` (3.1.12) and is printed by `akk --version`.
+Version lives in `Cargo.toml` (3.1.13) and is printed by `akk --version`.
 `akk file.akk` is `akk run`: it reuses a current executable and compiles a
 stale one. A few test helpers still say "interpret", but they just run
 `akk <source>` (no interpreter code exists).
@@ -71,7 +71,7 @@ Tests:
 | `cargo test --test build` | 42 build tests (~25 s Linux, ~35 s Windows); passes on Windows and WSL Kali |
 | `cargo test --test parity` | 3 compiled-vs-expected checks (~46 s) |
 | `cargo test --test native` | 31 tests, builds and runs native fixtures (measured ~1200 s on this Windows host, ~620 s Linux; App window test skips on Linux) |
-| `cargo test --bin akk` | 253 tests (passes on Windows and WSL Kali), includes analyzer unit tests and `backend::request_url` |
+| `cargo test --bin akk` | 260 tests (passes on Windows and WSL Kali), includes analyzer unit tests and `backend::request_url` |
 | `cargo test --bin akk backend::x86_64::tests` | analyzer unit tests (fast) |
 | `cargo test --test cli` / `--test cli_project` | CLI and project commands |
 | `cargo test --test docs_collections` | runs every `akk`/`akk-build` sample in `docs/COLLECTIONS.md` and compares output (~35–65 s) |
@@ -92,6 +92,30 @@ On this Windows machine the C: drive is small. Keep the Windows build cache on
 `D:/akk-target-win` with `CARGO_TARGET_DIR=D:/akk-target-win`.
 
 ## Conventions and gotchas
+
+- **Myanmar if-chain later branches.** After the first branch of a block
+  if-chain, a bare `(condition) ဖြစ်ရင်` / `(condition) မဖြစ်ရင်` header is an
+  else-if; `အခြား` / `သို့မဟုတ်` is optional. `parser::normalize_bare_elif`
+  inserts `အခြား` before the splitter sees the chain; conditional-value
+  chains, guards, switch arms and nested blocks are skipped.
+- **If-structure checks.** `parser::check_if_statements` runs on the normalised
+  tokens in `parse` and reports all problems in line order: `E097` (`ဖြစ်ရင်`
+  with no condition), `E098` (else with no earlier condition branch), `E099`
+  (another branch after else), and `W009` (branch with no command, emitted by
+  `sema::warnings` from the empty `IfBranch` body). If messages use Myanmar
+  digits (`error::myanmar_digits`) and the `E###: ` shape; errors stop the run,
+  warnings print then the program runs. Tests: parser unit tests, `sema::warnings`,
+  and CLI `if_structure_problems_report_and_control_execution`.
+- **Argument-first calls.** `<arg>[, <arg>] ကို <fn>။` and
+  `<var> အတွက် <arg>[, <arg>] ကို <fn>။` lower to `FuncCall` /
+  `FuncCallAssign`. With `၏` after the particle --
+  `<arg> ကို <lib or class> ၏ <fn>။` and the `<var> အတွက်` form -- they lower
+  to `LibCall` / `LibCallAssign` through `lib_call_stmt` (same path as
+  `<lib or class> ၏ <arg> ကို <fn>။`). Reserved end verbs (`ဖော်ပြပါ`, `ပြပါ`,
+  `မေးပါ`, `ရပ်ပါ`, `ဆက်ပါ`, `လုပ်ပါ`, `လုပ်ရန်`, `ပစ်ပါ`) stay their own
+  statements. Parser tests: `arguments_before_the_particle_call_a_function`,
+  `short_member_calls_parse_arguments_and_assignment`; CLI test:
+  `argument_first_calls_work_for_functions_classes_and_libraries`.
 
 - **Documented samples are tested.** Each ```` ```akk ```` or ```` ```akk-build ````
   fence in `docs/COLLECTIONS.md` needs a `# ရလဒ်:` (stdout) or `# အမှား:`
@@ -117,13 +141,12 @@ On this Windows machine the C: drive is small. Keep the Windows build cache on
   writes its check into `Step.md` **before** the code, then records the
   result. Keep `plan.md`, `plan[NEXT].md`, `Step.md`, `Release.md` §၅ and the
   ADR in sync with the code.
-- **Release state (as of 2026-12-20).** `3.1.12` covers the Linux `App` N4-2
-  work (label/button drawing, click callbacks, `App.set`); `Cargo.toml`,
-  `Cargo.lock`, `Release.md` and `CHANGELOG.md` say so. `3.1.11` is the
-  previous commit `5918be5` (Windows `https`, Linux DNS, Linux `App` N4-1).
-  Before a tag: run Windows `cargo test --bin akk` and WSL
-  `cargo test --test native`; they were not re-run for N4-2 (only Linux
-  `--bin akk`, Windows `cargo build` and `x11check.py` were).
+- **Release state (as of 2026-12-21).** `3.1.13` covers the if-chain and
+  if-structure checks (`E097`–`E099`, `W009`) plus arguments-first calls
+  through a library or class; `Cargo.toml`, `Cargo.lock`, `Release.md` and
+  `CHANGELOG.md` say so. `3.1.12` is the previous commit `cb39e98` (Linux
+  `App` N4-2). Before a tag: run Windows `cargo test --bin akk` and WSL
+  `cargo test --test native`.
 - **`https://` works on Windows only.** Windows sends it through WinHTTP, for
   constant and run-time URLs. Linux links no TLS stack: a constant URL stops at
   build time with `E177` (names TLS), and a run-time URL fails with

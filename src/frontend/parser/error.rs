@@ -80,6 +80,47 @@ pub(crate) fn math_missing_value_err(line: usize, fname: &str) -> String {
     )
 }
 
+/// Write a line number in Myanmar digits (`0`-`9` -> `၀`-`၉`).
+pub(crate) fn myanmar_digits(n: usize) -> String {
+    const DIGITS: [char; 10] = ['၀', '၁', '၂', '၃', '၄', '၅', '၆', '၇', '၈', '၉'];
+    n.to_string()
+        .chars()
+        .map(|c| {
+            c.to_digit(10)
+                .map(|d| DIGITS[d as usize])
+                .unwrap_or(c)
+        })
+        .collect()
+}
+
+pub(crate) fn if_no_condition_short_err(line: usize) -> String {
+    format!(
+        "E097: လိုင်း {} ၌ \"ဖြစ်ရင်\" ရှေ့တွင် condition မရှိပါ။",
+        myanmar_digits(line)
+    )
+}
+
+pub(crate) fn else_without_condition_branch_err(line: usize) -> String {
+    format!(
+        "E098: လိုင်း {} ၌ \"မဖြစ်ရင်\" (else) ရှေ့တွင် condition branch မရှိပါ။",
+        myanmar_digits(line)
+    )
+}
+
+pub(crate) fn branch_after_else_err(line: usize) -> String {
+    format!(
+        "E099: လိုင်း {} ၌ \"မဖြစ်ရင်\" (else) နောက်တွင် branch ထပ်ရှိနေပါသည်။",
+        myanmar_digits(line)
+    )
+}
+
+pub(crate) fn empty_branch_warn(line: usize) -> String {
+    format!(
+        "W009: လိုင်း {} ၏ if statement တွင် လုပ်ဆောင်ရန် command မရှိပါ။",
+        myanmar_digits(line)
+    )
+}
+
 pub(crate) fn if_missing_condition_err(line: usize) -> String {
     format!(
         "E011 လိုင်း {} တွင် \"အကယ်၍\"/\"သို့မဟုတ်\" အတွက် အခြေအနေ (စည်းကမ်းချက်) လိုအပ်ပါသည်။",

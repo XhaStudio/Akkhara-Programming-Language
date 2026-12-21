@@ -1,3 +1,94 @@
+# Akkhara `v3.1.13` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၁
+**အထူးအဆင့် (tag):** `v3.1.13`
+
+ဤဗားရှင်းသည် Myanmar if-chain ၏ နောက်ဆက်တွဲ branch များကို `အခြား` /
+`သို့မဟုတ်` မလိုဘဲ else-if အဖြစ် လက်ခံသည်။ if ဖွဲ့စည်းပုံ မှားများကို
+ပရိုဂရမ် မ run မီ စစ်ပြီး `E097`–`E099` နှင့် `W009` ဖြင့် တင်ပြသည်။
+arguments-first ခေါ်ပုံကို library နှင့် class method များအတွက်ပါ
+တိုးချဲ့ထားသည်။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ                        | ယခင်         | အခု          |
+| --------------------------- | ------------ | ------------ |
+| `Cargo.toml` / `Cargo.lock` | `3.1.12`     | `3.1.13`     |
+| `akk --version`             | `akk 3.1.12` | `akk 3.1.13` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မ ပြောင်းပါ။
+
+## ၂။ Myanmar if-chain
+
+- `parser::normalize_bare_elif` က ပထမ branch နောက်မှ လာသော
+  `(condition) ဖြစ်ရင်` / `(condition) မဖြစ်ရင်` header ကို `အခြား` မလိုဘဲ
+  else-if အဖြစ် parse ဖို့ ပြင်ဆင်သည်; `အခြား` / `သို့မဟုတ်` ရှိသော
+  ပုံစံလည်း ဆက်အလုပ်လုပ်သည်။
+- `မဖြစ်ရင်` တစ်ကြောင်းတည်း (စာကြောင်းတစ်ခုလုံး) သည် else branch ဖြစ်သည်။
+  `ပြီး။` က chain ကို ပိတ်သည်။ conditional-value chain, one-line guard,
+  switch arm, bracket နှင့် nested block များကို မထိပါ။
+- Fixture အသစ်: `tests/fixtures/age_if_chain.akk`,
+  `tests/fixtures/age_if_chain_negated.akk`; parity golden files နှင့်
+  `tests/parity/expectations.txt` ထဲတွင် `match` အဖြစ် ထည့်သည်။
+
+## ၃။ If-structure စစ်ဆေးမှု (`E097`–`E099`, `W009`)
+
+`parser::check_if_statements` က normalized tokens ပေါ်တွင် `parse` မလုပ်မီ
+စစ်သည်။ ပြဿနာအားလုံးကို လိုင်းနံပါတ် အစဉ်အတိုင်း တစ်ကြောင်းလျှင် တစ်ခု
+တင်ပြသည်။ လိုင်းနံပါတ်များကို မြန်မာဂဏန်းဖြင့် ရေးသည်။
+
+| ကုဒ် | အခြေအနေ | လိုင်းနံပါတ် |
+| --- | --- | --- |
+| `E097` | `ဖြစ်ရင်` ရှေ့တွင် condition မရှိပါ | `ဖြစ်ရင်` လိုင်း |
+| `E098` | `မဖြစ်ရင်` (else) ရှေ့တွင် condition branch မရှိပါ | else လိုင်း |
+| `E099` | `မဖြစ်ရင်` (else) နောက်တွင် branch ထပ်ရှိနေပါသည် | else လိုင်း |
+| `W009` | if statement ၏ branch တွင် လုပ်ဆောင်ရန် command မရှိပါ | branch header လိုင်း |
+
+- `E097`–`E099` တွေ့လျှင် ပရိုဂရမ် လုံးဝ မ run ပါ (exit 1)။
+- `W009` ကို `sema::warnings` က `IfBranch.line` မှ ထုတ်သည်; warning ကို
+  ပြပြီး ပရိုဂရမ် ဆက်လက် run သည် (exit 0)။
+- စာသားများကို `src/frontend/parser/error.rs` တွင် `E###: ...` ပုံစံဖြင့်
+  ဆောက်သည်။ `diagnostics::codes` registry တွင် `E097`, `E098`, `E099`,
+  `W009` ထည့်ထားသည်။
+- Test များ: parser unit tests, `sema::warnings` test, codes registry test,
+  CLI `if_structure_problems_report_and_control_execution`။
+
+## ၄။ Arguments-first library/class call
+
+ယခင် arguments-first ခေါ်ပုံ `<arg> ကို <fn>။` နှင့်
+`<var> အတွက် <arg> ကို <fn>။` အပြင် အောက်ပါ နှစ်ခုကို ထည့်သည်:
+
+- `<arg> ကို <lib or class> ၏ <fn>။`
+- `<var> အတွက် <arg> ကို <lib or class> ၏ <fn>။`
+
+၎င်းတို့သည် `<lib or class> ၏ <arg> ကို <fn>။` နှင့် တူသော
+`LibCall` / `LibCallAssign` node များကို `lib_call_stmt` ဖြင့် ဆောက်သည်။
+ထို့ကြောင့် class method, script library နှင့် built-in library များသည်
+ရှိပြီးသား လမ်းကြောင်းအတိုင်း အလုပ်လုပ်သည်။ `ဖော်ပြပါ`၊ `ပြပါ`၊
+`မေးပါ`၊ `ရပ်ပါ`၊ `ဆက်ပါ`၊ `လုပ်ပါ`၊ `လုပ်ရန်`, `ပစ်ပါ` ဖြင့် ဆုံးသော
+စာကြောင်းများသည် မူလ statement များအဖြစ် ဆက်ရှိသည်။
+
+## ၅။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု                        | ရလဒ်              | မှတ်ချက် |
+| --------------------------------- | ------------------ | -------- |
+| `cargo build --bin akk`           | အောင်              | Windows  |
+| `cargo test --bin akk`            | 260 အောင်၊ 0 ကျ  | Windows  |
+| `cargo test --test cli`           | 9 အောင်၊ 0 ကျ    | Windows  |
+| `cargo test --test parity`        | 3 အောင်၊ 0 ကျ    | Windows  |
+| `akk --version`                   | `akk 3.1.13`       | version test |
+
+မ ပြန်စစ်သေးသည့် အရာ: WSL Kali tests နှင့် `cargo test --test native`။
+
+## ၆။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- Linux `App` ၏ N4-2b (`input`, `textarea`, `checkbox`) နှင့် N4-3..N4-5
+  widgets များကို Linux တွင် `E177` ဖြင့် ဆဲ ငြင်းသည်။
+- Linux တွင် `https://` ကို TLS stack မ ချိတ်သဖြင့် `E177`/`E080`/`E081`
+  ဖြင့် ငြင်းသည်။
+
+---
+
 # Akkhara `v3.1.12` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၀

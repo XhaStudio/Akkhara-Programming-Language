@@ -146,6 +146,7 @@ pub(crate) fn parse_eng_if(tokens: &[Token], line: usize) -> Result<Stmt, String
             cond: Some(cond),
             negate: false,
             body: parse_block(body_tokens)?,
+            line: tokens[cursor].line,
         });
         cursor = after;
         if cursor >= tokens.len() {
@@ -169,6 +170,7 @@ pub(crate) fn parse_eng_if(tokens: &[Token], line: usize) -> Result<Stmt, String
             cond: None,
             negate: false,
             body: parse_block(body_tokens)?,
+            line: tokens[cursor].line,
         });
         cursor = after;
         break;
@@ -452,12 +454,14 @@ pub(crate) fn parse_if_statement(inner: &[Token], line: usize) -> Result<Stmt, S
                 break;
             }
             if is_else(&inner[cursor].tok) {
+                let branch_line = inner[cursor].line;
                 cursor += 1;
                 let body_stmts = parse_block(&inner[cursor..])?;
                 branches.push(IfBranch {
                     cond: None,
                     negate: false,
                     body: body_stmts,
+                    line: branch_line,
                 });
                 break;
             } else if is_elif(&inner[cursor].tok) {
@@ -477,6 +481,7 @@ pub(crate) fn parse_if_statement(inner: &[Token], line: usize) -> Result<Stmt, S
         )
         .ok_or_else(|| if_missing_then_err(line))?;
         let term_abs = cursor + term_rel;
+        let branch_line = inner[term_abs].line;
         let negate = which >= 2;
         let cond_tokens = &inner[cursor..term_abs];
         let cond = parse_cond_chain(cond_tokens, line, false)?;
@@ -496,6 +501,7 @@ pub(crate) fn parse_if_statement(inner: &[Token], line: usize) -> Result<Stmt, S
             cond: Some(cond),
             negate,
             body: body_stmts,
+            line: branch_line,
         });
         cursor = body_end;
     }

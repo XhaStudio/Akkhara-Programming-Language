@@ -197,6 +197,11 @@ Restart PowerShell and `akk file.akk` works from anywhere.
   `<fn> ကို လုပ်ရန် <arg>[, <arg>] ဖြင့်။`, or with the verb at the end:
   `<fn> ကို (<arg>[, <arg>]) ဖြင့် လုပ်ပါ။` — the same two spellings work for
   library functions as `<lib> ၏ <fn> ...`
+- Function call, arguments first: `<arg>[, <arg>] ကို <fn>။`, or
+  `<var> အတွက် <arg>[, <arg>] ကို <fn>။` to store the result. The same forms
+  call a class method or library function as
+  `<arg>[, <arg>] ကို <lib or class> ၏ <fn>။` (with `<var> အတွက်` first to
+  store the result).
 - Function definition: `လုပ်ငန်း <name> သည်` ... `ပြီး။` (no parameters),
   `လုပ်ငန်း <name> အတွက် <p1>, <p2> ဖြင့်` ... `ပြီး။`, or a parenthesized header:
   `လုပ်ငန်း <name>() သည်` ... `ပြီး။` / `လုပ်ငန်း <name>(<p1>, <p2>) ဖြင့်` ... `ပြီး။`.
@@ -231,13 +236,19 @@ same block.
 
 - If: `အကယ်၍ (<condition>) ဖြစ်လျှင်` ... `သို့မဟုတ် (<condition>) ဖြစ်လျှင်` ... `မဟုတ်လျှင်` ... `ပြီး။`.
   Leave the leading keyword out and shorten the terminators instead:
-  `(<condition>) ဖြစ်ရင်` ... `အခြား (<condition>) ဖြစ်ရင်` ... `မဟုတ်ရင်` ... `ပြီး။`.
-  `မဖြစ်လျှင်` / `မဖြစ်ရင်` runs the branch when the
-  condition is *not* true.
+  `(<condition>) ဖြစ်ရင်` ... `(<condition>) ဖြစ်ရင်` ... `မဟုတ်ရင်` ... `ပြီး။`.
+  Every condition line after the first is an else-if; `အခြား` / `သို့မဟုတ်`
+  before it is optional. `မဖြစ်လျှင်` / `မဖြစ်ရင်` runs the branch when the
+  condition is *not* true; alone on its own line it is the else branch.
   A one-statement guard needs no `ပြီး။` at all: let the statement follow the
   header's own terminator, on the same line --
   `(age > 18) ဖြစ်ရင်။ "x" ကို ပြပါ။` (`(age > 18) မဖြစ်ရင်။ ...` guards the
   other way round).
+  A structure error stops the program before it runs: `E097` for `ဖြစ်ရင်`
+  with no condition before it, `E098` for `မဖြစ်ရင်` (else) with no earlier
+  condition branch, and `E099` for another branch after else. A branch with
+  no command prints warning `W009` and the program still runs. All problems
+  are reported in line order, with Myanmar-digit line numbers.
 - While: `အခြေအနေ (<condition>) ဖြစ်နေစဉ်` ... `ပြီး။`, or
   `(<condition>) ဖြစ်နေစဥ်` ... `ပြီး။` -- the keyword is optional, and
   `မဖြစ်နေစဉ်` / `မဖြစ်နေစဥ်` loops while the condition is not true.
@@ -259,7 +270,7 @@ Conditions join with `and` / `or`, or with their own Myanmar groups
 ```
 (<cond1>) and (<cond2>) ဖြစ်ရင်
     ...
-အခြား (<cond1>) (သို့) (<cond2>) ဖြစ်ရင်
+(<cond1>) (သို့) (<cond2>) ဖြစ်ရင်
     ...
 မဟုတ်ရင်
     ...
@@ -510,6 +521,8 @@ Import a library, then reach its functions with the `၏` particle.
 - Call (no arguments): `<lib> ၏ <fn> ကို လုပ်ပါ။`
 - Short call (no arguments): `<class/lib> ၏ <fn>။`
 - Short call with arguments: `<class/lib> ၏ <args> ကို <fn>။`
+- Short call, arguments first: `<args> ကို <class/lib> ၏ <fn>။`
+  (store the result with `<var> အတွက် <args> ကို <class/lib> ၏ <fn>။`)
 - Call with arguments in parens: `<lib> ၏ <fn>(<arg>) ကို လုပ်ပါ။`
 - Call with `လုပ်ရန်`/`ဖြင့်`: `<lib> ၏ <fn> ကို လုပ်ရန် <arg> ဖြင့်။`
   (the argument(s) may also be parenthesized: `<lib> ၏ <fn> ကို လုပ်ရန် (<arg>) ဖြင့်။`)

@@ -81,12 +81,19 @@ English-only.
 | `and` / `or`                               | English `and` / `or`               | `if (a > 0 && b > 0)`                      |
 | `throw`                                    | English `throw` (raise)            | `throw <value> as <name>;`                 |
 
+In an if-chain, every condition line after the first is an else-if (`(<cond>) ဖြစ်ရင်`
+/ `(<cond>) မဖြစ်ရင်`), so `အခြား` / `သို့မဟုတ်` before it is optional.
+`မဖြစ်ရင်` alone on its own line is the else branch; `ပြီး။` closes the chain.
+
 ### Arguments-first call
 
 In a call sentence the arguments may come first, then the `ကို` particle,
 then the function name: `<arg1>, <arg2> ကို <fn>။` is the same call as
 `<fn> ကို လုပ်ရန် <arg1>, <arg2> ဖြင့်။` (and eng's `<fn>(<arg1>, <arg2>);`).
-The assigning form puts `<var> အတွက်` in front:
+The assigning form puts `<var> အတွက်` in front. The same two forms call a
+library function or class method when the name after `ကို` is
+`<lib or class> ၏ <fn>`: `<arg> ကို <lib or class> ၏ <fn>။` and
+`<var> အတွက် <arg> ကို <lib or class> ၏ <fn>။`.
 
 ```
 num က [10, 20]။

@@ -602,6 +602,592 @@ pub(crate) fn normalize_bare_else(tokens: &mut [Token]) {
     }
 }
 
+/// A later `(condition) ဖြစ်ရင်` / `(condition) မဖြစ်ရင်` branch after the
+/// first branch of a block if-chain is an else-if even without `အခြား`.
+/// Rewrite each such header to the explicit separator form, so the splitter
+/// and `parse_if_statement` keep one rule for branches:
+///
+/// ```text
+/// (x > 3) ဖြစ်ရင်
+///     "big" ကို ဖော်ပြပါ။
+/// (x > 10) ဖြစ်ရင်
+///     "huge" ကို ဖော်ပြပါ။
+/// မဖြစ်ရင်
+///     "small" ကို ဖော်ပြပါ။
+/// ပြီး။
+/// ```
+///
+/// Conditional-value chains (`var အတွက် ...`), one-line guards, switch arms,
+/// expressions and nested blocks are not block branches of the open chain and
+/// are left alone.
+/// The first token of the header that `term` closes: the token after the
+/// previous statement end or branch header, skipping anything inside brackets.
+fn header_start(tokens: &[Token], term: usize) -> usize {
+    let mut depth = 0i32;
+    for j in (0..term).rev() {
+        let tok = &tokens[j].tok;
+        if is_close(tok) {
+            depth += 1;
+        } else if is_open(tok) {
+            if depth > 0 {
+                depth -= 1;
+            }
+        } else if depth == 0
+            && (matches!(tok, Tok::End | Tok::Semicolon) || is_cond_terminator(tok))
+        {
+            return j + 1;
+        }
+    }
+    0
+}
+
+pub(crate) fn normalize_bare_elif(tokens: &mut Vec<Token>) {
+    let mut inserts: Vec<usize> = Vec::new();
+    let mut block_depth = 0i32;
+    let mut pending_header = 0i32;
+    let mut bracket_depth = 0i32;
+    let mut switch_levels: Vec<i32> = Vec::new();
+    let mut if_levels: Vec<i32> = Vec::new();
+    // Each open one-line guard: its block depth and whether its header `။`
+    // was already seen.
+    let mut guards: Vec<(i32, bool)> = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = tokens[i].tok.clone();
+        if bracket_depth > 0 {
+            if is_open(&tok) {
+                bracket_depth += 1;
+            } else if is_close(&tok) {
+                bracket_depth -= 1;
+            }
+            i += 1;
+            continue;
+        }
+        if is_open(&tok) {
+            bracket_depth += 1;
+            i += 1;
+            continue;
+        }
+        // A conditional-value chain (`<name> အတွက် ...`) is one statement;
+        // step over all of it so its branches are not rewritten.
+        if matches!(tok, Tok::Ident(_))
+            && tokens
+                .get(i + 1)
+                .is_some_and(|next| ident_eq(&next.tok, KW_FOR))
+        {
+            if let Some(chain) = scan_var_if_chain(&tokens[i..]) {
+                i += chain.end + 1;
+                continue;
+            }
+        }
+        let next_is_end = matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::End));
+        if matches!(tok, Tok::End) {
+            if let Some((level, header_closed)) = guards.last().copied() {
+                if block_depth == level {
+                    if header_closed {
+                        guards.pop();
+                        block_depth -= 1;
+                    } else {
+                        guards.last_mut().unwrap().1 = true;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        // A one-line guard `(<cond>) ဖြစ်ရင်။ <statement>။` opens and closes
+        // its own level at the guarded statement's `။`; it is not a chain.
+        if pending_header == 0
+            && (is_then_pos(&tok) || is_then_neg(&tok))
+            && next_is_end
+        {
+            guards.push((block_depth + 1, false));
+            block_depth += 1;
+            i += 1;
+            continue;
+        }
+        // A bare condition header at the open if-chain's own level is a later
+        // branch: insert `အခြား` before its condition tokens.
+        if pending_header == 0
+            && switch_levels.is_empty()
+            && (is_then_pos(&tok) || is_then_neg(&tok))
+            && if_levels.last() == Some(&block_depth)
+        {
+            inserts.push(header_start(tokens, i));
+            i += 1;
+            continue;
+        }
+        if ident_eq(&tok, KW_SWITCH) {
+            block_depth += 1;
+        } else if !switch_levels.is_empty() && is_cond_terminator(&tok) {
+        } else if ident_eq(&tok, KW_LOOP_EACH)
+            || is_func_def_kw(&tok)
+            || ident_eq(&tok, KW_CLASS_DEF)
+            || ident_eq(&tok, KW_TRY)
+        {
+            block_depth += 1;
+        } else if is_cond_opener(&tok) {
+            block_depth += 1;
+            pending_header += 1;
+            if ident_eq(&tok, KW_IF) {
+                if_levels.push(block_depth);
+            }
+        } else if is_cond_terminator(&tok) {
+            if pending_header > 0 {
+                pending_header -= 1;
+            } else {
+                block_depth += 1;
+                if is_then_pos(&tok) || is_then_neg(&tok) {
+                    if_levels.push(block_depth);
+                }
+            }
+        } else if is_branch_separator(&tok) {
+            pending_header += 1;
+        } else if ident_eq(&tok, KW_LOOP_END) {
+            if if_levels.last() == Some(&block_depth) {
+                if_levels.pop();
+            }
+            block_depth -= 1;
+            pending_header = 0;
+            while switch_levels.last().is_some_and(|level| *level > block_depth) {
+                switch_levels.pop();
+            }
+        }
+        if ident_eq(&tok, KW_SWITCH) {
+            switch_levels.push(block_depth);
+        }
+        i += 1;
+    }
+    if inserts.is_empty() {
+        return;
+    }
+    let mut out = Vec::with_capacity(tokens.len() + inserts.len());
+    let mut last = 0usize;
+    for start in inserts {
+        out.extend_from_slice(&tokens[last..start]);
+        out.push(Token {
+            tok: Tok::Ident(KW_ELIF_ALT.to_string()),
+            line: tokens[start].line,
+        });
+        last = start;
+    }
+    out.extend_from_slice(&tokens[last..]);
+    *tokens = out;
+}
+
+/// One problem found in an if-chain by [`check_if_statements`].
+struct IfIssue {
+    line: usize,
+    is_error: bool,
+    text: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PendingKind {
+    If,
+    While,
+    Elif,
+}
+
+struct PendingHeader {
+    kind: PendingKind,
+    cond_from: usize,
+}
+
+#[derive(Clone)]
+struct BranchState {
+    line: usize,
+    in_body: bool,
+    has_command: bool,
+}
+
+struct ChainState {
+    level: i32,
+    seen_cond: bool,
+    else_line: Option<usize>,
+    else_reported: bool,
+    current: BranchState,
+}
+
+/// Mark the branch of the innermost open if-chain as having a command when
+/// this token belongs to its body at the chain's own block level.
+fn mark_branch_command(chains: &mut [ChainState], block_depth: i32) {
+    if let Some(chain) = chains.last_mut() {
+        if chain.level == block_depth && chain.current.in_body {
+            chain.current.has_command = true;
+        }
+    }
+}
+
+fn finalize_branch(issues: &mut Vec<IfIssue>, branch: &BranchState) {
+    if branch.in_body && !branch.has_command && branch.line > 0 {
+        issues.push(IfIssue {
+            line: branch.line,
+            is_error: false,
+            text: empty_branch_warn(branch.line),
+        });
+    }
+}
+
+/// True when the token before a condition terminator includes a condition:
+/// a balanced bracket group or any value token up to the previous statement
+/// end, branch separator, opener or closing word.
+fn has_condition_before(tokens: &[Token], term: usize) -> bool {
+    let mut depth = 0i32;
+    let mut found = false;
+    let mut j = term;
+    while j > 0 {
+        j -= 1;
+        let tok = &tokens[j].tok;
+        if is_close(tok) {
+            depth += 1;
+            found = true;
+        } else if is_open(tok) {
+            found = true;
+            if depth > 0 {
+                depth -= 1;
+            } else {
+                break;
+            }
+        } else if depth > 0 {
+            found = true;
+        } else if matches!(tok, Tok::End | Tok::Semicolon)
+            || is_cond_terminator(tok)
+            || is_branch_separator(tok)
+            || is_cond_opener(tok)
+            || ident_eq(tok, KW_LOOP_END)
+        {
+            break;
+        } else {
+            found = true;
+        }
+    }
+    found
+}
+
+/// Check every block if-chain for the four structural problems:
+/// a `ဖြစ်ရင်` with no condition before it (`E097`), an else with no earlier
+/// condition branch (`E098`), another branch after an else (`E099`), and a
+/// branch with no command (`W009`). Run on the normalised token stream, in
+/// source order, so every problem is reported.
+fn check_if_statements(tokens: &[Token]) -> Vec<IfIssue> {
+    let mut issues: Vec<IfIssue> = Vec::new();
+    let mut chains: Vec<ChainState> = Vec::new();
+    let mut pending: Vec<PendingHeader> = Vec::new();
+    let mut guards: Vec<(i32, bool)> = Vec::new();
+    let mut switch_levels: Vec<i32> = Vec::new();
+    let mut bracket_depth = 0i32;
+    let mut block_depth = 0i32;
+    let mut i = 0usize;
+
+    while i < tokens.len() {
+        let tok = tokens[i].tok.clone();
+        let line = tokens[i].line;
+        if bracket_depth > 0 {
+            if is_open(&tok) {
+                bracket_depth += 1;
+            } else if is_close(&tok) {
+                bracket_depth -= 1;
+            }
+            i += 1;
+            continue;
+        }
+        if is_open(&tok) {
+            mark_branch_command(&mut chains, block_depth);
+            bracket_depth += 1;
+            i += 1;
+            continue;
+        }
+        if matches!(tok, Tok::Ident(_))
+            && tokens
+                .get(i + 1)
+                .is_some_and(|next| ident_eq(&next.tok, KW_FOR))
+        {
+            if let Some(chain) = scan_var_if_chain(&tokens[i..]) {
+                mark_branch_command(&mut chains, block_depth);
+                i += chain.end + 1;
+                continue;
+            }
+        }
+        let next_is_end = matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::End));
+        if matches!(tok, Tok::End) {
+            if let Some((level, header_closed)) = guards.last().copied() {
+                if block_depth == level {
+                    if header_closed {
+                        guards.pop();
+                        block_depth -= 1;
+                    } else {
+                        guards.last_mut().unwrap().1 = true;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        // One-line guard: `(<cond>) ဖြစ်ရင်။ <statement>။`
+        if pending.is_empty()
+            && (is_then_pos(&tok) || is_then_neg(&tok))
+            && next_is_end
+        {
+            if ident_eq(&tok, KW_THEN_POS_ALT) && !has_condition_before(tokens, i) {
+                issues.push(IfIssue {
+                    line,
+                    is_error: true,
+                    text: if_no_condition_short_err(line),
+                });
+            }
+            mark_branch_command(&mut chains, block_depth);
+            guards.push((block_depth + 1, false));
+            block_depth += 1;
+            i += 1;
+            continue;
+        }
+        // Branch separator: `သို့မဟုတ်` / `အခြား` (else-if), else keyword.
+        if is_elif(&tok) || is_else(&tok) {
+            if switch_levels.is_empty() {
+                if chains.last().is_some_and(|c| c.level == block_depth) {
+                    let prev = chains.last().unwrap().current.clone();
+                    finalize_branch(&mut issues, &prev);
+                    let chain = chains.last_mut().unwrap();
+                    if is_elif(&tok) {
+                        if let Some(el) = chain.else_line {
+                            if !chain.else_reported {
+                                issues.push(IfIssue {
+                                    line: el,
+                                    is_error: true,
+                                    text: branch_after_else_err(el),
+                                });
+                                chain.else_reported = true;
+                            }
+                        }
+                        chain.current = BranchState {
+                            line,
+                            in_body: false,
+                            has_command: false,
+                        };
+                        pending.push(PendingHeader {
+                            kind: PendingKind::Elif,
+                            cond_from: i + 1,
+                        });
+                    } else {
+                        if !chain.seen_cond {
+                            issues.push(IfIssue {
+                                line,
+                                is_error: true,
+                                text: else_without_condition_branch_err(line),
+                            });
+                        }
+                        if let Some(el) = chain.else_line {
+                            if !chain.else_reported {
+                                issues.push(IfIssue {
+                                    line: el,
+                                    is_error: true,
+                                    text: branch_after_else_err(el),
+                                });
+                                chain.else_reported = true;
+                            }
+                        } else {
+                            chain.else_line = Some(line);
+                        }
+                        chain.current = BranchState {
+                            line,
+                            in_body: true,
+                            has_command: false,
+                        };
+                    }
+                } else if is_else(&tok) {
+                    issues.push(IfIssue {
+                        line,
+                        is_error: true,
+                        text: else_without_condition_branch_err(line),
+                    });
+                    block_depth += 1;
+                    chains.push(ChainState {
+                        level: block_depth,
+                        seen_cond: false,
+                        else_line: Some(line),
+                        else_reported: true,
+                        current: BranchState {
+                            line,
+                            in_body: true,
+                            has_command: false,
+                        },
+                    });
+                } else {
+                    pending.push(PendingHeader {
+                        kind: PendingKind::Elif,
+                        cond_from: i + 1,
+                    });
+                }
+            }
+            i += 1;
+            continue;
+        }
+        // Condition terminators: then/else-if headers and while headers.
+        if is_cond_terminator(&tok) {
+            if !switch_levels.is_empty() {
+                i += 1;
+                continue;
+            }
+            if is_while_terminator(&tok) {
+                if pending.pop().is_none() {
+                    mark_branch_command(&mut chains, block_depth);
+                    block_depth += 1;
+                }
+                i += 1;
+                continue;
+            }
+            if let Some(p) = pending.pop() {
+                match p.kind {
+                    PendingKind::While => {}
+                    PendingKind::If => {
+                        if ident_eq(&tok, KW_THEN_POS_ALT)
+                            && tokens[p.cond_from..i].is_empty()
+                        {
+                            issues.push(IfIssue {
+                                line,
+                                is_error: true,
+                                text: if_no_condition_short_err(line),
+                            });
+                        }
+                        chains.push(ChainState {
+                            level: block_depth,
+                            seen_cond: true,
+                            else_line: None,
+                            else_reported: false,
+                            current: BranchState {
+                                line,
+                                in_body: true,
+                                has_command: false,
+                            },
+                        });
+                    }
+                    PendingKind::Elif => {
+                        if ident_eq(&tok, KW_THEN_POS_ALT)
+                            && tokens[p.cond_from..i].is_empty()
+                        {
+                            issues.push(IfIssue {
+                                line,
+                                is_error: true,
+                                text: if_no_condition_short_err(line),
+                            });
+                        }
+                        if chains.last().is_some_and(|c| c.level == block_depth) {
+                            let chain = chains.last_mut().unwrap();
+                            chain.seen_cond = true;
+                            chain.current.in_body = true;
+                            chain.current.line = line;
+                        }
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            // Bare condition header (short spelling).
+            if chains.last().is_some_and(|c| c.level == block_depth) {
+                let prev = chains.last().unwrap().current.clone();
+                finalize_branch(&mut issues, &prev);
+                let chain = chains.last_mut().unwrap();
+                if let Some(el) = chain.else_line {
+                    if !chain.else_reported {
+                        issues.push(IfIssue {
+                            line: el,
+                            is_error: true,
+                            text: branch_after_else_err(el),
+                        });
+                        chain.else_reported = true;
+                    }
+                }
+                if ident_eq(&tok, KW_THEN_POS_ALT) && !has_condition_before(tokens, i) {
+                    issues.push(IfIssue {
+                        line,
+                        is_error: true,
+                        text: if_no_condition_short_err(line),
+                    });
+                }
+                chain.seen_cond = true;
+                chain.current = BranchState {
+                    line,
+                    in_body: true,
+                    has_command: false,
+                };
+            } else {
+                if ident_eq(&tok, KW_THEN_POS_ALT) && !has_condition_before(tokens, i) {
+                    issues.push(IfIssue {
+                        line,
+                        is_error: true,
+                        text: if_no_condition_short_err(line),
+                    });
+                }
+                mark_branch_command(&mut chains, block_depth);
+                block_depth += 1;
+                chains.push(ChainState {
+                    level: block_depth,
+                    seen_cond: true,
+                    else_line: None,
+                    else_reported: false,
+                    current: BranchState {
+                        line,
+                        in_body: true,
+                        has_command: false,
+                    },
+                });
+            }
+            i += 1;
+            continue;
+        }
+        if ident_eq(&tok, KW_SWITCH) {
+            mark_branch_command(&mut chains, block_depth);
+            block_depth += 1;
+            switch_levels.push(block_depth);
+            i += 1;
+            continue;
+        }
+        if is_cond_opener(&tok) {
+            mark_branch_command(&mut chains, block_depth);
+            block_depth += 1;
+            let kind = if ident_eq(&tok, KW_IF) {
+                PendingKind::If
+            } else {
+                PendingKind::While
+            };
+            pending.push(PendingHeader {
+                kind,
+                cond_from: i + 1,
+            });
+            i += 1;
+            continue;
+        }
+        if ident_eq(&tok, KW_LOOP_EACH)
+            || is_func_def_kw(&tok)
+            || ident_eq(&tok, KW_CLASS_DEF)
+            || ident_eq(&tok, KW_TRY)
+        {
+            mark_branch_command(&mut chains, block_depth);
+            block_depth += 1;
+            i += 1;
+            continue;
+        }
+        if ident_eq(&tok, KW_LOOP_END) {
+            if chains.last().is_some_and(|c| c.level == block_depth) {
+                let chain = chains.pop().unwrap();
+                finalize_branch(&mut issues, &chain.current);
+            }
+            block_depth -= 1;
+            pending.clear();
+            while switch_levels.last().is_some_and(|l| *l > block_depth) {
+                switch_levels.pop();
+            }
+            i += 1;
+            continue;
+        }
+        mark_branch_command(&mut chains, block_depth);
+        i += 1;
+    }
+    issues.sort_by_key(|issue| issue.line);
+    issues
+}
+
 /// Every opening bracket must close with its own kind. Checked before any
 /// statement rule sees the tokens, so `(}`, `[)`, `{]` and the like are always
 /// reported as `E004` with the line of the closing bracket, whatever construct
@@ -635,7 +1221,16 @@ pub fn parse(tokens: &[Token]) -> Result<Vec<Stmt>, String> {
     let mut stmts = Vec::new();
     let mut tokens = tokens.to_vec();
     normalize_bare_else(&mut tokens);
+    normalize_bare_elif(&mut tokens);
     let tokens = &tokens[..];
+    let issues = check_if_statements(tokens);
+    if issues.iter().any(|issue| issue.is_error) {
+        return Err(issues
+            .into_iter()
+            .map(|issue| issue.text)
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
     for (stmt_tokens, line) in split_statements(tokens) {
         stmts.push(parse_stmt(&stmt_tokens, line)?);
     }
@@ -667,6 +1262,10 @@ mod tests {
             ("main ၏ obj ၏ field ကို print။", 1, false),
             ("result အတွက် lib ၏ 1 ကို work။", 1, true),
             ("result အတွက် lib ၏ now။", 0, true),
+            ("\"Xhazlan\" ကို main ၏ print။", 1, false),
+            ("result အတွက် 2, 3 ကို main ၏ add။", 2, true),
+            ("obj ၏ field ကို lib ၏ show။", 1, false),
+            ("result အတွက် (1, 2) ကို lib ၏ work။", 2, true),
         ] {
             let stmts = parse(&crate::frontend::lexer::lex(source).unwrap())
                 .unwrap_or_else(|error| panic!("{source}: {error}"));
@@ -688,6 +1287,10 @@ mod tests {
             "main ၏ 1,,2 ကို print။",
             "main ၏ 1 ကို။",
             "main ၏ 1 ကို print extra။",
+            "\"x\" ကို main ၏ print",
+            "\"x\" ကို main ၏။",
+            "\"x\" ကို main ၏ print extra။",
+            "result အတွက် ကို main ၏ print။",
         ] {
             assert!(
                 parse(&crate::frontend::lexer::lex(source).unwrap()).is_err(),
@@ -766,6 +1369,58 @@ mod tests {
         assert_eq!(branches.len(), 3);
         assert!(branches[1].cond.is_some() && branches[1].negate);
         assert!(branches[2].cond.is_none());
+    }
+
+    /// A later `(condition) ဖြစ်ရင်` / `(condition) မဖြစ်ရင်` branch after the
+    /// first branch is an else-if even without `အခြား`.
+    #[test]
+    fn a_later_condition_header_is_an_else_if_without_the_separator() {
+        let src = "x သည် 19 ဖြစ်၏။\n\
+                   (x >= 18) ဖြစ်ရင်\n\
+                       \"adult\" ကို ဖော်ပြပါ။\n\
+                   (x <= 0) ဖြစ်ရင်\n\
+                       \"wrong\" ကို ဖော်ပြပါ။\n\
+                   မဖြစ်ရင်\n\
+                       \"young\" ကို ဖော်ပြပါ။\n\
+                   ပြီး။\n";
+        let stmts =
+            parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("the chain parses");
+        let Some(Stmt::If { branches }) = stmts.last() else {
+            panic!("last statement should be the if chain: {:?}", stmts.last());
+        };
+        assert_eq!(branches.len(), 3, "positive, else-if and else");
+        assert!(branches[0].cond.is_some() && !branches[0].negate);
+        assert!(
+            branches[1].cond.is_some() && !branches[1].negate,
+            "the bare later condition is an else-if"
+        );
+        assert!(branches[2].cond.is_none(), "the bare မဖြစ်ရင် line is the else");
+    }
+
+    /// The same rule keeps a negated later header (`မဖြစ်ရင်`) negated, and a
+    /// bare `မဖြစ်ရင်` line after it still means else.
+    #[test]
+    fn a_negated_later_condition_header_is_an_else_if_not() {
+        let src = "x သည် 19 ဖြစ်၏။\n\
+                   (x >= 18) မဖြစ်ရင်\n\
+                       \"adult\" ကို ဖော်ပြပါ။\n\
+                   (x <= 0) မဖြစ်ရင်\n\
+                       \"wrong\" ကို ဖော်ပြပါ။\n\
+                   မဖြစ်ရင်\n\
+                       \"young\" ကို ဖော်ပြပါ။\n\
+                   ပြီး။\n";
+        let stmts =
+            parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("the chain parses");
+        let Some(Stmt::If { branches }) = stmts.last() else {
+            panic!("last statement should be the if chain: {:?}", stmts.last());
+        };
+        assert_eq!(branches.len(), 3);
+        assert!(branches[0].cond.is_some() && branches[0].negate);
+        assert!(
+            branches[1].cond.is_some() && branches[1].negate,
+            "the later မဖြစ်ရင် header keeps its negation"
+        );
+        assert!(branches[2].cond.is_none(), "the bare မဖြစ်ရင် line is the else");
     }
 
     /// `<name> အတွက် (<cond>) ဖြစ်ရင် <value>။ ...` -- a conditional value in a
@@ -879,6 +1534,56 @@ mod tests {
         assert!(matches!(stmts[0], Stmt::Print { .. }));
         assert!(matches!(stmts[1], Stmt::Print { .. }));
         assert!(matches!(stmts[2], Stmt::InputNoAssign { .. }));
+    }
+
+    /// A bare `ဖြစ်ရင်` with no condition before it is E097, with the line in
+    /// Myanmar digits counted from line 1 including blank lines.
+    #[test]
+    fn a_short_if_header_without_a_condition_reports_e097() {
+        let src = "\"start\" ကို ပြပါ။\n\nဖြစ်ရင်\n\"x\" ကို ပြပါ။\nပြီး။\n";
+        let err = parse(&crate::frontend::lexer::lex(src).expect("lexes")).unwrap_err();
+        assert_eq!(
+            err,
+            "E097: လိုင်း ၃ ၌ \"ဖြစ်ရင်\" ရှေ့တွင် condition မရှိပါ။"
+        );
+    }
+
+    /// An else with no earlier condition branch is E098 and points at the
+    /// else line.
+    #[test]
+    fn an_else_without_a_condition_branch_reports_e098() {
+        let src = "\"start\" ကို ပြပါ။\n\nမဖြစ်ရင်\n\"x\" ကို ပြပါ။\nပြီး။\n";
+        let err = parse(&crate::frontend::lexer::lex(src).expect("lexes")).unwrap_err();
+        assert_eq!(
+            err,
+            "E098: လိုင်း ၃ ၌ \"မဖြစ်ရင်\" (else) ရှေ့တွင် condition branch မရှိပါ။"
+        );
+    }
+
+    /// Another branch after the else is E099 and points at the else line, not
+    /// the later branch's line.
+    #[test]
+    fn a_branch_after_else_reports_e099_on_the_else_line() {
+        let src = "(၁ > ၀) ဖြစ်ရင်\n\"a\" ကို ပြပါ။\n\nမဖြစ်ရင်\n\"b\" ကို ပြပါ။\n(၁ > ၂) ဖြစ်ရင်\n\"c\" ကို ပြပါ။\nပြီး။\n";
+        let err = parse(&crate::frontend::lexer::lex(src).expect("lexes")).unwrap_err();
+        assert_eq!(
+            err,
+            "E099: လိုင်း ၄ ၌ \"မဖြစ်ရင်\" (else) နောက်တွင် branch ထပ်ရှိနေပါသည်။"
+        );
+    }
+
+    /// All problems are reported, one per line, in line-number order: an
+    /// error and an empty-branch warning on the same line, then a later error.
+    #[test]
+    fn if_structure_problems_are_all_reported_in_line_order() {
+        let src = "ဖြစ်ရင်\nပြီး။\n\nမဖြစ်ရင်\n\"x\" ကို ပြပါ။\nပြီး။\n";
+        let err = parse(&crate::frontend::lexer::lex(src).expect("lexes")).unwrap_err();
+        assert_eq!(
+            err,
+            "E097: လိုင်း ၁ ၌ \"ဖြစ်ရင်\" ရှေ့တွင် condition မရှိပါ။\n\
+             W009: လိုင်း ၁ ၏ if statement တွင် လုပ်ဆောင်ရန် command မရှိပါ။\n\
+             E098: လိုင်း ၄ ၌ \"မဖြစ်ရင်\" (else) ရှေ့တွင် condition branch မရှိပါ။"
+        );
     }
 
 }

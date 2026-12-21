@@ -49,6 +49,22 @@ const CASES: &[Case] = &[
         stderr_code: None,
         stdin: &[],
     },
+    // A later condition header is an else-if without `အခြား`; a bare
+    // `မဖြစ်ရင်` line stays the else branch.
+    Case {
+        name: "age_if_chain",
+        exit: 0,
+        stdout: &["လူကြီး"],
+        stderr_code: None,
+        stdin: &[],
+    },
+    Case {
+        name: "age_if_chain_negated",
+        exit: 0,
+        stdout: &["မှားယွန်းနေပါသည်"],
+        stderr_code: None,
+        stdin: &[],
+    },
     // `+` joins two strings, at compile time and from run-time bindings.
     Case {
         name: "native_concat",
@@ -819,6 +835,61 @@ Tools ၏ "script arg" ကို echo။
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The arguments-first spellings work for a plain function, a class method
+/// and a script-library function, with and without `<var> အတွက်`.
+#[test]
+fn argument_first_calls_work_for_functions_classes_and_libraries() {
+    let dir = std::env::temp_dir().join(format!("akk-arg-first-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.akk"),
+        r#"
+Tools ကို သုံးပါ။
+
+အလုပ် show(value) သည်
+    value ကို ပြပါ။
+ပြီး။
+
+အလုပ် twice(x) သည်
+    x * 2
+ပြီး။
+
+ပုံသေ main သည်
+    အလုပ် print(name) သည်
+        name ကို ပြပါ။
+    ပြီး။
+    အလုပ် add(a, b) သည်
+        a + b
+    ပြီး။
+ပြီး။
+
+"top" ကို show။
+"Xhazlan" ကို main ၏ print။
+v အတွက် 7 ကို twice။
+v ကို ပြပါ။
+total အတွက် 2, 3 ကို main ၏ add။
+total ကို ပြပါ။
+libval အတွက် "script arg" ကို Tools ၏ echo။
+libval ကို ပြပါ။
+"discard" ကို Tools ၏ echo။
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Tools.akk"),
+        r#"
+အလုပ် echo(value) သည်
+    value + ""
+ပြီး။
+"#,
+    )
+    .unwrap();
+    let output = run(&[dir.join("main.akk").as_os_str()]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "top\nXhazlan\n14\n5\nscript arg\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn self_field_short_assignments_preserve_each_object() {
     let output = run_fixture("self_field_short", &[]);
@@ -840,6 +911,53 @@ fn self_field_short_assignments_preserve_each_object() {
 // VM byte for byte. `raise_catch` and `raise_uncaught` are outside the native
 // slice and refused (`E177`), so there is no second engine to compare against;
 // the golden corpus in `tests/parity/` is what checks their behavior now.
+
+/// If-structure problems run end to end: E097/E098/E099 stop the program
+/// before any output, and W009 prints and the program still runs.
+#[test]
+fn if_structure_problems_report_and_control_execution() {
+    let dir = std::env::temp_dir().join(format!("akk-if-structure-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cases: [(&str, &str, i32, &str, &str); 4] = [
+        (
+            "e097",
+            "ဖြစ်ရင်\n\"must not run\" ကို ပြပါ။\nပြီး။\n",
+            1,
+            "",
+            "E097: လိုင်း ၁ ၌ \"ဖြစ်ရင်\" ရှေ့တွင် condition မရှိပါ။",
+        ),
+        (
+            "e098",
+            "မဖြစ်ရင်\n\"must not run\" ကို ပြပါ။\nပြီး။\n",
+            1,
+            "",
+            "E098: လိုင်း ၁ ၌ \"မဖြစ်ရင်\" (else) ရှေ့တွင် condition branch မရှိပါ။",
+        ),
+        (
+            "e099",
+            "(၁ > ၀) ဖြစ်ရင်\n\"a\" ကို ပြပါ။\nမဖြစ်ရင်\n\"b\" ကို ပြပါ။\n(၁ > ၂) ဖြစ်ရင်\n\"c\" ကို ပြပါ။\nပြီး။\n",
+            1,
+            "",
+            "E099: လိုင်း ၃ ၌ \"မဖြစ်ရင်\" (else) နောက်တွင် branch ထပ်ရှိနေပါသည်။",
+        ),
+        (
+            "w009",
+            "(၁ > ၀) ဖြစ်ရင်\nပြီး။\n\"done\" ကို ပြပါ။\n",
+            0,
+            "done\n",
+            "W009: လိုင်း ၁ ၏ if statement တွင် လုပ်ဆောင်ရန် command မရှိပါ။",
+        ),
+    ];
+    for (name, source, exit, stdout, stderr) in cases {
+        let file = dir.join(format!("{name}.akk"));
+        std::fs::write(&file, source).unwrap();
+        let output = run(&[file.as_os_str()]);
+        assert_eq!(output.status.code(), Some(exit), "{name} stderr: {}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), stdout, "{name} stdout");
+        assert_eq!(text(&output.stderr).trim(), stderr, "{name} stderr");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 /// Every `.akk` file under `tests/fixtures/` should be registered above, so a
 /// new fixture can't be added without also saying what it should do.

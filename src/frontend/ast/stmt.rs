@@ -325,6 +325,9 @@ pub struct IfBranch {
     /// ("ဖြစ်လျှင်": run when TRUE).
     pub negate: bool,
     pub body: Vec<Stmt>,
+    /// The line of this branch's header (its condition terminator or its else
+    /// keyword), used by the empty-branch warning.
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]

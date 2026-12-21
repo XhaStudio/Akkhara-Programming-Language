@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.1.13
+
+### Added
+
+- Arguments-first calls through a library or class:
+  `<arg> ကို <lib or class> ၏ <fn>။` and
+  `<var> အတွက် <arg> ကို <lib or class> ၏ <fn>။`. They lower to
+  `LibCall` / `LibCallAssign`, the same nodes as
+  `<lib or class> ၏ <arg> ကို <fn>။`.
+- If-structure diagnostics: `E097` (`ဖြစ်ရင်` with no condition before it),
+  `E098` (else with no earlier condition branch), and `E099` (another branch
+  after else). All problems are reported one per line in line order, with line
+  numbers in Myanmar digits; errors stop the program before it runs.
+- `W009`: warning for an if branch with no command, reported on the branch's
+  header line. The program still runs after the warning prints.
+
+### Changed
+
+- Myanmar if-chains: a later `(condition) ဖြစ်ရင်` or `(condition) မဖြစ်ရင်`
+  branch after the first branch is an else-if without `အခြား`. A bare
+  `မဖြစ်ရင်` line stays the else branch, and the explicit `အခြား` /
+  `သို့မဟုတ်` spelling still works.
+- `akk --version` reports `3.1.13`.
+
 ## 3.1.12
 
 ### Added

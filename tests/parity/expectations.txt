@@ -23,6 +23,8 @@
 # Destructuring is compiled too, so destructure_forms.akk matches (its names
 # take a list's and a tuple's items, including through a function parameter).
 hello	match
+age_if_chain	match
+age_if_chain_negated	match
 eng_control	match
 eng_declare	match
 native_while	match

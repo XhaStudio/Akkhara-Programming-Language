@@ -14,6 +14,7 @@
 //! | `W005` | a function the program never calls | unused function |
 //! | `W006` | a bare value whose result is thrown away | statement with no effect |
 //! | `W007` | a comparison used as a statement | unused comparison |
+//! | `W009` | an if branch with no command | empty branch |
 //!
 //! The analysis is deliberately conservative -- anything that *might* be a use
 //! counts as one -- so a warning means the file really never uses the thing.
@@ -29,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::frontend::parser::{CondChain, Expr, ForSource, IfBranch, Stmt};
+use crate::frontend::parser::{empty_branch_warn, CondChain, Expr, ForSource, IfBranch, Stmt};
 
 /// A script or package library an import resolves to: the file to name in a
 /// warning, and its source text.
@@ -315,7 +316,13 @@ impl Collector {
                 self.block(body);
             }
             Stmt::If { branches } => {
-                for IfBranch { cond, body, .. } in branches {
+                for IfBranch {
+                    cond, body, line, ..
+                } in branches
+                {
+                    if body.is_empty() && *line > 0 {
+                        self.warn(*line, 9, empty_branch_warn(*line));
+                    }
                     if let Some(cond) = cond {
                         self.cond(cond);
                     }
@@ -912,3 +919,26 @@ fn w006(line: usize) -> String {
 fn w007(line: usize) -> String {
     format!("W007 လိုင်း {} ၏ နှိုင်းယှဉ်ချက် ရလဒ်ကို အသုံးမပြုထားပါ။", line)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An if branch with no command is W009 on that branch's header line, in
+    /// Myanmar digits; an empty else branch is reported on the else line too.
+    #[test]
+    fn an_empty_if_branch_is_w009_on_the_branch_line() {
+        let src = "(၁ > ၀) ဖြစ်ရင်\nမဖြစ်ရင်\nပြီး။\n";
+        let tokens = crate::frontend::lexer::lex(src).expect("lexes");
+        let stmts = crate::frontend::parser::parse(&tokens).expect("parses");
+        let warnings = check_program(&stmts, &|_| None);
+        assert_eq!(
+            warnings,
+            vec![
+                "W009: လိုင်း ၁ ၏ if statement တွင် လုပ်ဆောင်ရန် command မရှိပါ။".to_string(),
+                "W009: လိုင်း ၂ ၏ if statement တွင် လုပ်ဆောင်ရန် command မရှိပါ။".to_string(),
+            ]
+        );
+    }
+}
+
