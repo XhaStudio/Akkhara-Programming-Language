@@ -236,7 +236,7 @@ impl Collector {
 
     fn stmt_inner(&mut self, s: &Stmt, tail_is_value: bool) {
         match s {
-            Stmt::VarDecl { name, value, line } => {
+            Stmt::VarDecl { name, value, line, .. } => {
                 self.write(name, *line);
                 self.expr(value);
             }
@@ -339,6 +339,7 @@ impl Collector {
                 defaults,
                 body,
                 line,
+                ..
             } => {
                 self.funcs.push((name.clone(), *line));
                 for p in params {

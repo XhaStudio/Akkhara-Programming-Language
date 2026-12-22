@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.1.14
+
+### Added
+
+- TS-1 type model and annotations: `Type` is now a recursive model with
+  primitive, collection (`List<T>`, `Tuple<...>`, `Set<T>`, `Dict<K,V>`,
+  `Table`), function, `Option<T>`, `Result<T,E>`, `Dynamic` and `Named` types,
+  readable and writable in Myanmar and `eng` spellings. Optional annotations
+  parse on variables, function parameters and returns, class constructor
+  parameters and lambdas (`src/frontend/parser/ty.rs`). Other annotations are
+  recorded for now; TS-2 will check them. Untyped programs and the existing
+  `E101`/`E103` rules do not change.
+- `tests/fixtures/type_annotations.akk` and its CLI case.
+- Backend pipeline B-2..B-9: `TargetTriple`; expanded `Backend` trait
+  (`name`, `triple`, `image`, `executable`) with `backends()`/`host()`;
+  `Pass` trait pipeline (`LowerStrings` -> `Analyze` -> `Optimize`); x86-64
+  split into `inst.rs`, `sel.rs`, `regalloc.rs` and `encode.rs`;
+  `ObjectWriter` trait with `writer(target)`; `Linker` trait with
+  `linker(target)`; registered `aarch64` target skeleton that refuses every
+  program with `E177`.
+- `Backend.md` (backend and interop plan), `type_plan.md` (TS-1 done).
+
+### Changed
+
+- `akk --version` reports `3.1.14`.
+
 ## 3.1.13
 
 ### Added

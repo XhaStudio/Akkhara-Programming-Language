@@ -6,6 +6,7 @@
 //!
 //! Layout: `[ELF header 64][program header 56][text][pad][data]`.
 
+use super::ObjectWriter;
 use crate::backend::x86_64::Image;
 
 /// Where the image is mapped. Fixed, so absolute addresses baked into the code
@@ -14,7 +15,16 @@ pub(crate) const BASE: u64 = 0x40_0000;
 
 const HEADER: usize = 64 + 56;
 
-pub(crate) fn write(image: &mut Image) -> Vec<u8> {
+/// The ELF64 writer.
+pub(crate) struct Elf;
+
+impl ObjectWriter for Elf {
+    fn write(&self, image: &mut Image) -> Result<Vec<u8>, String> {
+        Ok(build(image))
+    }
+}
+
+fn build(image: &mut Image) -> Vec<u8> {
     let text_start = HEADER;
     let mut data_start = text_start + image.text.len();
     while data_start % 8 != 0 {
@@ -78,7 +88,7 @@ mod tests {
     #[test]
     fn the_header_is_a_static_x86_64_executable() {
         let mut image = image_for("\"hi\" ကို ဖော်ပြပါ။");
-        let file = write(&mut image);
+        let file = Elf.write(&mut image).expect("elf");
         assert_eq!(&file[0..4], b"\x7FELF");
         assert_eq!(file[4], 2, "64-bit");
         assert_eq!(u16::from_le_bytes([file[16], file[17]]), 2, "ET_EXEC");
@@ -88,7 +98,7 @@ mod tests {
     #[test]
     fn the_entry_point_is_inside_the_text() {
         let mut image = image_for("1 ကို ဖော်ပြပါ။");
-        let file = write(&mut image);
+        let file = Elf.write(&mut image).expect("elf");
         let entry = u64::from_le_bytes(file[24..32].try_into().expect("entry"));
         assert_eq!(entry, BASE + HEADER as u64);
     }

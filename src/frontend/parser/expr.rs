@@ -452,9 +452,11 @@ pub(crate) fn try_parse_arrow_lambda(
     }
     let (value, next) = parse_expr_at(tokens, body_start, line)?;
     let defaults = vec![None; params.len()];
+    let param_types = vec![None; params.len()];
     Ok(Some((
         Expr::Lambda {
             params,
+            param_types,
             defaults,
             body: vec![Stmt::ExprStmt { value, line }],
             line,
@@ -828,8 +830,9 @@ pub(crate) fn parse_primary_at(
                 // the parameter list can only be a lambda value here.
                 if s == ENG_FN && next < tokens.len() && matches!(tokens[next].tok, Tok::LParen) {
                     let close = find_close(tokens, next, tokens[next].line)?;
-                    let (params, defaults) = parse_eng_fn_sig(&tokens[next + 1..close], line)
-                        .map_err(|_| lambda_bad_form_err(line))?;
+                    let (params, param_types, defaults) =
+                        parse_eng_fn_sig(&tokens[next + 1..close], line)
+                            .map_err(|_| lambda_bad_form_err(line))?;
                     let brace = close + 1;
                     if !matches!(tokens.get(brace).map(|t| &t.tok), Some(Tok::LBrace)) {
                         return Err(lambda_bad_form_err(line));
@@ -840,6 +843,7 @@ pub(crate) fn parse_primary_at(
                     return Ok((
                         Expr::Lambda {
                             params,
+                            param_types,
                             defaults,
                             body,
                             line: tokens[pos].line,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::Type;
 
 /// The library names in the tokens before the `ကို` of an import sentence,
 /// e.g. `["ကျပန်း"]` for `ကျပန်း အဖြစ် r`. Used only to fill in
@@ -234,22 +235,13 @@ pub(crate) fn parse_eng_decl(body: &[Token], line: usize) -> Result<Stmt, String
     if !matches!(rest[1].tok, Tok::Colon) {
         return Err(eng_bad_form_err(line));
     }
-    if rest.len() < 4 || !matches!(rest[2].tok, Tok::Ident(_)) {
-        return Err(eng_bad_form_err(line));
-    }
-    let type_name = match &rest[2].tok {
-        Tok::Ident(s) => s.clone(),
-        _ => unreachable!(),
-    };
-    if !is_eng_type(&type_name) {
-        return Err(eng_bad_type_err(line, &type_name));
-    }
+    let (ty, after_type) = parse_type_at(rest, 2, line)?;
 
     // = <value>
-    if !matches!(rest[3].tok, Tok::Assign) {
+    if !matches!(rest.get(after_type).map(|t| &t.tok), Some(Tok::Assign)) {
         return Err(eng_bad_form_err(line));
     }
-    let value_tokens = &rest[4..];
+    let value_tokens = &rest[after_type + 1..];
     if value_tokens.is_empty() {
         return Err(eng_missing_value_err(line));
     }
@@ -260,7 +252,7 @@ pub(crate) fn parse_eng_decl(body: &[Token], line: usize) -> Result<Stmt, String
         let prompt = parse_eng_call_arg(&value_tokens[1..], ENG_INPUT, line)?;
         return Ok(Stmt::EngInputAssign {
             name,
-            type_name,
+            ty,
             prompt,
             line,
         });
@@ -270,7 +262,7 @@ pub(crate) fn parse_eng_decl(body: &[Token], line: usize) -> Result<Stmt, String
 
     Ok(Stmt::EngDecl {
         name: Sym::new(name),
-        type_name,
+        ty,
         value,
         is_const,
         line,
@@ -701,16 +693,11 @@ pub(crate) fn try_parse_eng_loop_assign(
         Tok::Ident(s) => s.clone(),
         _ => unreachable!(),
     };
-    let (type_name, eq_idx) = match &rest[1].tok {
-        Tok::Colon => match rest.get(2).map(|t| &t.tok) {
-            Some(Tok::Ident(t)) => {
-                if !is_eng_type(t) {
-                    return Err(eng_bad_type_err(line, t));
-                }
-                (Some(t.clone()), 3usize)
-            }
-            _ => return Ok(None),
-        },
+    let (ty, eq_idx) = match &rest[1].tok {
+        Tok::Colon => {
+            let (parsed, next) = parse_type_at(rest, 2, line)?;
+            (Some(parsed), next)
+        }
         // `<name> = loop { ... }`: the '=' is at index 1, so the value starts
         // at index 2.
         Tok::Assign => (None, 1usize),
@@ -725,7 +712,7 @@ pub(crate) fn try_parse_eng_loop_assign(
     }
     Ok(Some(Stmt::EngLoopAssign {
         name,
-        type_name,
+        ty,
         is_const,
         body: parse_eng_loop_block(value_tokens, line)?,
         line,
@@ -1985,8 +1972,8 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             Expr::ListLit(_) | Expr::TupleLit(_) => "destructure".to_string(),
             _ => return Err(generic_syntax_err(line)),
         };
-        let value_tokens = &body[assign_idx + 1..is_idx];
-        if value_tokens.is_empty() {
+        let raw_value_tokens = &body[assign_idx + 1..is_idx];
+        if raw_value_tokens.is_empty() {
             return Err(format!(
                 "E001 လိုင်းနံပါတ် {} တွင် '{}' သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
                 line, label
@@ -1998,9 +1985,39 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         if is_idx + 1 != body.len() {
             return Err(generic_syntax_err(line));
         }
+        // Optional type annotation before the value:
+        //   `xs သည် list<int> [1, 2] ဖြစ်၏။`
+        // Only a built-in type name followed by a value token is read this
+        // way, so an ordinary `<name> သည် <value> ဖြစ်၏။` is unchanged.
+        let mut annotation = None;
+        let mut value_tokens = raw_value_tokens;
+        if matches!(target, Expr::Ident(_)) {
+            if let Ok((ty, next)) = parse_type_at(raw_value_tokens, 0, line) {
+                let followed_by_value = raw_value_tokens.get(next).is_some_and(|t| {
+                    !matches!(
+                        t.tok,
+                        Tok::LParen
+                            | Tok::Op(_)
+                            | Tok::Cmp(_)
+                            | Tok::Dot
+                            | Tok::Colon
+                            | Tok::Comma
+                    )
+                });
+                if followed_by_value && next < raw_value_tokens.len() {
+                    annotation = Some(ty);
+                    value_tokens = &raw_value_tokens[next..];
+                }
+            }
+        }
         let value = parse_expr(value_tokens, line)?;
         return Ok(match target {
-            Expr::Ident(name) => Stmt::VarDecl { name, value, line },
+            Expr::Ident(name) => Stmt::VarDecl {
+                name,
+                annotation,
+                value,
+                line,
+            },
             // Myanmar destructuring: `[a, b] သည် [1, 2] ဖြစ်၏။` -- one name
             // per item, in order, the same statement as `[a, b] = [1, 2];`.
             Expr::ListLit(items) | Expr::TupleLit(items) => {
@@ -2097,6 +2114,10 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         let value = parse_expr(&body[3..], line)?;
         return Ok(Stmt::VarDecl {
             name: Sym::new(name),
+            annotation: Some(Type::Dict(
+                Box::new(Type::Dynamic),
+                Box::new(Type::Dynamic),
+            )),
             value,
             line,
         });
@@ -2115,6 +2136,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         let value = parse_expr(&body[2..], line)?;
         return Ok(Stmt::VarDecl {
             name: Sym::new(name),
+            annotation: None,
             value,
             line,
         });
@@ -2638,6 +2660,7 @@ pub(crate) fn var_if_statement(chain: &VarIfChain, line: usize) -> Result<Stmt, 
             negate: branch.negate,
             body: vec![Stmt::VarDecl {
                 name: Sym::new(chain.name.clone()),
+                annotation: None,
                 value: parse_expr(&branch.value, line)?,
                 line,
             }],

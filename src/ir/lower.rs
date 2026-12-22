@@ -49,6 +49,7 @@ pub(crate) fn hir_with_units(main: &[Stmt], units: &[(&str, &[Stmt])]) -> HirPro
         params: Vec::new(),
         body,
         line: 0,
+        return_type: None,
         captures: Vec::new(),
         constructor: false,
     };
@@ -688,14 +689,19 @@ impl Lower {
     /// definition has no run-time effect where it is written.
     fn stmt(&mut self, stmt: &Stmt, out: &mut Vec<HirStmt>) {
         match stmt {
-            Stmt::VarDecl { name, value, line } => {
-                let var = self.declare(name, SymbolKind::Var, *line, None);
+            Stmt::VarDecl {
+                name,
+                annotation,
+                value,
+                line,
+            } => {
+                let var = self.declare(name, SymbolKind::Var, *line, annotation.clone());
                 self.note_class(var, value);
                 let value = self.expr(value);
                 self.note_fn(var, &value);
                 out.push(HirStmt::Store {
                     var,
-                    ty: None,
+                    ty: annotation.clone(),
                     op: None,
                     value,
                     line: *line,
@@ -703,7 +709,7 @@ impl Lower {
             }
             Stmt::EngDecl {
                 name,
-                type_name,
+                ty,
                 value,
                 line,
                 is_const,
@@ -717,8 +723,7 @@ impl Lower {
                     });
                     return;
                 }
-                let ty = Type::named(type_name);
-                let var = self.declare(name, SymbolKind::Var, *line, ty);
+                let var = self.declare(name, SymbolKind::Var, *line, Some(ty.clone()));
                 self.note_class(var, value);
                 let lowered = self.expr(value);
                 self.note_fn(var, &lowered);
@@ -729,20 +734,22 @@ impl Lower {
                 }
                 out.push(HirStmt::Store {
                     var,
-                    ty,
+                    ty: Some(ty.clone()),
                     op: None,
                     value: lowered,
                     line: *line,
                 });
-                // The declaration's type rule is checked where the program
-                // runs: the value is stored first, then the check raises the
-                // interpreter's `E103` when its kind does not match.
-                out.push(HirStmt::DeclCheck {
-                    var,
-                    name: name.to_string(),
-                    type_name: type_name.clone(),
-                    line: *line,
-                });
+                // The four original runtime-checked types keep their E103
+                // rule. Other annotations are recorded for the type checker
+                // (TS-2) and do not change a run in TS-1.
+                if matches!(ty, Type::Int | Type::Float | Type::Str | Type::Bool) {
+                    out.push(HirStmt::DeclCheck {
+                        var,
+                        name: name.to_string(),
+                        type_name: ty.name_en(),
+                        line: *line,
+                    });
+                }
             }
             Stmt::Print { value, line } | Stmt::EngPrint { value, line } => {
                 out.push(HirStmt::Print {
@@ -772,15 +779,14 @@ impl Lower {
             }
             Stmt::EngInputAssign {
                 name,
-                type_name,
+                ty,
                 prompt,
                 line,
             } => {
-                let ty = Type::named(type_name);
-                let var = self.declare(name, SymbolKind::Var, *line, ty);
+                let var = self.declare(name, SymbolKind::Var, *line, Some(ty.clone()));
                 out.push(HirStmt::Store {
                     var,
-                    ty,
+                    ty: Some(ty.clone()),
                     op: None,
                     value: call("input", vec![self.expr(prompt)]),
                     line: *line,
@@ -969,11 +975,21 @@ impl Lower {
             Stmt::FuncDef {
                 name,
                 params,
+                param_types,
+                return_type,
                 defaults,
                 body,
                 line,
             } => {
-                self.function(name, params, defaults, body, *line);
+                self.function(
+                    name,
+                    params,
+                    param_types,
+                    defaults,
+                    body,
+                    return_type.clone(),
+                    *line,
+                );
             }
             Stmt::FuncCall { name, args, line } | Stmt::EngExprCall { name, args, line } => {
                 out.push(HirStmt::Eval {
@@ -1321,26 +1337,27 @@ impl Lower {
             // that value in the binding and leaves the loop.
             Stmt::EngLoopAssign {
                 name,
-                type_name,
+                ty,
                 body,
                 line,
                 ..
             } => {
-                let ty = type_name.as_deref().and_then(Type::named);
-                let var = match type_name {
-                    Some(_) => self.declare(name, SymbolKind::Var, *line, ty),
+                let var = match ty {
+                    Some(annotation) => {
+                        self.declare(name, SymbolKind::Var, *line, Some(annotation.clone()))
+                    }
                     None => self.resolver.declare_or_resolve(name, *line),
                 };
-                if type_name.is_some() {
-                    let default = match ty {
-                        Some(Type::Float) => HirExpr::Float(0.0),
-                        Some(Type::Str) => HirExpr::Str(String::new()),
-                        Some(Type::Bool) => HirExpr::Bool(false),
+                if let Some(annotation) = ty {
+                    let default = match annotation {
+                        Type::Float => HirExpr::Float(0.0),
+                        Type::Str => HirExpr::Str(String::new()),
+                        Type::Bool => HirExpr::Bool(false),
                         _ => HirExpr::Int(0),
                     };
                     out.push(HirStmt::Store {
                         var,
-                        ty,
+                        ty: Some(annotation.clone()),
                         op: None,
                         value: default,
                         line: *line,
@@ -1463,10 +1480,19 @@ impl Lower {
             Expr::NewObj(name, args, _) => self.call_expr(name, args),
             Expr::Lambda {
                 params,
+                param_types,
                 defaults,
                 body,
                 line,
-            } => HirExpr::Lambda(self.function("<lambda>", params, defaults, body, *line)),
+            } => HirExpr::Lambda(self.function(
+                "<lambda>",
+                params,
+                param_types,
+                defaults,
+                body,
+                None,
+                *line,
+            )),
             Expr::LibCall(lib, func, args, line) => self.member_call(lib, func, args, *line),
             Expr::LibFnRef(lib, func, _) => HirExpr::LibFnRef {
                 lib: lib.clone(),
@@ -1732,6 +1758,8 @@ impl Lower {
         let key = (class.to_string(), func.to_string());
         let Some(Stmt::FuncDef {
             params,
+            param_types,
+            return_type,
             defaults,
             body,
             line,
@@ -1742,7 +1770,15 @@ impl Lower {
         };
         if self.compiled_methods.insert(key) {
             let outer = self.class_self.take();
-            self.function(&format!("{class}.{func}"), &params, &defaults, &body, line);
+            self.function(
+                &format!("{class}.{func}"),
+                &params,
+                &param_types,
+                &defaults,
+                &body,
+                return_type,
+                line,
+            );
             self.class_self = outer;
         }
         true
@@ -1783,11 +1819,21 @@ impl Lower {
 
     fn ensure_class(&mut self, name: &str) {
         if let Some(Stmt::ClassDef {
-            params, body, line, ..
+            params,
+            param_types,
+            body,
+            line,
+            ..
         }) = self.classes.get(name).cloned()
         {
             if self.compiled_classes.insert(name.to_string()) {
-                self.class_def(name, params.as_deref(), &body, line);
+                self.class_def(
+                    name,
+                    params.as_deref(),
+                    param_types.as_deref(),
+                    &body,
+                    line,
+                );
             }
         }
     }
@@ -1798,8 +1844,10 @@ impl Lower {
         &mut self,
         name: &str,
         params: &[String],
+        param_types: &[Option<Type>],
         defaults: &[Option<Expr>],
         body: &[Stmt],
+        return_type: Option<Type>,
         line: usize,
     ) -> usize {
         self.resolver.enter(params, line);
@@ -1831,10 +1879,12 @@ impl Lower {
             .iter()
             .zip(params.iter())
             .zip(defaults)
-            .map(|((var, name), default)| HirParam {
+            .enumerate()
+            .map(|(position, ((var, name), default))| HirParam {
                 var: *var,
                 name: name.clone(),
                 default,
+                ty: param_types.get(position).cloned().flatten(),
             })
             .collect();
         self.functions.push(HirFn {
@@ -1842,6 +1892,7 @@ impl Lower {
             params,
             body,
             line,
+            return_type,
             captures: frame.captures,
             constructor: false,
         });
@@ -1854,14 +1905,30 @@ impl Lower {
     /// interpreter. The first method remains the constructor, and a header
     /// parameter list wins over its own. Methods also compile under qualified
     /// names for calls through the class name; these have no implicit `self`.
-    fn class_def(&mut self, name: &str, header: Option<&[String]>, body: &[Stmt], line: usize) {
-        let (method_params, method_body) = match body.first() {
-            Some(Stmt::FuncDef { params, body, .. }) => (params.clone(), body.clone()),
-            _ => (Vec::new(), Vec::new()),
+    fn class_def(
+        &mut self,
+        name: &str,
+        header: Option<&[String]>,
+        header_types: Option<&[Option<Type>]>,
+        body: &[Stmt],
+        line: usize,
+    ) {
+        let (method_params, method_types, method_body) = match body.first() {
+            Some(Stmt::FuncDef {
+                params,
+                param_types,
+                body,
+                ..
+            }) => (params.clone(), param_types.clone(), body.clone()),
+            _ => (Vec::new(), Vec::new(), Vec::new()),
         };
         let params: Vec<String> = match header {
             Some(header) => header.to_vec(),
             None => method_params,
+        };
+        let param_types: Vec<Option<Type>> = match header_types {
+            Some(types) => types.to_vec(),
+            None => method_types,
         };
         self.resolver.enter(&params, line);
         let self_var = self.declare(SELF_NAME, SymbolKind::Var, line, None);
@@ -1883,10 +1950,12 @@ impl Lower {
             .params
             .iter()
             .zip(params.iter())
-            .map(|(var, name)| HirParam {
+            .enumerate()
+            .map(|(position, (var, name))| HirParam {
                 var: *var,
                 name: name.clone(),
                 default: None,
+                ty: param_types.get(position).cloned().flatten(),
             })
             .collect();
         self.functions.push(HirFn {
@@ -1894,6 +1963,7 @@ impl Lower {
             params,
             body: stmts,
             line,
+            return_type: None,
             captures: frame.captures,
             constructor: true,
         });
@@ -2055,6 +2125,7 @@ pub(crate) fn mir(program: &HirProgram) -> Result<MirProgram, String> {
                 line: function.line,
             }],
             line: function.line,
+            return_type: None,
             captures: function.captures.clone(),
             constructor: false,
         };
@@ -3339,7 +3410,7 @@ fn operand(
             builder.emit(MirInst::IsType {
                 dest,
                 value,
-                ty: *ty,
+                ty: ty.clone(),
             });
             Operand::Temp(dest)
         }

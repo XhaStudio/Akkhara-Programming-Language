@@ -1,11 +1,15 @@
 //! AST: statements, conditions and loop sources.
 
 use super::*;
+use crate::types::Type;
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
     VarDecl {
         name: Sym,
+        /// The optional type annotation on a Myanmar declaration, e.g.
+        /// `x သည် list<int> [1, 2] ဖြစ်၏။`.
+        annotation: Option<Type>,
         value: Expr,
         line: usize,
     },
@@ -67,6 +71,11 @@ pub enum Stmt {
     FuncDef {
         name: String,
         params: Vec<String>,
+        /// Optional type annotations parallel to `params`; `None` for a
+        /// parameter written without one.
+        param_types: Vec<Option<Type>>,
+        /// Optional return type (`fn f(x :int) -> int`).
+        return_type: Option<Type>,
         /// One entry per parameter: `Some(expr)` for a parameter that has a
         /// default (`fn greet(name, punct = "!")`), `None` otherwise. Default
         /// parameters come last, so a call may leave them off from the right.
@@ -131,6 +140,8 @@ pub enum Stmt {
         /// older parenthesis-less header, where the constructor is the
         /// first method and its own parameters supply the constructor's.
         params: Option<Vec<String>>,
+        /// Optional type annotations parallel to `params`.
+        param_types: Option<Vec<Option<Type>>>,
         body: Vec<Stmt>,
         line: usize,
     },
@@ -194,7 +205,7 @@ pub enum Stmt {
     /// declared type and refuses reassignment of `pin` values.
     EngDecl {
         name: Sym,
-        type_name: String,
+        ty: Type,
         value: Expr,
         is_const: bool,
         line: usize,
@@ -215,7 +226,7 @@ pub enum Stmt {
     /// -- shows the prompt, reads a line, coerces it to the declared type.
     EngInputAssign {
         name: String,
-        type_name: String,
+        ty: Type,
         prompt: Expr,
         line: usize,
     },
@@ -301,7 +312,7 @@ pub enum Stmt {
     EngLoopAssign {
         name: String,
         /// None for the assignment spelling (the name must already exist).
-        type_name: Option<String>,
+        ty: Option<Type>,
         is_const: bool,
         body: Vec<Stmt>,
         line: usize,

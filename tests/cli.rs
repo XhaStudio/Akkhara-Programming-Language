@@ -142,6 +142,13 @@ const CASES: &[Case] = &[
         stdin: &[],
     },
     Case {
+        name: "type_annotations",
+        exit: 0,
+        stdout: &["[1, 2, 3]", "10", "[4, 5]", "7", "5", "8", "3"],
+        stderr_code: None,
+        stdin: &[],
+    },
+    Case {
         name: "eng_catch",
         exit: 0,
         stdout: &[

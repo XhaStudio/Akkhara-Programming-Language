@@ -6,53 +6,120 @@
 //! that is not declared below simply does not exist, which keeps the encoder
 //! honest about the subset it claims.
 
-/// Registers, in x86 encoding order.
-pub(crate) const RAX: u8 = 0;
-pub(crate) const RCX: u8 = 1;
-pub(crate) const RDX: u8 = 2;
-pub(crate) const RBP: u8 = 5;
-pub(crate) const RSI: u8 = 6;
-pub(crate) const RDI: u8 = 7;
-pub(crate) const R8: u8 = 8;
-pub(crate) const R9: u8 = 9;
-pub(crate) const R10: u8 = 10;
-pub(crate) const R11: u8 = 11;
+pub(crate) use super::inst::*;
 
-/// SSE registers, in x86 encoding order. The native slice uses two: the
-/// accumulator and the second operand of a float operation.
-pub(crate) const XMM0: u8 = 0;
-pub(crate) const XMM1: u8 = 1;
-pub(crate) const XMM2: u8 = 2;
+/// Encode a selected instruction stream into machine bytes.
+///
+/// This is the only place that writes instruction bytes. Labels are resolved
+/// here, after every instruction's length is known. The result is the bytes
+/// plus the positions of data-address immediates the image writer patches.
+pub(crate) fn encode(insts: Vec<Inst>) -> Result<(Vec<u8>, Vec<(usize, u32)>), String> {
+    let mut enc = Encoder::new();
+    for inst in insts {
+        match inst {
+            Inst::MovImm64 { reg, value } => enc.mov_imm64(reg, value),
+            Inst::MovImm32 { reg, value } => enc.mov_imm32(reg, value),
+            Inst::MovImm32Zero { reg, value } => enc.mov_imm32_zero(reg, value),
+            Inst::MovRr { dst, src } => enc.mov_rr(dst, src),
+            Inst::Load { dst, disp } => enc.load(dst, disp),
+            Inst::Store { disp, src } => enc.store(disp, src),
+            Inst::LoadRsp { dst, disp } => enc.load_rsp(dst, disp),
+            Inst::StoreRsp { disp, src } => enc.store_rsp(disp, src),
+            Inst::RepMovsb => enc.rep_movsb(),
+            Inst::RepStosb => enc.rep_stosb(),
+            Inst::LeaDisp8 { dst, base, disp } => enc.lea_disp8(dst, base, disp),
+            Inst::LoadPtr { dst, src } => enc.load_ptr(dst, src),
+            Inst::StorePtr { ptr, src } => enc.store_ptr(ptr, src),
+            Inst::LoadU32 { dst, base } => enc.load_u32(dst, base),
+            Inst::LoadU16 { dst, base } => enc.load_u16(dst, base),
+            Inst::LoadPtrDisp32 { dst, base, disp } => enc.load_ptr_disp32(dst, base, disp),
+            Inst::StorePtrDisp32 { base, disp, src } => enc.store_ptr_disp32(base, disp, src),
+            Inst::CmpImm32 { dst, value } => enc.cmp_imm32(dst, value),
+            Inst::StoreByte { ptr, src } => enc.store_byte(ptr, src),
+            Inst::StoreByteImm { ptr, value } => enc.store_byte_imm(ptr, value),
+            Inst::AddRr { dst, src } => enc.add_rr(dst, src),
+            Inst::SubRr { dst, src } => enc.sub_rr(dst, src),
+            Inst::ImulRr { dst, src } => enc.imul_rr(dst, src),
+            Inst::AddImm8 { dst, value } => enc.add_imm8(dst, value),
+            Inst::SubImm8 { dst, value } => enc.sub_imm8(dst, value),
+            Inst::OrRr { dst, src } => enc.or_rr(dst, src),
+            Inst::LoadByteIndex { dst, base, index } => enc.load_byte_index(dst, base, index),
+            Inst::StoreByteIndex { base, index, src } => enc.store_byte_index(base, index, src),
+            Inst::AndRr { dst, src } => enc.and_rr(dst, src),
+            Inst::CmpRr { lhs, rhs } => enc.cmp_rr(lhs, rhs),
+            Inst::TestRr { lhs, rhs } => enc.test_rr(lhs, rhs),
+            Inst::XorRr { lhs, rhs } => enc.xor_rr(lhs, rhs),
+            Inst::Neg { reg } => enc.neg(reg),
+            Inst::Cqo => enc.cqo(),
+            Inst::Idiv { reg } => enc.idiv(reg),
+            Inst::Div { reg } => enc.div(reg),
+            Inst::Setcc { cc } => enc.setcc(cc),
+            Inst::LeaDisp32 { dst, base, disp } => enc.lea_disp32(dst, base, disp),
+            Inst::AddImm32 { dst, value } => enc.add_imm32(dst, value),
+            Inst::AndImm32 { dst, value } => enc.and_imm32(dst, value),
+            Inst::SubImm32 { dst, value } => enc.sub_imm32(dst, value),
+            Inst::CmpImm8 { dst, value } => enc.cmp_imm8(dst, value),
+            Inst::Inc { dst } => enc.inc(dst),
+            Inst::ShlImm { dst, value } => enc.shl_imm(dst, value),
+            Inst::ShrImm { dst, value } => enc.shr_imm(dst, value),
+            Inst::ShlCl { dst } => enc.shl_cl(dst),
+            Inst::ShrCl { dst } => enc.shr_cl(dst),
+            Inst::MovqXmmGpr { xmm, reg } => enc.movq_xmm_gpr(xmm, reg),
+            Inst::MovqGprXmm { reg, xmm } => enc.movq_gpr_xmm(reg, xmm),
+            Inst::Addsd { dst, src } => enc.addsd(dst, src),
+            Inst::Subsd { dst, src } => enc.subsd(dst, src),
+            Inst::Mulsd { dst, src } => enc.mulsd(dst, src),
+            Inst::Divsd { dst, src } => enc.divsd(dst, src),
+            Inst::Sqrtsd { dst, src } => enc.sqrtsd(dst, src),
+            Inst::Xorpd { dst, src } => enc.xorpd(dst, src),
+            Inst::Ucomisd { lhs, rhs } => enc.ucomisd(lhs, rhs),
+            Inst::FldRsp { disp } => enc.fld_rsp(disp),
+            Inst::FstpRsp { disp } => enc.fstp_rsp(disp),
+            Inst::FstpSt0 => enc.fstp_st0(),
+            Inst::Fprem => enc.fprem(),
+            Inst::FnstswAx => enc.fnstsw_ax(),
+            Inst::TestAhImm8 { value } => enc.test_ah_imm8(value),
+            Inst::Cvtsi2sd { xmm, reg } => enc.cvtsi2sd(xmm, reg),
+            Inst::Cvttsd2si { reg, xmm } => enc.cvttsd2si(reg, xmm),
+            Inst::Push { reg } => enc.push(reg),
+            Inst::Pop { reg } => enc.pop(reg),
+            Inst::MovRbpRsp => enc.mov_rbp_rsp(),
+            Inst::Leave => enc.leave(),
+            Inst::Ret => enc.ret(),
+            Inst::SubRsp { amount } => enc.sub_rsp(amount),
+            Inst::AddRsp { amount } => enc.add_rsp(amount),
+            Inst::CallRax => enc.call_rax(),
+            Inst::Rdtsc => enc.rdtsc(),
+            Inst::Syscall => enc.syscall(),
+            Inst::Dec { reg } => enc.dec(reg),
+            Inst::StoreZeroRsp { disp } => enc.store_zero_rsp(disp),
+            Inst::Ud2 => enc.ud2(),
+            Inst::Label { name } => enc.label(&name),
+            Inst::Jmp { name } => enc.jmp(&name),
+            Inst::Jcc { cc, name } => enc.jcc(cc, &name),
+            Inst::Call { name } => enc.call(&name),
+            Inst::LeaLabel { reg, name } => enc.lea_label(reg, &name),
+            Inst::CallReg { reg } => enc.call_reg(reg),
+            Inst::MovDataAddress { reg, offset } => enc.mov_data_address(reg, offset),
+        }
+    }
+    enc.finish()
+}
 
-// Condition codes for `setcc` / `jcc`.
-pub(crate) const CC_E: u8 = 0x4;
-pub(crate) const CC_NE: u8 = 0x5;
-pub(crate) const CC_L: u8 = 0xC;
-pub(crate) const CC_GE: u8 = 0xD;
-pub(crate) const CC_LE: u8 = 0xE;
-pub(crate) const CC_G: u8 = 0xF;
-pub(crate) const CC_NS: u8 = 0x9;
-pub(crate) const CC_B: u8 = 0x2;
-pub(crate) const CC_BE: u8 = 0x6;
-pub(crate) const CC_A: u8 = 0x7;
-pub(crate) const CC_AE: u8 = 0x3;
-/// Parity: set when the comparison was unordered (a NaN was involved).
-pub(crate) const CC_P: u8 = 0xA;
-
-/// A code buffer with labels, so a call to a routine emitted later can be
+/// A byte buffer with labels, so a call to a routine encoded later can be
 /// patched once every byte exists.
-pub(crate) struct Code {
+struct Encoder {
     bytes: Vec<u8>,
     labels: Vec<(String, usize)>,
-    /// `(position of the rel32, label, is a conditional jump's cc or None)`
+    /// Positions of `rel32` branch displacements and their labels.
     branches: Vec<(usize, String)>,
     /// Positions of `mov reg, imm64` immediates whose value is a data address.
     fixups: Vec<(usize, u32)>,
 }
 
-impl Code {
-    pub(crate) fn new() -> Code {
-        Code {
+impl Encoder {
+    fn new() -> Encoder {
+        Encoder {
             bytes: Vec::new(),
             labels: Vec::new(),
             branches: Vec::new(),

@@ -21,11 +21,11 @@ stale one. A few test helpers still say "interpret", but they just run
 | `src/frontend/` | lexer and parser (Myanmar and `eng` spellings) |
 | `src/scope/`, `src/types/`, `src/sema/` | name resolution and captures, the type lattice, warnings |
 | `src/ir/` | `hir.rs`, `mir.rs`, `lower.rs` (front-end AST → HIR → MIR), `dump.rs` |
-| `src/opt/` | `const_fold.rs`, `dce.rs` and other MIR passes |
+| `src/opt/` | `mod.rs` (`Pass` trait), `const_fold.rs`, `dce.rs` and other MIR passes |
 | `src/cli/` | `run`, `build`, `new`, `install`, progress and prompt output |
 | `src/diagnostics/` | `codes.rs` (`E0xx`), `render.rs` (the printed error) |
-| `src/backend/x86_64/` | `mod.rs` = analyzer (`analyze`, `Kind`, `Shape`, refusals), `gen.rs` = code generation, `encode.rs` |
-| `src/backend/` | routes, request URL checks, other backend shared parts |
+| `src/backend/x86_64/` | `mod.rs` = analyzer (`analyze`, `Kind`, `Shape`, refusals); `inst.rs` = `Inst`/`Code`; `sel.rs` = `compile` selection; `gen.rs` = per-instruction lowering (`Gen`); `regalloc.rs` = `RegAlloc`, `ARGS`, result register; `encode.rs` = the only byte writer |
+| `src/backend/` | `mod.rs` = `Backend` trait, `backends()`/`host()`, pass pipeline; `aarch64/` = registered skeleton (`analyze`/`sel`/`encode` stubs, refuses every program with E177); `object/` = `ObjectWriter` trait + `Elf`/`Pe`; `link/` = `Linker` trait + `LinuxLinker`/`WindowsLinker`; `routes`, `request_url`, `app` |
 | `src/runtime/` | runtime routines emitted into the image (`value.rs` tags, `dynamic.rs`, `strconv.rs`, `collections.rs`, Unicode tables) |
 | `src/value/` | the value model: `binary_op`, conversions, the canonical `E0xx` sentences |
 | `src/stdlib/` | `request`, `ကျပန်း`, `အချိန်`, `json`, `file`, `server`, `App` |
@@ -36,6 +36,7 @@ stale one. A few test helpers still say "interpret", but they just run
 | `tests/` | `build.rs`, `cli.rs`, `cli_project.rs`, `docs_collections.rs`, the tests `parity/main.rs` and `native/main.rs`, fixtures in `fixtures/` and `native/fixtures/`, plus Python drivers in `app/`, `request/`, `server/` |
 
 Language reference: `README.md`. Keyword list: `KEYWORDS_AND_FUNCTIONS.md`.
+Release notes: `Release.md`; version history: `CHANGELOG.md`.
 
 ## Commands
 
@@ -69,11 +70,11 @@ Tests:
 | Command | What it covers |
 |---|---|
 | `cargo test --test build` | 42 build tests (~25 s Linux, ~35 s Windows); passes on Windows and WSL Kali |
-| `cargo test --test parity` | 3 compiled-vs-expected checks (~46 s) |
+| `cargo test --test parity` | 3 compiled-vs-expected checks (~75 s Windows) |
 | `cargo test --test native` | 31 tests, builds and runs native fixtures (measured ~1200 s on this Windows host, ~620 s Linux; App window test skips on Linux) |
-| `cargo test --bin akk` | 260 tests (passes on Windows and WSL Kali), includes analyzer unit tests and `backend::request_url` |
+| `cargo test --bin akk` | 279 tests (passes on Windows and WSL Kali), includes analyzer unit tests, `backend::tests`, `object::tests`, `link::tests`, and `backend::request_url` |
 | `cargo test --bin akk backend::x86_64::tests` | analyzer unit tests (fast) |
-| `cargo test --test cli` / `--test cli_project` | CLI and project commands |
+| `cargo test --test cli` / `--test cli_project` | CLI and project commands (9 tests in `cli`) |
 | `cargo test --test docs_collections` | runs every `akk`/`akk-build` sample in `docs/COLLECTIONS.md` and compares output (~35–65 s) |
 | `python tests/app/appcheck.py` | Windows desktop only: App windows, widgets, dialogs, events (~30 s; needs `target/debug/akk.exe`) |
 | `python tests/app/x11check.py [check]` | Linux driver (ctypes `libX11` under `Xvfb`, `DISPLAY=:99`); `window_close` and `app_click` pass (N4-1/N4-2), other checks print `skip` until their step lands |
@@ -141,11 +142,29 @@ On this Windows machine the C: drive is small. Keep the Windows build cache on
   writes its check into `Step.md` **before** the code, then records the
   result. Keep `plan.md`, `plan[NEXT].md`, `Step.md`, `Release.md` §၅ and the
   ADR in sync with the code.
-- **Release state (as of 2026-12-21).** `3.1.13` covers the if-chain and
-  if-structure checks (`E097`–`E099`, `W009`) plus arguments-first calls
-  through a library or class; `Cargo.toml`, `Cargo.lock`, `Release.md` and
-  `CHANGELOG.md` say so. `3.1.12` is the previous commit `cb39e98` (Linux
-  `App` N4-2). Before a tag: run Windows `cargo test --bin akk` and WSL
+- **Type and backend plans.** `type_plan.md` has TS-1 done (recursive `Type`
+  model, generic/optional annotations); TS-2+ type checker is open. Untyped
+  programs and existing `E101`/`E103` behavior must not break.
+  `Backend.md` plans the LLVM-like pipeline (B-1..B-11) and interoperability
+  with other languages (CP-1..CP-6, 24 ordered steps). B-1..B-9 are done;
+  B-10 (cross-compilation `--target`) is next. No CP step is started.
+  Pipeline now: `TargetTriple` (`src/runtime/mod.rs`); `Backend` trait
+  (`name`, `triple`, `image`, `executable`); `passes(optimize)` runs
+  `LowerStrings` -> `Analyze` -> `Optimize` (skipped with `--no-opt`);
+  x86-64 has separate `inst.rs`/`sel.rs`/`regalloc.rs`/`encode.rs` (fixed
+  registers, so `RegAlloc::run` is an identity pass); object output goes
+  through `ObjectWriter` + `writer(target)`; disk output goes through
+  `Linker` + `linker(target)`; `backends()` also lists the `aarch64` skeleton
+  (`aarch64-unknown-linux-gnu`, refuses every program with `E177`). Runtime
+  test helpers use the same factories.
+  It keeps the custom backend: MIR, raw encoder, direct PE/ELF writers, no
+  external assembler or linker. Interop (FFI, exports, embedding) is not
+  available yet; backend refactor alone does not add it. The old
+  `Call_plan.md` was merged into `Backend.md` and deleted.
+- **Release state (as of 2026-12-22).** `3.1.14` covers TS-1 (type model
+  and annotations) and backend pipeline B-1..B-9; `Cargo.toml`, `Cargo.lock`,
+  `Release.md` and `CHANGELOG.md` say so. Previous release is `3.1.13`
+  (if-chain and if-structure checks, arguments-first calls). Before a tag: run Windows `cargo test --bin akk` and WSL
   `cargo test --test native`.
 - **`https://` works on Windows only.** Windows sends it through WinHTTP, for
   constant and run-time URLs. Linux links no TLS stack: a constant URL stops at

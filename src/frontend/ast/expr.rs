@@ -1,6 +1,7 @@
 //! AST: expressions.
 
 use super::*;
+use crate::types::Type;
 
 #[derive(Debug, Clone)]
 pub enum Expr {
@@ -61,6 +62,8 @@ pub enum Expr {
     /// expression in the block is its value.
     Lambda {
         params: Vec<String>,
+        /// Optional type annotations parallel to `params`.
+        param_types: Vec<Option<Type>>,
         /// Defaults, parallel to `params` -- see `Stmt::FuncDef::defaults`.
         defaults: Vec<Option<Expr>>,
         body: Vec<Stmt>,

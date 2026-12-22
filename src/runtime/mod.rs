@@ -43,6 +43,8 @@ pub(crate) mod time;
 pub(crate) mod value;
 pub(crate) mod winhttp;
 
+use std::fmt;
+
 use crate::backend::x86_64::{Code, Data, Import};
 
 /// The platform a native executable is being written for.
@@ -62,6 +64,46 @@ impl Target {
         } else {
             None
         }
+    }
+
+    /// The target triple this target selects code generation and object format.
+    pub(crate) fn triple(self) -> TargetTriple {
+        match self {
+            Target::LinuxX86_64 => TargetTriple {
+                arch: "x86_64",
+                vendor: "unknown",
+                os: "linux",
+                abi: "gnu",
+            },
+            Target::WindowsX86_64 => TargetTriple {
+                arch: "x86_64",
+                vendor: "pc",
+                os: "windows",
+                abi: "msvc",
+            },
+        }
+    }
+}
+
+/// A target triple, written `arch-vendor-os-abi`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TargetTriple {
+    pub arch: &'static str,
+    pub vendor: &'static str,
+    pub os: &'static str,
+    pub abi: &'static str,
+}
+
+impl TargetTriple {
+    /// The triple of the machine this compiler is running on, if supported.
+    pub(crate) fn host() -> Option<TargetTriple> {
+        Target::host().map(Target::triple)
+    }
+}
+
+impl fmt::Display for TargetTriple {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-{}-{}-{}", self.arch, self.vendor, self.os, self.abi)
     }
 }
 
@@ -166,4 +208,33 @@ pub(crate) fn emit(
     // The WinHTTP layer: the UTF-16 helper and, on Windows, the request and
     // response routine that sends an `https://` URL.
     winhttp::emit(code, data, target, winhttp_api, file_api.multi_to_wide);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_target_has_a_gnu_triple() {
+        assert_eq!(
+            Target::LinuxX86_64.triple().to_string(),
+            "x86_64-unknown-linux-gnu"
+        );
+    }
+
+    #[test]
+    fn windows_target_has_an_msvc_triple() {
+        assert_eq!(
+            Target::WindowsX86_64.triple().to_string(),
+            "x86_64-pc-windows-msvc"
+        );
+    }
+
+    #[test]
+    fn host_triple_matches_the_host_target() {
+        assert_eq!(
+            TargetTriple::host(),
+            Target::host().map(Target::triple)
+        );
+    }
 }

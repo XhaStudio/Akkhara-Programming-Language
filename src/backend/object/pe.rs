@@ -8,6 +8,7 @@
 //!
 //! Layout: `[DOS stub][PE headers][.text][.idata]`.
 
+use super::ObjectWriter;
 use crate::backend::x86_64::{Image, Import};
 
 /// Where the image is mapped; the code addresses are absolute.
@@ -24,7 +25,16 @@ fn idata_rva(text_len: usize) -> u32 {
     TEXT_RVA + align(text_len, 0x1000) as u32
 }
 
-pub(crate) fn write(image: &mut Image) -> Result<Vec<u8>, String> {
+/// The PE32+ writer.
+pub(crate) struct Pe;
+
+impl ObjectWriter for Pe {
+    fn write(&self, image: &mut Image) -> Result<Vec<u8>, String> {
+        build(image)
+    }
+}
+
+fn build(image: &mut Image) -> Result<Vec<u8>, String> {
     let data_rva = idata_rva(image.text.len());
     // The constants land at the start of `.idata`, so the data addresses the
     // code baked in are known before the file is built.
@@ -263,7 +273,7 @@ mod tests {
     #[test]
     fn the_header_is_a_pe32_plus_console_image() {
         let mut image = image_for("\"hi\" ကို ဖော်ပြပါ။");
-        let file = write(&mut image).expect("pe");
+        let file = Pe.write(&mut image).expect("pe");
         assert_eq!(&file[0..2], b"MZ");
         assert_eq!(&file[0x40..0x44], b"PE\0\0");
         assert_eq!(u16::from_le_bytes([file[0x44], file[0x45]]), 0x8664);
@@ -274,7 +284,7 @@ mod tests {
     #[test]
     fn code_and_data_are_separate_sections() {
         let mut image = image_for("1 ကို ဖော်ပြပါ။");
-        let file = write(&mut image).expect("pe");
+        let file = Pe.write(&mut image).expect("pe");
         let text = 0x58 + 240;
         let idata = text + 40;
         assert_eq!(&file[text..text + 5], b".text");
@@ -290,7 +300,7 @@ mod tests {
         let mut image = image_for(
             "request ကို သုံးပါ။\nrequest ၏ \"http://127.0.0.1:9/a\" ကို ဖော်ပြပါ။\n",
         );
-        let file = write(&mut image).expect("pe");
+        let file = Pe.write(&mut image).expect("pe");
         let dll = b"winhttp.dll\0";
         assert!(
             file.windows(dll.len()).any(|window| window == dll),
@@ -334,7 +344,7 @@ mod tests {
     #[test]
     fn a_plain_program_does_not_import_winhttp() {
         let mut image = image_for("1 ကို ဖော်ပြပါ။");
-        let file = write(&mut image).expect("pe");
+        let file = Pe.write(&mut image).expect("pe");
         assert!(
             !file.windows(12).any(|window| window == b"winhttp.dll\0"),
             "a program without request should not import winhttp.dll"
@@ -344,7 +354,7 @@ mod tests {
     #[test]
     fn the_import_directory_names_each_dll() {
         let mut image = image_for("1 ကို ဖော်ပြပါ။");
-        let file = write(&mut image).expect("pe");
+        let file = Pe.write(&mut image).expect("pe");
         for name in [&b"kernel32.dll\0"[..], &b"ws2_32.dll\0"[..]] {
             assert!(
                 file.windows(name.len()).any(|window| window == name),

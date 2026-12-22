@@ -1,3 +1,100 @@
+# Akkhara `v3.1.14` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၂
+**အထူးအဆင့် (tag):** `v3.1.14`
+
+ဤဗားရှင်းသည် `type_plan.md` ၏ TS-1 (type model နှင့် annotation) နှင့်
+`Backend.md` ၏ B-1..B-9 (backend pipeline အသစ်နှင့် target skeleton) ကို
+ပြီးစီးသည်။ Program ၏ run-time အပြုအမူ မ ပြောင်းပါ။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ                        | ယခင်         | အခု          |
+| --------------------------- | ------------ | ------------ |
+| `Cargo.toml` / `Cargo.lock` | `3.1.13`     | `3.1.14`     |
+| `akk --version`             | `akk 3.1.13` | `akk 3.1.14` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မ ပြောင်းပါ။
+
+## ၂။ Type model နှင့် annotation (TS-1)
+
+- `src/types/mod.rs`: `Type` ကို recursive model ဖြစ်အောင် ချဲ့သည် —
+  primitive (`Int`, `Uint`, `Float`, `Bool`, `Str`, `Null`), `List<T>`,
+  `Tuple<...>`, `Set<T>`, `Dict<K,V>`, `Table`, `Func(params) -> ret`,
+  `Option<T>`, `Result<T,E>`, `Dynamic`, `Named(String)`။ `Type::parse` နှင့်
+  `name_mm`/`name_en` က generic type ကို မြန်မာ/eng နှစ်ဘာသာလုံး ဖတ်/ပြန်ရသည်။
+- `src/frontend/parser/ty.rs`: type annotation ကို token များမှ parse လုပ်သည်။
+- AST/HIR: variable (`annotation`), function (`param_types`, `return_type`),
+  class constructor (`param_types`), lambda (`param_types`) တွင် optional
+  annotation သိမ်းသည်။
+- Syntax ဥပမာ: `x : list<int> = [1, 2];`,
+  `xs သည် list<int> [1, 2] ဖြစ်၏။`,
+  `fn add(a : int, b : int) -> int { ... }`,
+  `အလုပ် add(a : ကိန်းပြည့်) -> int သည် ... ပြီး။`,
+  `ပုံသေ Point(x : float, y : int) သည် ... ပြီး။`။
+- `int`/`float`/`str`/`bool` ၏ ယခင် run-time `E103` စည်းကမ်းကို မ ပြောင်းပါ။
+  အခြား annotation များကို ယခု မှတ်သားရုံသာ လုပ်ပြီး TS-2 ၌ စစ်မည်။
+  `x : number = 1;` သည် ယခင် `E101` အတိုင်း ဆက်ငြင်းသည်။ Type မ ပါသော
+  program များ ယခင်အတိုင်း အလုပ်လုပ်သည်။
+- Test များ: `types::tests` ၇ ခု၊ parser test ၂ ခု,
+  `tests/fixtures/type_annotations.akk` နှင့် CLI case ၁ ခု။
+
+## ၃။ Backend pipeline (B-1..B-9)
+
+Backend ကို module အလိုက် ခွဲပြီး target အလိုက် ရွေးနိုင်အောင် ပြင်သည်။
+MIR, raw machine-code encoder နှင့် တိုက်ရိုက် PE/ELF writers ကို ဆက်သုံးသည်;
+LLVM သို့မဟုတ် အပြင် assembler/linker မ သုံးပါ။
+
+- **Target triple (B-2):** `TargetTriple { arch, vendor, os, abi }`
+  (`src/runtime/mod.rs`)။ Linux x86-64 → `x86_64-unknown-linux-gnu`,
+  Windows x86-64 → `x86_64-pc-windows-msvc`။
+- **`Backend` trait (B-3):** `name()`, `triple()`, `image()`, `executable()`;
+  `backends()` factory နှင့် `host()` ရွေးချယ်မှု။
+- **Pass pipeline (B-4):** `Pass` trait (`src/opt/mod.rs`); `finish()` က
+  `LowerStrings` → `Analyze` → `Optimize` (`--no-opt` ဖြင့် ကျော်) ကို
+  အစဉ်လိုက် run သည်။
+- **Instruction selection နှင့် encoding ခွဲခြင်း (B-5):**
+  `src/backend/x86_64/inst.rs` တွင် `Inst`/`Code`; `sel.rs` တွင် `compile`;
+  `encode.rs` တစ်ခုတည်းသာ byte ရေးသည်။
+- **Register allocation ခွဲခြင်း (B-6):** `regalloc.rs` တွင် `RegAlloc`,
+  `ARGS` (RDI, RSI, RDX, RCX, R8, R9), `RESULT` (RAX)။ လက်ရှိ fixed-register
+  နည်းဗျူဟာကြောင့် `RegAlloc::run` က identity pass ဖြစ်သည်။
+- **`ObjectWriter` trait (B-7):** `src/backend/object/mod.rs`;
+  `Elf` နှင့် `Pe` က trait ကို အကောင်အထည်ဖော်သည်; `writer(target)`
+  factory နှင့် `Backend::executable()` က ၎င်းကို သုံးသည်။
+- **`Linker` trait (B-8):** `src/backend/link/mod.rs`; `LinuxLinker`
+  (executable bit ပါ) နှင့် `WindowsLinker`; `linker(target)` factory။
+- **aarch64 skeleton (B-9):** `src/backend/aarch64/` တွင် `mod.rs`,
+  `analyze.rs`, `sel.rs`, `encode.rs` stub များ; `backends()` တွင်
+  `aarch64-unknown-linux-gnu` အဖြစ် မှတ်ပုံတင်သည်။ ယခုအချိန်တွင် target ကို
+  run မရသေးဘဲ ပရိုဂရမ်တိုင်းကို `E177` ဖြင့် ငြင်းသည်။
+- Document: `Backend.md`, `type_plan.md`, `Step.md`, `knowledge.md` တွင်
+  အခြေအနေနှင့် နောက်အဆင့် (B-10, TS-2) ကို မှတ်ထားသည်။
+
+## ၄။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု                        | ရလဒ်              | မှတ်ချက် |
+| --------------------------------- | ------------------ | -------- |
+| `cargo build --bin akk`           | အောင်              | Windows  |
+| `cargo test --bin akk`            | 279 အောင်၊ 0 ကျ  | Windows; serve socket test သည် တစ်ခါတစ်ရံ parallel run တွင် ကျသည် |
+| `cargo test --test cli`           | 9 အောင်၊ 0 ကျ    | Windows  |
+| `cargo test --test build`         | 42 အောင်၊ 0 ကျ   | Windows  |
+| `cargo test --test native`        | 31 အောင်၊ 0 ကျ   | Windows; B-8 code ဖြင့် run (1031.33 s) |
+| `akk --version`                   | `akk 3.1.14`       | version test |
+
+မ ပြန်စစ်သေးသည့် အရာ: WSL Kali tests။
+
+## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- aarch64 backend သည် skeleton သာ ဖြစ်သည်; ယခု run မ ရပါ။ Cross-compilation
+  (`--target`) ကို B-10 တွင် လုပ်မည်။
+- Type annotation များကို မှတ်သားရုံသာ လုပ်ပြီး စစ်ဆေးမှုကို TS-2 တွင် လုပ်မည်။
+- CP-1..CP-6 (FFI, export, embedding) ကို မ စရသေးပါ။
+- Linux `App` ၏ N4-2b widget များနှင့် Linux `https://` ကန့်သတ်ချက်များ
+  ယခင်အတိုင်း ကျန်ရှိသည်။
+
+---
+
 # Akkhara `v3.1.13` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၁

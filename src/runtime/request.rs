@@ -709,12 +709,12 @@ mod request_check {
             data_pointers,
             imports,
         };
-        let executable = match target {
-            Target::WindowsX86_64 => crate::backend::object::pe::write(&mut image),
-            Target::LinuxX86_64 => Ok(crate::backend::object::elf::write(&mut image)),
-        }
-        .expect("the image writes");
-        crate::backend::link::write(path, &executable).expect("the executable lands on disk");
+        let executable = crate::backend::object::writer(target)
+            .write(&mut image)
+            .expect("the image writes");
+        crate::backend::link::linker(target)
+            .write(path, &executable)
+            .expect("the executable lands on disk");
     }
 
     /// Send `request` to a fresh build and return what it printed.

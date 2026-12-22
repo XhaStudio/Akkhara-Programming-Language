@@ -25,20 +25,13 @@ pub(crate) fn parse_class_def(inner: &[Token], line: usize) -> Result<Stmt, Stri
     // New/preferred header: "<class name>(<p1>, <p2>) သည်". The list accepts
     // either terminator ("သည်" after `()`, or '။' for symmetry with the
     // argument-less form).
-    let (params, body_tokens) = if !rest.is_empty() && matches!(rest[0].tok, Tok::LParen) {
+    let (params, param_types, body_tokens) = if !rest.is_empty() && matches!(rest[0].tok, Tok::LParen) {
         let close = find_close(rest, 0, line).map_err(|_| class_bad_param_err(line))?;
         let param_tokens = &rest[1..close];
-        let mut params: Vec<String> = Vec::new();
-        if !param_tokens.is_empty() {
-            for part in split_top_level(param_tokens, |t| matches!(t, Tok::Comma)) {
-                match part {
-                    [p] => match &p.tok {
-                        Tok::Ident(s) => params.push(s.clone()),
-                        _ => return Err(class_bad_param_err(line)),
-                    },
-                    _ => return Err(class_bad_param_err(line)),
-                }
-            }
+        let (params, param_types, defaults) = parse_eng_fn_sig(param_tokens, line)
+            .map_err(|_| class_bad_param_err(line))?;
+        if defaults.iter().any(Option::is_some) {
+            return Err(class_bad_param_err(line));
         }
         let term_idx = close + 1;
         let terminated = rest
@@ -47,7 +40,7 @@ pub(crate) fn parse_class_def(inner: &[Token], line: usize) -> Result<Stmt, Stri
         if !terminated {
             return Err(class_missing_period_err(line));
         }
-        (Some(params), &rest[term_idx + 1..])
+        (Some(params), Some(param_types), &rest[term_idx + 1..])
     } else {
         // Argument-less header: "<name> သည် ..." / "<name>။ ...".
         if rest.is_empty() {
@@ -56,7 +49,7 @@ pub(crate) fn parse_class_def(inner: &[Token], line: usize) -> Result<Stmt, Stri
         if !(matches!(rest[0].tok, Tok::End) || ident_eq(&rest[0].tok, KW_ASSIGN)) {
             return Err(class_missing_period_err(line));
         }
-        (None, &rest[1..])
+        (None, None, &rest[1..])
     };
 
     let body = parse_block(body_tokens)?;
@@ -73,6 +66,7 @@ pub(crate) fn parse_class_def(inner: &[Token], line: usize) -> Result<Stmt, Stri
     Ok(Stmt::ClassDef {
         name,
         params,
+        param_types,
         body,
         line,
     })

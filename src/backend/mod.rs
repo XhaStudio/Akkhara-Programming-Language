@@ -16,6 +16,7 @@
 //! disk and makes them executable, and `runtime` emits the `write`/`exit`/
 //! `print` routines that are linked in.
 
+pub(crate) mod aarch64;
 pub(crate) mod app;
 pub(crate) mod link;
 pub(crate) mod object;
@@ -26,12 +27,19 @@ pub(crate) mod x86_64;
 use std::path::Path;
 
 use crate::ir::mir::{MirInst, MirProgram};
-use crate::runtime::Target;
+use crate::opt::Pass;
+use crate::runtime::{Target, TargetTriple};
 
 pub(crate) use x86_64::Image;
 
 /// What every target must provide.
 pub(crate) trait Backend {
+    /// Short name of this backend's instruction set.
+    fn name(&self) -> &'static str;
+
+    /// The target triple this backend selects code generation and object format for.
+    fn triple(&self) -> TargetTriple;
+
     /// Machine code and data for `program`.
     fn image(&self, program: &MirProgram) -> Result<Image, String>;
 
@@ -44,28 +52,71 @@ struct Native {
 }
 
 impl Backend for Native {
+    fn name(&self) -> &'static str {
+        "x86_64"
+    }
+
+    fn triple(&self) -> TargetTriple {
+        self.target.triple()
+    }
+
     fn image(&self, program: &MirProgram) -> Result<Image, String> {
         x86_64::compile(program, self.target)
     }
 
     fn executable(&self, image: &mut Image) -> Result<Vec<u8>, String> {
-        match self.target {
-            Target::LinuxX86_64 => Ok(object::elf::write(image)),
-            Target::WindowsX86_64 => object::pe::write(image),
-        }
+        object::writer(self.target).write(image)
     }
+}
+
+/// The aarch64 backend skeleton: registered, but every program is refused
+/// with `E177` until its stages are implemented.
+struct AArch64;
+
+impl Backend for AArch64 {
+    fn name(&self) -> &'static str {
+        "aarch64"
+    }
+
+    fn triple(&self) -> TargetTriple {
+        aarch64::triple()
+    }
+
+    fn image(&self, program: &MirProgram) -> Result<Image, String> {
+        aarch64::compile(program)?;
+        Err(aarch64::unsupported("the aarch64 target"))
+    }
+
+    fn executable(&self, _image: &mut Image) -> Result<Vec<u8>, String> {
+        Err(aarch64::unsupported("the aarch64 target"))
+    }
+}
+
+/// Every backend this compiler can select.
+pub(crate) fn backends() -> Vec<Box<dyn Backend>> {
+    vec![
+        Box::new(Native {
+            target: Target::LinuxX86_64,
+        }),
+        Box::new(Native {
+            target: Target::WindowsX86_64,
+        }),
+        Box::new(AArch64),
+    ]
 }
 
 /// The backend for the machine this compiler is running on, if one exists.
 pub(crate) fn host() -> Result<Box<dyn Backend>, String> {
-    match Target::host() {
-        Some(target) => Ok(Box::new(Native { target })),
-        None => Err(x86_64::unsupported(&format!(
-            "this platform ({} on {})",
-            std::env::consts::ARCH,
-            std::env::consts::OS
-        ))),
+    if let Some(triple) = TargetTriple::host() {
+        if let Some(backend) = backends().into_iter().find(|b| b.triple() == triple) {
+            return Ok(backend);
+        }
     }
+    Err(x86_64::unsupported(&format!(
+        "this platform ({} on {})",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    )))
 }
 
 /// `akk build <file>` for a program that imports script or package libraries:
@@ -112,22 +163,68 @@ fn lower_mir(hir: crate::ir::hir::HirProgram) -> Result<MirProgram, String> {
     }
 }
 
-/// The tail every build shares: constant string work, the slice check, the
-/// optimiser, then machine code written to `out`.
-fn finish(mut program: MirProgram, out: &Path, optimize: bool) -> Result<(), String> {
-    // Lower the string operations whose text is known at compile time. This
-    // runs before the analyzer and in both optimiser modes: the native
-    // runtime has no clustering tables, so `len(s)`, `s[i]` and `for ch in s`
-    // are answered here or refused, never emitted as byte arithmetic.
-    crate::opt::strings::run(&mut program);
-    // Decide the slice before anything is optimised: folding is not allowed to
-    // hide a construct the backend cannot emit (constant folding can turn a
-    // refused expression into a value, but it is still outside the slice and
-    // must be refused the same way with `--no-opt`).
-    x86_64::analyze(&program)?;
-    if optimize {
-        crate::opt::optimize(&mut program);
+/// Lower string operations whose text is known at compile time.
+struct LowerStrings;
+
+impl Pass for LowerStrings {
+    fn run(&mut self, program: &mut MirProgram) -> Result<(), String> {
+        // This runs before the analyzer and in both optimiser modes: the
+        // native runtime has no clustering tables, so `len(s)`, `s[i]` and
+        // `for ch in s` are answered here or refused, never emitted as byte
+        // arithmetic.
+        crate::opt::strings::run(program);
+        Ok(())
     }
+}
+
+/// Check that the backend can compile the program before anything is folded.
+struct Analyze;
+
+impl Pass for Analyze {
+    fn run(&mut self, program: &mut MirProgram) -> Result<(), String> {
+        // Folding is not allowed to hide a construct the backend cannot emit
+        // (constant folding can turn a refused expression into a value, but it
+        // is still outside the slice and must be refused the same way with
+        // `--no-opt`).
+        x86_64::analyze(program).map(|_| ())
+    }
+}
+
+/// The middle-end optimiser, enabled unless the build says `--no-opt`.
+struct Optimize {
+    enabled: bool,
+}
+
+impl Pass for Optimize {
+    fn run(&mut self, program: &mut MirProgram) -> Result<(), String> {
+        if self.enabled {
+            crate::opt::optimize(program);
+        }
+        Ok(())
+    }
+}
+
+/// The ordered passes every build runs between MIR and codegen.
+fn passes(optimize: bool) -> Vec<Box<dyn Pass>> {
+    vec![
+        Box::new(LowerStrings),
+        Box::new(Analyze),
+        Box::new(Optimize { enabled: optimize }),
+    ]
+}
+
+/// Run the pass pipeline over `program`.
+fn run_passes(program: &mut MirProgram, optimize: bool) -> Result<(), String> {
+    for pass in &mut passes(optimize) {
+        pass.run(program)?;
+    }
+    Ok(())
+}
+
+/// The tail every build shares: the pass pipeline, then machine code written
+/// to `out`.
+fn finish(mut program: MirProgram, out: &Path, optimize: bool) -> Result<(), String> {
+    run_passes(&mut program, optimize)?;
     let backend = host()?;
     let mut image = backend.image(&program)?;
     let bytes = backend.executable(&mut image)?;
@@ -171,6 +268,100 @@ fn resolve_script_calls(program: &mut MirProgram, script: &std::collections::Has
                     args: std::mem::take(args),
                 };
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::mir::{Const, Operand};
+
+    fn mir_for(source: &str) -> MirProgram {
+        let tokens = crate::frontend::lexer::lex(source).expect("lex");
+        let stmts = crate::frontend::parser::parse(&tokens).expect("parse");
+        let hir = crate::ir::lower::hir(&stmts);
+        crate::ir::lower::mir(&hir).expect("mir")
+    }
+
+    #[test]
+    fn pipeline_runs_analysis_and_optimizer() {
+        let source = "အကယ်၍ (2 > 1) ဖြစ်လျှင်\n    \"yes\" ကို ဖော်ပြပါ။\nမဟုတ်လျှင်\n    \"no\" ကို ဖော်ပြပါ။\nပြီး။";
+        let mut program = mir_for(source);
+        let before = program.functions[0].blocks.len();
+        run_passes(&mut program, true).expect("pipeline");
+        assert!(program.functions[0].blocks.len() < before);
+    }
+
+    #[test]
+    fn pipeline_lowers_strings_without_the_optimizer() {
+        let mut program = mir_for("x သည် len(\"မြန်မာ\") ဖြစ်၏။\n");
+        run_passes(&mut program, false).expect("pipeline");
+        let instructions: Vec<&MirInst> = program.functions[0]
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .collect();
+        assert!(!instructions.iter().any(|instruction| matches!(
+            instruction,
+            MirInst::Call { name, .. } if name == "len"
+        )));
+        assert!(instructions.iter().any(|instruction| matches!(
+            instruction,
+            MirInst::Move {
+                value: Operand::Const(Const::Int(3)),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn pipeline_reports_an_analysis_refusal() {
+        let mut program = mir_for("print(1);\n");
+        program.functions.clear();
+        let error = run_passes(&mut program, true).expect_err("a program with no main");
+        assert!(error.contains("E177"), "{}", error);
+    }
+
+    #[test]
+    fn backends_cover_both_x86_64_targets() {
+        let listed = backends();
+        let x86: Vec<&Box<dyn Backend>> = listed
+            .iter()
+            .filter(|backend| backend.name() == "x86_64")
+            .collect();
+        let triples: Vec<String> = x86
+            .iter()
+            .map(|backend| backend.triple().to_string())
+            .collect();
+        assert!(triples.contains(&"x86_64-unknown-linux-gnu".to_string()));
+        assert!(triples.contains(&"x86_64-pc-windows-msvc".to_string()));
+        assert_eq!(x86.len(), 2);
+        assert!(listed
+            .iter()
+            .any(|backend| backend.name() == "aarch64"
+                && backend.triple().to_string() == "aarch64-unknown-linux-gnu"));
+    }
+
+    #[test]
+    fn aarch64_backend_refuses_with_e177() {
+        let program = mir_for("1 ကို ဖော်ပြပါ။");
+        let backend = backends()
+            .into_iter()
+            .find(|backend| backend.name() == "aarch64")
+            .expect("aarch64 backend");
+        match backend.image(&program) {
+            Err(error) => assert!(error.contains("E177"), "{}", error),
+            Ok(_) => panic!("the aarch64 skeleton must refuse"),
+        }
+    }
+
+    #[test]
+    fn host_backend_matches_the_host_triple() {
+        match (host(), TargetTriple::host()) {
+            (Ok(backend), Some(triple)) => assert_eq!(backend.triple(), triple),
+            (Err(_), None) => {}
+            _ => panic!("host backend and host triple disagree"),
         }
     }
 }

@@ -22,8 +22,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::analyze;
 use super::encode::*;
+use super::regalloc::ARGS;
 use super::unsupported;
 use crate::backend::request_url::Endpoint;
 use super::{builtin, Builtin, Kind, Shape, TypedProgram, MAX_ARGS};
@@ -32,11 +32,8 @@ use crate::runtime::value::{
     TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_FUNCTION, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT, TAG_SET,
     TAG_STR, TAG_TUPLE,
 };
-use crate::runtime::{self, Target};
+use crate::runtime::Target;
 use crate::scope::symbol::VarId;
-
-/// The registers arguments travel in, in order.
-const ARGS: [u8; MAX_ARGS] = [RDI, RSI, RDX, RCX, R8, R9];
 
 /// A function this executable imports. Windows needs its table; the Linux
 /// image has none.
@@ -82,11 +79,11 @@ impl Image {
 /// printing only needs the address.
 #[derive(Default)]
 pub(crate) struct Data {
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     interned: HashMap<String, u32>,
     /// Words in `bytes` that name another offset in `bytes`; the writer adds
     /// the data section's base address to each once it knows it.
-    pointers: Vec<(u32, u32)>,
+    pub(crate) pointers: Vec<(u32, u32)>,
 }
 
 /// The heap's first chunk, zeroed, in the image's writable data. It is only
@@ -171,276 +168,6 @@ impl Data {
         self.bytes.resize(self.bytes.len() + 8 * count, 0);
         offset
     }
-}
-
-/// Compile a whole MIR program into one image.
-pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, String> {
-    let typed = analyze(program)?;
-    // The `App` library opens a window: `user32` on Windows, and an X11
-    // window over the local socket on Linux (N4-1: `App.*` calls outside the
-    // window spike are refused in `app_call`).
-    let uses_app = crate::backend::app::uses(program);
-    let uses_request = crate::backend::request_url::uses(program);
-    // A literal path is checked here, with the interpreter's own rules and
-    // sentences, before a byte is emitted; a path computed at run time is
-    // checked when the registration runs (`rt_route_add`). The handler names
-    // are what `native_dispatch` binds the table's handler against.
-    crate::backend::routes::collect(program)?;
-    let handlers = crate::backend::routes::handlers(program);
-    // The callbacks a compiled `App` program may invoke by control id, and one
-    // `.data` slot per function for their capture descriptors (N2).
-    let app_callbacks = if uses_app {
-        crate::backend::app::callbacks(program, &typed)?
-    } else {
-        Vec::new()
-    };
-
-    let mut code = Code::new();
-    let mut data = Data::default();
-    // A raise in flight: the text before its message, its identity and the
-    // message itself. A zero prefix means "no raise pending".
-    let error_prefix = data.reserve_slot();
-    let error_identity = data.reserve_slot();
-    let error_payload = data.reserve_slot();
-    // Non-zero while `rt_str_float` runs: the float formatter then builds the
-    // string instead of writing it to stdout.
-    let str_mode = data.reserve_slot();
-    // A pointer per function to the capture descriptor `App.run` builds for a
-    // callback that closes over top-level bindings (N2); zero for the rest.
-    let app_capture_slots = if uses_app {
-        data.reserve_slots(program.functions.len())
-    } else {
-        0
-    };
-    // The heap: the zeroed first chunk in the image, its bump state, the next
-    // chunk's size and one free-list head per size class.
-    let arena = data.reserve_arena(ARENA_SIZE as usize);
-    let heap = runtime::heap::Heap {
-        cur: data.reserve_slot(),
-        end: data.reserve_slot(),
-        chunk: data.blob(&(ARENA_SIZE as u64).to_le_bytes()),
-        lists: data.reserve_slots(runtime::heap::FREE_LISTS),
-        arena,
-        arena_size: ARENA_SIZE,
-    };
-    // The route table is filled while the program runs: one word of count, then
-    // five words per route (`rt_route_add`). A program with no registration
-    // reserves only the count. `Allow` needs a slot per route, one for `HEAD`,
-    // and the count.
-    let route_table = data.reserve_slots(if handlers.is_empty() {
-        1
-    } else {
-        1 + 5 * crate::backend::routes::MAX_ROUTES
-    });
-    let serving = program_serves(program);
-    let allow = data.reserve_slots(if handlers.is_empty() {
-        2
-    } else {
-        crate::backend::routes::MAX_ROUTES + 2
-    });
-    let mut imports = Vec::new();
-    // Label names must be unique across the whole image: `finish` resolves a
-    // branch to the first label that matches, so a per-function counter would
-    // let a jump in one function land in another.
-    let mut site = 0u32;
-    // The bindings each routine closes over, so `Operand::Fn` can copy them
-    // into a fresh descriptor where the value is created.
-    let libraries = program.libraries.clone();
-    let fn_captures: Vec<Vec<VarId>> = program
-        .functions
-        .iter()
-        .map(|function| function.captures.clone())
-        .collect();
-
-    for (index, function) in program.functions.iter().enumerate() {
-        let typed_fn = &typed.functions[index];
-        let slots = slots(function);
-        let mut gen = Gen {
-            kinds: typed_fn.temps.clone(),
-            var_kinds: typed_fn.vars.clone(),
-            elems: typed_fn.elems.clone(),
-            var_elems: typed_fn.var_elems.clone(),
-            fn_shapes: typed_fn.fn_shapes.clone(),
-            var_fn_shapes: typed_fn.var_fn_shapes.clone(),
-            names: typed.names.clone(),
-            fn_labels: typed_fn.fn_labels.clone(),
-            var_fn_labels: typed_fn.var_fn_labels.clone(),
-            fn_captures: fn_captures.clone(),
-            libraries: libraries.clone(),
-            slots: slots.temps,
-            var_slots: slots.vars,
-            callees: typed.clone_indexes(),
-            app_callbacks: app_callbacks.clone(),
-            app_capture_slots,
-            site,
-            function: index,
-            target,
-            error_prefix,
-            error_identity,
-            error_payload,
-        };
-
-        code.label(&function_label(index));
-        code.push(RBP);
-        code.mov_rbp_rsp();
-        code.sub_rsp(slots.frame);
-        // The parameters arrive in registers and live in frame slots from the
-        // first instruction on.
-        for (position, param) in function.params.iter().enumerate() {
-            if let Some(slot) = gen.var_slots.get(param) {
-                code.store(*slot, ARGS[position]);
-            }
-        }
-        // A capturing routine reads the values it closed over from the
-        // descriptor the caller left in `r11`, into its own frame slots. The
-        // copy is by value, so a write inside the body stays local to the call.
-        if !function.captures.is_empty() {
-            for (position, var) in function.captures.iter().enumerate() {
-                if let Some(slot) = gen.var_slots.get(var) {
-                    code.load_ptr_disp32(RAX, R11, 8 + 8 * position as i32);
-                    code.store(*slot, RAX);
-                }
-            }
-        }
-
-        for block in &function.blocks {
-            code.label(&block_label(index, block.id));
-            for instruction in &block.insts {
-                gen.instruction(&mut code, &mut data, instruction)?;
-            }
-            match &block.term {
-                Some(Terminator::Goto(next)) => code.jmp(&block_label(index, *next)),
-                Some(Terminator::Branch {
-                    cond,
-                    then_block,
-                    else_block,
-                    line,
-                    target,
-                }) => {
-                    gen.load(&mut code, &mut data, cond);
-                    if gen.kind(cond)? == Kind::Null {
-                        // A `null` is the value model's `E043` at run time, at
-                        // the condition's own line; the raise leaves through
-                        // the same handler a call's error check uses (step 8H).
-                        let message = format!(
-                            "E043 လိုင်း {} တွင် null တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
-                            line
-                        );
-                        gen.raise_static(&mut code, &mut data, "E043", &message);
-                        code.jmp(&block_label(index, *target));
-                    }
-                    code.test_rr(RAX, RAX);
-                    code.jcc(CC_NE, &block_label(index, *then_block));
-                    code.jmp(&block_label(index, *else_block));
-                }
-                Some(Terminator::Return(Some(value))) => {
-                    gen.load(&mut code, &mut data, value);
-                    code.leave();
-                    code.ret();
-                }
-                Some(Terminator::Return(None)) => {
-                    code.mov_imm32_zero(RAX, 0);
-                    code.leave();
-                    code.ret();
-                }
-                Some(Terminator::Exit) => {
-                    code.mov_imm32_zero(RAX, 0);
-                    code.call("rt_exit");
-                }
-                // An uncaught raise: the runtime prints the interpreter's
-                // `E178` line and exits 1.
-                Some(Terminator::ReportError) => {
-                    code.call("rt_report_error");
-                    code.ud2();
-                }
-                // Leave with the raise pending; the caller's check picks it up.
-                Some(Terminator::Propagate) => {
-                    code.mov_imm32_zero(RAX, 0);
-                    code.leave();
-                    code.ret();
-                }
-                None => {}
-            }
-        }
-        site = gen.site;
-    }
-
-    runtime::emit(
-        &mut code,
-        &mut data,
-        target,
-        &mut imports,
-        error_prefix,
-        error_identity,
-        error_payload,
-        str_mode,
-        heap,
-        uses_app,
-        uses_request,
-    );
-    if !handlers.is_empty() {
-        crate::runtime::route_add::emit(&mut code, &mut data, route_table);
-    }
-    if serving {
-        crate::runtime::emit_serve(
-            &mut code,
-            &mut data,
-            crate::runtime::raise::ErrorSlots {
-                prefix: error_prefix,
-                identity: error_identity,
-                payload: error_payload,
-            },
-            route_table,
-            allow,
-        );
-        super::dispatch::emit(
-            &mut code,
-            &mut data,
-            program,
-            &typed,
-            &handlers,
-            route_table,
-            error_identity,
-        )?;
-    }
-    // The button callbacks, bound by name: `native_app_click` is what the
-    // window procedure calls when the system reports a click.
-    if uses_app {
-        crate::backend::app::emit_click(
-            &mut code,
-            program,
-            &typed,
-            error_identity,
-            app_capture_slots,
-        )?;
-    }
-    let (text, data_fixups) = code.finish()?;
-    Ok(Image {
-        entry: 0,
-        text,
-        data: data.bytes,
-        data_fixups,
-        data_pointers: data.pointers,
-        imports,
-    })
-}
-
-/// Whether the program calls `serve` anywhere, which is what decides whether
-/// the loop is emitted at all.
-fn program_serves(program: &MirProgram) -> bool {
-    program
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.insts)
-        .any(|instruction| {
-            let MirInst::LibCall { lib, func, .. } = instruction else {
-                return false;
-            };
-            crate::stdlib::resolve_library(lib, &program.libraries)
-                .and_then(|canonical| crate::stdlib::native_library_function(canonical, func))
-                .is_some_and(|(name, _)| name == "serve")
-        })
 }
 
 /// One word of a constant JSON tree: a literal, or a data offset the image
@@ -529,13 +256,13 @@ pub(crate) fn function_label(index: usize) -> String {
     format!("fn{index}")
 }
 
-fn block_label(index: usize, block: BlockId) -> String {
+pub(crate) fn block_label(index: usize, block: BlockId) -> String {
     format!("fn{index}.bb{block}")
 }
 
 impl TypedProgram {
     /// Call targets by name, for the code generator.
-    fn clone_indexes(&self) -> HashMap<String, usize> {
+    pub(crate) fn clone_indexes(&self) -> HashMap<String, usize> {
         self.names
             .iter()
             .enumerate()
@@ -544,13 +271,13 @@ impl TypedProgram {
     }
 }
 
-struct Slots {
-    temps: HashMap<Temp, i32>,
-    vars: HashMap<VarId, i32>,
-    frame: u32,
+pub(crate) struct Slots {
+    pub(crate) temps: HashMap<Temp, i32>,
+    pub(crate) vars: HashMap<VarId, i32>,
+    pub(crate) frame: u32,
 }
 
-fn slots(function: &MirFn) -> Slots {
+pub(crate) fn slots(function: &MirFn) -> Slots {
     let mut temps = HashMap::new();
     let mut vars = HashMap::new();
     let mut used_temps = HashSet::new();
@@ -795,51 +522,51 @@ fn dedup_dict(pairs: &[(Operand, Operand)]) -> Result<Vec<(Operand, Operand)>, S
     Ok(out)
 }
 
-struct Gen {
-    kinds: HashMap<Temp, Kind>,
-    var_kinds: HashMap<VarId, Kind>,
+pub(crate) struct Gen {
+    pub(crate) kinds: HashMap<Temp, Kind>,
+    pub(crate) var_kinds: HashMap<VarId, Kind>,
     /// The shape of what a collection temporary holds (see [`super::Typed`]).
-    elems: HashMap<Temp, Shape>,
+    pub(crate) elems: HashMap<Temp, Shape>,
     /// The shape of what a collection binding holds.
-    var_elems: HashMap<VarId, Shape>,
+    pub(crate) var_elems: HashMap<VarId, Shape>,
     /// Each function value's calling convention (see [`super::FnShape`]).
-    fn_shapes: HashMap<Temp, super::FnShape>,
-    var_fn_shapes: HashMap<VarId, super::FnShape>,
+    pub(crate) fn_shapes: HashMap<Temp, super::FnShape>,
+    pub(crate) var_fn_shapes: HashMap<VarId, super::FnShape>,
     /// The name of each routine, by index, so a function value's `print` text
     /// can be interned at build time.
-    names: Vec<String>,
+    pub(crate) names: Vec<String>,
     /// The text `print`/`str` writes for a function value, once `analyze` has
     /// settled which routine it may hold.
-    fn_labels: HashMap<Temp, String>,
-    var_fn_labels: HashMap<VarId, String>,
+    pub(crate) fn_labels: HashMap<Temp, String>,
+    pub(crate) var_fn_labels: HashMap<VarId, String>,
     /// The bindings each routine closes over, by function index.
-    fn_captures: Vec<Vec<VarId>>,
+    pub(crate) fn_captures: Vec<Vec<VarId>>,
     /// The libraries the program imported, with their aliases, so a library
     /// call's name resolves the way the interpreter resolves it.
-    libraries: Vec<(String, Option<String>)>,
-    slots: HashMap<Temp, i32>,
-    var_slots: HashMap<VarId, i32>,
-    callees: HashMap<String, usize>,
+    pub(crate) libraries: Vec<(String, Option<String>)>,
+    pub(crate) slots: HashMap<Temp, i32>,
+    pub(crate) var_slots: HashMap<VarId, i32>,
+    pub(crate) callees: HashMap<String, usize>,
     /// The functions the emitted `native_app_click` can call (App callbacks).
-    app_callbacks: Vec<usize>,
+    pub(crate) app_callbacks: Vec<usize>,
     /// `.data` offset of the per-function capture descriptor slots; each slot
     /// is `8 * function index` bytes into this array.
-    app_capture_slots: u32,
+    pub(crate) app_capture_slots: u32,
     /// A counter for labels only one instruction uses.
-    site: u32,
+    pub(crate) site: u32,
     /// The function being emitted, for a `check_error` jump's label.
-    function: usize,
+    pub(crate) function: usize,
     /// The platform this image is for: a host name is resolved only where the
     /// runtime links a resolver (Windows).
-    target: Target,
+    pub(crate) target: Target,
     /// The `.data` slots the raise runtime keeps its state in.
-    error_prefix: u32,
-    error_identity: u32,
-    error_payload: u32,
+    pub(crate) error_prefix: u32,
+    pub(crate) error_identity: u32,
+    pub(crate) error_payload: u32,
 }
 
 impl Gen {
-    fn kind(&self, operand: &Operand) -> Result<Kind, String> {
+    pub(crate) fn kind(&self, operand: &Operand) -> Result<Kind, String> {
         match operand {
             Operand::Const(Const::Int(_)) => Ok(Kind::Int),
             Operand::Const(Const::Bool(_)) => Ok(Kind::Bool),
@@ -862,7 +589,7 @@ impl Gen {
     }
 
     /// Load `operand` into `rax`.
-    fn load(&self, code: &mut Code, data: &mut Data, operand: &Operand) {
+    pub(crate) fn load(&self, code: &mut Code, data: &mut Data, operand: &Operand) {
         match operand {
             Operand::Const(Const::Int(value)) => code.mov_imm64(RAX, *value as u64),
             Operand::Const(Const::Bool(value)) => code.mov_imm64(RAX, u64::from(*value)),
@@ -1525,7 +1252,7 @@ impl Gen {
 
     /// Raise a run-time error whose whole sentence is written here. The caller's
     /// `CheckError` unwinds the failure after the instruction finishes.
-    fn raise_static(&self, code: &mut Code, data: &mut Data, identity: &str, message: &str) {
+    pub(crate) fn raise_static(&self, code: &mut Code, data: &mut Data, identity: &str, message: &str) {
         let message = data.intern(message);
         code.mov_data_address(RAX, message);
         let identity = data.intern(identity);
@@ -1662,7 +1389,7 @@ impl Gen {
         code.store_ptr(RCX, RAX);
     }
 
-    fn instruction(
+    pub(crate) fn instruction(
         &mut self,
         code: &mut Code,
         data: &mut Data,

@@ -18,7 +18,7 @@ pub(crate) fn hir(out: &mut String, program: &HirProgram) {
         let _ = writeln!(out, "  (none)");
     }
     for symbol in program.symbols.iter() {
-        let ty = match symbol.ty {
+        let ty = match &symbol.ty {
             Some(ty) => format!(" :{}", ty.name_en()),
             None => String::new(),
         };
@@ -55,9 +55,17 @@ fn function(out: &mut String, function: &HirFn) {
     let params: Vec<String> = function
         .params
         .iter()
-        .map(|param| match &param.default {
-            Some(default) => format!("{} {} = {}", param.var, param.name, expr(default)),
-            None => format!("{} {}", param.var, param.name),
+        .map(|param| {
+            let ty = match &param.ty {
+                Some(ty) => format!(" :{}", ty.name_en()),
+                None => String::new(),
+            };
+            match &param.default {
+                Some(default) => {
+                    format!("{} {}{} = {}", param.var, param.name, ty, expr(default))
+                }
+                None => format!("{} {}{}", param.var, param.name, ty),
+            }
         })
         .collect();
     let captures: Vec<String> = function
@@ -66,6 +74,9 @@ fn function(out: &mut String, function: &HirFn) {
         .map(|capture| capture.to_string())
         .collect();
     let mut header = format!("fn {}({})", function.name, params.join(", "));
+    if let Some(return_type) = &function.return_type {
+        let _ = write!(header, " -> {}", return_type.name_en());
+    }
     if !captures.is_empty() {
         let _ = write!(header, " captures [{}]", captures.join(", "));
     }

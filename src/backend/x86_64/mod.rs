@@ -87,14 +87,18 @@
 mod dispatch;
 pub(crate) mod encode;
 mod gen;
+mod inst;
+mod regalloc;
+mod sel;
 
-pub(crate) use encode::{Code, CC_E, CC_NE, CC_NS};
-pub(crate) use encode::{R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI};
+pub(crate) use inst::{Code, CC_E, CC_NE, CC_NS};
+pub(crate) use inst::{R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI};
 /// The heap's first chunk: a runtime test that assembles its own program lays
 /// the heap out exactly as `compile` does.
 #[cfg(test)]
 pub(crate) use gen::ARENA_SIZE;
-pub(crate) use gen::{compile, function_label, Data, Image, Import};
+pub(crate) use gen::{function_label, Data, Image, Import};
+pub(crate) use sel::compile;
 
 use std::collections::{HashMap, HashSet};
 

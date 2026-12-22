@@ -10,6 +10,7 @@ mod error;
 mod expr;
 mod func;
 mod stmt;
+mod ty;
 
 pub(crate) use class::*;
 pub(crate) use cond::*;
@@ -17,6 +18,7 @@ pub(crate) use error::*;
 pub(crate) use expr::*;
 pub(crate) use func::*;
 pub(crate) use stmt::*;
+pub(crate) use ty::*;
 
 pub(crate) use crate::frontend::ast::*;
 pub(crate) use crate::frontend::lexer::keywords_en::*;
@@ -1570,6 +1572,119 @@ mod tests {
             err,
             "E099: လိုင်း ၄ ၌ \"မဖြစ်ရင်\" (else) နောက်တွင် branch ထပ်ရှိနေပါသည်။"
         );
+    }
+
+    #[test]
+    fn typed_annotations_parse_on_variables_functions_and_classes() {
+        use crate::types::Type;
+
+        let parse_one = |source: &str| {
+            let tokens = crate::frontend::lexer::lex(source).expect("lexes");
+            let mut stmts = parse(&tokens).unwrap_or_else(|error| panic!("{source}: {error}"));
+            stmts.remove(0)
+        };
+
+        // English-style declaration with a generic type.
+        let stmt = parse_one("nums : list<int> = [1, 2];\n");
+        match stmt {
+            Stmt::EngDecl { ty, .. } => {
+                assert_eq!(ty, Type::List(Box::new(Type::Int)));
+            }
+            other => panic!("expected EngDecl, got {other:?}"),
+        }
+
+        // Myanmar declaration with a type annotation, and the plain form.
+        let stmt = parse_one("xs သည် list<int> [1, 2] ဖြစ်၏။\n");
+        match stmt {
+            Stmt::VarDecl {
+                annotation: Some(ty),
+                ..
+            } => assert_eq!(ty, Type::List(Box::new(Type::Int))),
+            other => panic!("expected annotated VarDecl, got {other:?}"),
+        }
+        let stmt = parse_one("plain သည် 7 ဖြစ်၏။\n");
+        match stmt {
+            Stmt::VarDecl { annotation, .. } => assert!(annotation.is_none()),
+            other => panic!("expected plain VarDecl, got {other:?}"),
+        }
+
+        // English function: typed params, default and a generic return type.
+        let stmt = parse_one(
+            "fn f(xs : list<int>, sep : str = \"!\") -> dict<str, list<int>> { return 0; }\n",
+        );
+        match stmt {
+            Stmt::FuncDef {
+                param_types,
+                return_type,
+                defaults,
+                ..
+            } => {
+                assert_eq!(
+                    param_types,
+                    vec![
+                        Some(Type::List(Box::new(Type::Int))),
+                        Some(Type::Str)
+                    ]
+                );
+                assert_eq!(
+                    return_type,
+                    Some(Type::Dict(
+                        Box::new(Type::Str),
+                        Box::new(Type::List(Box::new(Type::Int)))
+                    ))
+                );
+                assert!(defaults[1].is_some());
+            }
+            other => panic!("expected FuncDef, got {other:?}"),
+        }
+
+        // Myanmar function with a Myanmar type name and a return arrow.
+        let stmt = parse_one(
+            "အလုပ် add(a : ကိန်းပြည့်, b : int) -> int သည်\n    a + b\nပြီး။\n",
+        );
+        match stmt {
+            Stmt::FuncDef {
+                param_types,
+                return_type,
+                ..
+            } => {
+                assert_eq!(param_types, vec![Some(Type::Int), Some(Type::Int)]);
+                assert_eq!(return_type, Some(Type::Int));
+            }
+            other => panic!("expected FuncDef, got {other:?}"),
+        }
+
+        // Class constructor parameters can be annotated too.
+        let stmt = parse_one(
+            "ပုံသေ Point(x : float, y : int) သည်\n    အလုပ် Point သည်\n        အတု x က x။\n    ပြီး။\nပြီး။\n",
+        );
+        match stmt {
+            Stmt::ClassDef {
+                params, param_types, ..
+            } => {
+                assert_eq!(params, Some(vec!["x".to_string(), "y".to_string()]));
+                assert_eq!(
+                    param_types,
+                    Some(vec![Some(Type::Float), Some(Type::Int)])
+                );
+            }
+            other => panic!("expected ClassDef, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn malformed_or_unknown_type_annotations_are_rejected() {
+        for (source, code) in [
+            ("x : number = 1;\n", "E101"),
+            ("x : list<int, str> = [];\n", "E100"),
+            ("x : list<> = [];\n", "E100"),
+            ("fn f(x : dict<str>) { return 0; }\n", "E100"),
+            ("x : list<int = [];\n", "E100"),
+        ] {
+            let tokens = crate::frontend::lexer::lex(source).expect("lexes");
+            let error = parse(&tokens).expect_err(source);
+            assert!(error.contains(code), "{source}: {error}");
+        }
     }
 
     /// All problems are reported, one per line, in line-number order: an

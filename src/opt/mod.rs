@@ -15,6 +15,12 @@ pub(crate) mod strings;
 
 use crate::ir::mir::MirProgram;
 
+/// One pass over MIR in the backend pipeline.
+pub(crate) trait Pass {
+    /// Change `program` in place, or refuse it with a reported error.
+    fn run(&mut self, program: &mut MirProgram) -> Result<(), String>;
+}
+
 /// What one optimisation run changed, for the dump.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Report {

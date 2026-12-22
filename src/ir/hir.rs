@@ -40,6 +40,8 @@ pub(crate) struct HirFn {
     pub(crate) body: Vec<HirStmt>,
     /// The header line; `0` for the top level, which has none.
     pub(crate) line: usize,
+    /// The return type annotation, when the function wrote one.
+    pub(crate) return_type: Option<Type>,
     /// Names from enclosing functions this body reads (captured by value when
     /// the function value is created, exactly as `interp` does).
     pub(crate) captures: Vec<Capture>,
@@ -55,6 +57,8 @@ pub(crate) struct HirParam {
     pub(crate) name: String,
     /// The default expression of a parameter that has one, already resolved.
     pub(crate) default: Option<HirExpr>,
+    /// The parameter's type annotation, when it wrote one.
+    pub(crate) ty: Option<Type>,
 }
 
 #[derive(Debug, Clone)]
