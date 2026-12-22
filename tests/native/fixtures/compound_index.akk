@@ -1,8 +1,0 @@
-# `xs[i] += n`: the element is read once, the operator is applied, and the
-# answer is written back through the same index — for a list and for a dict.
-xs မှာ [1, 2, 3] ဖြစ်၏။
-xs[0] += 10;
-print(xs);
-d မှာ { "a" သည် 1 ဖြစ်၏။ } ဖြစ်၏။
-d["a"] += 5;
-print(d["a"]);

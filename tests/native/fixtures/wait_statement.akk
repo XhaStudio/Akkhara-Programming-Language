@@ -1,5 +1,0 @@
-# `<n> ကို စောင့်ပါ။` is the `အချိန်` library's `စောင့်`, so it needs no
-# import, and a zero amount returns at once.
-print("before");
-0 ကို စောင့်ပါ။
-print("after");

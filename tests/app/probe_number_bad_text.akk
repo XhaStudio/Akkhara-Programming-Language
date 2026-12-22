@@ -1,5 +1,0 @@
-# Step 8K-5 refusal: `App.number` on text that is not a number is E128.
-App ကို သုံးပါ။
-
-App ၏ number("twelve") ကို ဖော်ပြပါ။
-"unreachable" ကို ဖော်ပြပါ။

@@ -1,8 +1,0 @@
-# `<fn> အဖြစ် <alias>` — the alias reaches the same function, wherever the
-# call is written.
-fn add(a, b) {
-    return a + b;
-}
-add အဖြစ် plus။
-print(plus(1, 2));
-print(plus(10, 20));

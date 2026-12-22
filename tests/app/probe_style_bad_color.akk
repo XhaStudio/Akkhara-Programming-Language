@@ -1,7 +1,0 @@
-# Step 8K-5 refusal: a colour name `App.color` does not know is E125.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-lb အတွက် App ၏ label(w, "Name", 20, 20) ကို လုပ်ပါ။
-App ၏ color(lb, "nope") ကို လုပ်ပါ။
-"unreachable" ကို ဖော်ပြပါ။

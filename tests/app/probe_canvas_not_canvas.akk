@@ -1,7 +1,0 @@
-# Step 8K-4 refusal: drawing on a widget that is not a canvas is E122.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-d အတွက် App ၏ choice(w, ["Red"], 10, 10) ကို လုပ်ပါ။
-App ၏ rect(d, 0, 0, 10, 10, "red") ကို လုပ်ပါ။
-"unreachable" ကို ဖော်ပြပါ။

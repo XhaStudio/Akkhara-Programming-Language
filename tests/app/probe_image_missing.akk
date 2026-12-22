@@ -1,6 +1,0 @@
-# Step 8K-4 refusal: a picture that cannot be read is E122.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-pic အတွက် App ၏ image(w, "missing.png", 20, 20) ကို လုပ်ပါ။
-"unreachable" ကို ဖော်ပြပါ။

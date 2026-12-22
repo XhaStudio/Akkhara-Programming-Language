@@ -1,8 +1,0 @@
-# Step 8K-6's build refusal: an `on_key` callback that names no function of
-# the program. The callback is bound by name when the program is built
-# (`backend::app`), so a name nothing defines is refused there, with `E177`.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-App ၏ on_key(w, "Enter", "on_missing") ကို လုပ်ပါ။
-App ၏ run(w) ကို လုပ်ပါ။

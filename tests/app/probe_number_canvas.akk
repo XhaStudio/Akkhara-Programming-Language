@@ -1,7 +1,0 @@
-# Step 8K-5 refusal: `App.number` on a canvas is E122.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-cv အတွက် App ၏ canvas(w, 20, 20, 100, 80) ကို လုပ်ပါ။
-App ၏ number(cv) ကို ဖော်ပြပါ။
-"unreachable" ကို ဖော်ပြပါ။

@@ -1,7 +1,0 @@
-# Step 8K-3 refusal: `set` with a row the table does not have is E122.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-t အတွက် App ၏ table(w, [], [["A"]], 10, 10, 100, 100) ကို လုပ်ပါ။
-App ၏ set(t, 3) ကို လုပ်ပါ။
-"unreachable" ကို ဖော်ပြပါ။

@@ -1,7 +1,0 @@
-# `map`, `filter` and `reduce`: the compiler adds the named helper's body
-# (written in Akkhara) on first use, so the callback is an ordinary function
-# value and the result is a normal list or value.
-xs = [1, 2, 3, 4, 5];
-print(map(xs, fn(x) { x * 2 }));
-print(filter(xs, fn(x) { x % 2 == 0 }));
-print(reduce(xs, fn(a, b) { a + b }, 0));

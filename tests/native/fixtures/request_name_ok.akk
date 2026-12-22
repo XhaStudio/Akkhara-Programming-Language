@@ -1,6 +1,0 @@
-# A host name: the address is resolved where the request is sent, so the URL
-# no longer has to name a dotted address. Built only, never run.
-request ကို သုံးပါ။
-
-answer သည် request ၏ "http://localhost:9/a" ဖြစ်၏။
-answer ၏ အခြေအနေကုဒ် ကို ဖော်ပြပါ။

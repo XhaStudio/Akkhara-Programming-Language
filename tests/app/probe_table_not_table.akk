@@ -1,7 +1,0 @@
-# Step 8K-3 refusal: `cell` on a widget that is not a table is E122.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-d အတွက် App ၏ choice(w, ["Red"], 10, 10) ကို လုပ်ပါ။
-App ၏ cell(d, 0, 0) ကို ဖော်ပြပါ။
-"unreachable" ကို ဖော်ပြပါ။

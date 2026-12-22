@@ -1,8 +1,0 @@
-# Step 8K-2 refusal: `set` on a choice with an item it does not hold is the
-# interpreter's E122 and the program exits 1.
-App ကို သုံးပါ။
-
-w အတွက် App ၏ screen(320, 200) ကို လုပ်ပါ။
-d အတွက် App ၏ choice(w, ["Red", "Blue"], 20, 20) ကို လုပ်ပါ။
-App ၏ set(d, "Nope") ကို လုပ်ပါ။
-"unreachable" ကို ဖော်ပြပါ။

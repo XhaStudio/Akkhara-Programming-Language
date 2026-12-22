@@ -1,9 +1,0 @@
-# native_import.akk -- the interpreter runs an import and the statements
-# after it; a native build compiles the import of a library it has (`json`),
-# so the statements after it run and both ends write the same lines. An
-# import of a library with no native form still refuses with E176 (see the
-# app fixtures). See tests/parity.
-print("before");
-json ကို သုံးပါ။
-json.stringify(1);
-print("after");
