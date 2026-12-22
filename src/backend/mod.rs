@@ -101,6 +101,9 @@ pub(crate) fn backends() -> Vec<Box<dyn Backend>> {
         Box::new(Native {
             target: Target::WindowsX86_64,
         }),
+        Box::new(Native {
+            target: Target::MacX86_64,
+        }),
         Box::new(AArch64),
     ]
 }
@@ -119,6 +122,26 @@ pub(crate) fn host() -> Result<Box<dyn Backend>, String> {
     )))
 }
 
+/// The backend for `triple`, as written with `--target`.
+pub(crate) fn backend_for(triple: &str) -> Result<Box<dyn Backend>, String> {
+    let listed = backends();
+    let available: Vec<String> = listed
+        .iter()
+        .map(|backend| backend.triple().to_string())
+        .collect();
+    if let Some(backend) = listed
+        .into_iter()
+        .find(|backend| backend.triple().to_string() == triple)
+    {
+        return Ok(backend);
+    }
+    Err(x86_64::unsupported(&format!(
+        "the target `{}` (available targets: {})",
+        triple,
+        available.join(", ")
+    )))
+}
+
 /// `akk build <file>` for a program that imports script or package libraries:
 /// they are compiled into the executable, so a call written
 /// `Tools ၏ greet("Aung")` is a call to `greet` after the build.
@@ -132,6 +155,7 @@ pub(crate) fn build_source_with_libraries(
     loader: &mut crate::project::library::LibraryLoader,
     out: &Path,
     optimize: bool,
+    target: Option<&str>,
 ) -> Result<(), String> {
     let tokens = crate::frontend::lexer::lex_source(source)?;
     let stmts = crate::frontend::parser::parse_source(&tokens, source)?;
@@ -145,7 +169,7 @@ pub(crate) fn build_source_with_libraries(
     let names: std::collections::HashSet<String> =
         units.iter().map(|unit| unit.name.clone()).collect();
     resolve_script_calls(&mut program, &names);
-    finish(program, out, optimize)
+    finish(program, out, optimize, target)
 }
 
 /// HIR -> MIR, with the middle end's refusal reported as the native backend's
@@ -222,13 +246,33 @@ fn run_passes(program: &mut MirProgram, optimize: bool) -> Result<(), String> {
 }
 
 /// The tail every build shares: the pass pipeline, then machine code written
-/// to `out`.
-fn finish(mut program: MirProgram, out: &Path, optimize: bool) -> Result<(), String> {
+/// to `out`. `target` is the `--target` triple, or `None` for this host.
+fn finish(
+    mut program: MirProgram,
+    out: &Path,
+    optimize: bool,
+    target: Option<&str>,
+) -> Result<(), String> {
     run_passes(&mut program, optimize)?;
-    let backend = host()?;
+    let backend = match target {
+        Some(triple) => backend_for(triple)?,
+        None => host()?,
+    };
     let mut image = backend.image(&program)?;
     let bytes = backend.executable(&mut image)?;
-    link::write(out, &bytes)
+    link::write(out, &bytes)?;
+    // A file for another target cannot run here: say so, so the user is not
+    // left to try it and see the operating system refuse it.
+    if let Some(host_triple) = TargetTriple::host() {
+        let built_for = backend.triple();
+        if built_for != host_triple {
+            eprintln!(
+                "Cross-compiled for {}; this host ({}) cannot run the result.",
+                built_for, host_triple
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Write a call into a compiled-in script library as a call to the function
@@ -336,11 +380,20 @@ mod tests {
             .collect();
         assert!(triples.contains(&"x86_64-unknown-linux-gnu".to_string()));
         assert!(triples.contains(&"x86_64-pc-windows-msvc".to_string()));
-        assert_eq!(x86.len(), 2);
+        assert_eq!(x86.len(), 3);
         assert!(listed
             .iter()
             .any(|backend| backend.name() == "aarch64"
                 && backend.triple().to_string() == "aarch64-unknown-linux-gnu"));
+    }
+
+    #[test]
+    fn macos_target_compiles_a_hello_program() {
+        let program = mir_for("\"hi\" ကို ဖော်ပြပါ။");
+        let backend = backend_for("x86_64-apple-darwin").expect("macOS backend");
+        let mut image = backend.image(&program).expect("macOS code");
+        let file = backend.executable(&mut image).expect("mach-o");
+        assert_eq!(&file[0..4], &0xFEED_FACFu32.to_le_bytes());
     }
 
     #[test]
@@ -354,6 +407,24 @@ mod tests {
             Err(error) => assert!(error.contains("E177"), "{}", error),
             Ok(_) => panic!("the aarch64 skeleton must refuse"),
         }
+    }
+
+    #[test]
+    fn backend_for_selects_by_triple() {
+        let windows = backend_for("x86_64-pc-windows-msvc").expect("windows backend");
+        assert_eq!(windows.name(), "x86_64");
+        let linux = backend_for("x86_64-unknown-linux-gnu").expect("linux backend");
+        assert_eq!(linux.name(), "x86_64");
+        let arm = backend_for("aarch64-unknown-linux-gnu").expect("aarch64 backend");
+        assert_eq!(arm.name(), "aarch64");
+        let mac = backend_for("x86_64-apple-darwin").expect("macOS backend");
+        assert_eq!(mac.name(), "x86_64");
+        let error = match backend_for("riscv64-unknown-linux-gnu") {
+            Err(error) => error,
+            Ok(_) => panic!("an unknown target must be refused"),
+        };
+        assert!(error.contains("E177"), "{}", error);
+        assert!(error.contains("x86_64-unknown-linux-gnu"), "{}", error);
     }
 
     #[test]

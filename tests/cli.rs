@@ -966,6 +966,64 @@ fn if_structure_problems_report_and_control_execution() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `akk build --target <triple>` picks the backend by triple: building for
+/// the other x86-64 target writes that platform's file format, and stderr
+/// says this host cannot run the result.
+#[test]
+fn cross_target_build_writes_a_file_for_the_other_x86_64_target() {
+    let (triple, magic) = if cfg!(windows) {
+        ("x86_64-unknown-linux-gnu", &b"\x7FELF"[..])
+    } else {
+        ("x86_64-pc-windows-msvc", &b"MZ"[..])
+    };
+    let dir = std::env::temp_dir().join(format!("akk-cross-build-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("cross.akk");
+    std::fs::write(&source, "1 ကို ဖော်ပြပါ။\n").unwrap();
+    let output = run(&[
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("--target"),
+        OsStr::new(triple),
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        text(&output.stderr)
+    );
+    let stdout = text(&output.stdout);
+    let out = PathBuf::from(stdout.trim().lines().last().expect("output path"));
+    let bytes = std::fs::read(&out).expect("built file");
+    assert!(bytes.starts_with(magic), "wrong format for {triple}");
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("cannot run"), "stderr: {stderr}");
+    assert!(stderr.contains(triple), "stderr: {stderr}");
+    let _ = std::fs::remove_file(&out);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A `--target` triple with no backend is refused with E177 and the available
+/// targets are listed.
+#[test]
+fn unknown_target_is_refused_with_e177() {
+    let dir = std::env::temp_dir().join(format!("akk-unknown-target-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("unknown.akk");
+    std::fs::write(&source, "1 ကို ဖော်ပြပါ။\n").unwrap();
+    let output = run(&[
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("--target=riscv64-unknown-linux-gnu"),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("E177"), "stderr: {stderr}");
+    assert!(stderr.contains("riscv64-unknown-linux-gnu"), "stderr: {stderr}");
+    assert!(stderr.contains("x86_64-unknown-linux-gnu"), "stderr: {stderr}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every `.akk` file under `tests/fixtures/` should be registered above, so a
 /// new fixture can't be added without also saying what it should do.
 #[test]

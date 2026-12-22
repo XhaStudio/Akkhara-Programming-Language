@@ -10,8 +10,36 @@ use std::path::{Path, PathBuf};
 /// `[build] output` (or `[target.windows] output` on Windows) and the
 /// platform's executable suffix.
 pub(crate) fn manifest_output_path(manifest: &manifest::Manifest) -> Result<PathBuf, String> {
+    manifest_output_path_for(manifest, None)
+}
+
+/// Whether `target` (an optional `--target` triple) is Windows; `None` means
+/// this host.
+pub(crate) fn target_is_windows(target: Option<&str>) -> bool {
+    match target {
+        Some(triple) => triple.contains("windows"),
+        None => cfg!(windows),
+    }
+}
+
+/// The executable suffix for `target`: `.exe` for Windows, nothing for the
+/// other supported targets; `None` keeps this host's suffix.
+pub(crate) fn target_suffix(target: Option<&str>) -> &'static str {
+    match target {
+        None => std::env::consts::EXE_SUFFIX,
+        Some(triple) if triple.contains("windows") => ".exe",
+        Some(_) => "",
+    }
+}
+
+/// `manifest_output_path`, choosing the Windows output name and suffix for
+/// `target` instead of the host.
+pub(crate) fn manifest_output_path_for(
+    manifest: &manifest::Manifest,
+    target: Option<&str>,
+) -> Result<PathBuf, String> {
     let mut name = manifest.build.output.clone();
-    if cfg!(windows) {
+    if target_is_windows(target) {
         if let Some(windows) = &manifest.windows_output {
             if !windows.is_empty() {
                 name = windows.clone();
@@ -19,7 +47,7 @@ pub(crate) fn manifest_output_path(manifest: &manifest::Manifest) -> Result<Path
         }
     }
     check_output_name(&name)?;
-    let suffix = std::env::consts::EXE_SUFFIX;
+    let suffix = target_suffix(target);
     if !suffix.is_empty() && !name.ends_with(suffix) {
         name.push_str(suffix);
     }
@@ -139,12 +167,17 @@ pub(crate) fn single_file_cache_path(file: &str) -> PathBuf {
 /// The executable `akk build <file>` writes: `<file_name>` plus the
 /// platform's executable suffix (`.exe` on Windows), beside the source.
 pub(crate) fn single_file_output(file: &str) -> PathBuf {
+    single_file_output_for(file, None)
+}
+
+/// `single_file_output` with the suffix of `target` instead of the host.
+pub(crate) fn single_file_output_for(file: &str, target: Option<&str>) -> PathBuf {
     let path = Path::new(file);
     let mut name = path
         .file_stem()
         .map(|stem| stem.to_os_string())
         .unwrap_or_else(|| std::ffi::OsString::from("program"));
-    name.push(std::env::consts::EXE_SUFFIX);
+    name.push(target_suffix(target));
     path.with_file_name(name)
 }
 
@@ -237,7 +270,7 @@ fn write_info(path: &Path, warnings: &[String], error: &str) {
 /// before a byte is written, so no executable appears for a program the
 /// backend cannot compile; instead a failed build writes `<file_name>_info.akop`
 /// beside the source with the warnings it found and the error itself.
-pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
+pub(crate) fn cmd_build_file(file: &str, optimize: bool, target: Option<&str>) -> i32 {
     let src = match fs::read_to_string(file) {
         Ok(src) => src,
         Err(e) => {
@@ -245,7 +278,7 @@ pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
             return 1;
         }
     };
-    let out = single_file_output(file);
+    let out = single_file_output_for(file, target);
     // A script next to the file (or in the working directory) is compiled in,
     // the same way a run finds it.
     let search_dirs: Vec<PathBuf> = env::current_dir().into_iter().collect();
@@ -255,7 +288,7 @@ pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
         &search_dirs,
         &[],
     );
-    match crate::backend::build_source_with_libraries(&src, &mut loader, &out, optimize) {
+    match crate::backend::build_source_with_libraries(&src, &mut loader, &out, optimize, target) {
         Ok(()) => {
             // A program that now compiles leaves no stale diagnostics file
             // from an earlier failed build.
@@ -277,7 +310,7 @@ pub(crate) fn cmd_build_file(file: &str, optimize: bool) -> i32 {
 /// The output is machine code for this machine, built by the same backend a
 /// run uses, so a built file runs without `akk` and without an interpreter.
 /// Building never runs the program and writes no `.akop`.
-pub(crate) fn cmd_build(no_warn: bool) -> i32 {
+pub(crate) fn cmd_build(no_warn: bool, target: Option<&str>) -> i32 {
     let cwd = match env::current_dir() {
         Ok(cwd) => cwd,
         Err(e) => {
@@ -318,7 +351,7 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
         return 1;
     }
 
-    let out = match manifest_output_path(&manifest) {
+    let out = match manifest_output_path_for(&manifest, target) {
         Ok(out) => out,
         Err(e) => {
             eprintln!("{}", e);
@@ -448,6 +481,7 @@ pub(crate) fn cmd_build(no_warn: bool) -> i32 {
         &mut loader,
         &out,
         manifest.build.optimize,
+        target,
     ) {
         return fail(&static_warnings, &e);
     }

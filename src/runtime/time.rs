@@ -14,16 +14,24 @@
 use crate::backend::x86_64::encode::*;
 use crate::backend::x86_64::{Code, Data};
 use crate::runtime::print::call_import;
+use crate::runtime::Target;
 
 /// Emit the two routines. `sleep` and `now` are the loader-filled import
-/// slots on Windows, or `None` where the shims are syscalls.
-pub(crate) fn emit(code: &mut Code, data: &mut Data, sleep: Option<u32>, now: Option<u32>) {
+/// slots on Windows, or `None` where the shims are syscalls (Linux and
+/// Darwin, each with its own syscall numbers).
+pub(crate) fn emit(
+    code: &mut Code,
+    data: &mut Data,
+    target: Target,
+    sleep: Option<u32>,
+    now: Option<u32>,
+) {
     let identity_e061 = data.intern("E061");
     let e061_pre = data.intern("E061 စောင့်ရန် အချိန်တန်ဖိုး (");
     let e061_suf = data.intern(") သည် မှန်ကန်သော ကိန်းဂဏန်း မဟုတ်ပါ။");
 
-    emit_now(code, now);
-    emit_wait(code, sleep, identity_e061, e061_pre, e061_suf);
+    emit_now(code, target, now);
+    emit_wait(code, target, sleep, identity_e061, e061_pre, e061_suf);
     emit_display(code);
 }
 
@@ -82,7 +90,7 @@ fn emit_display(code: &mut Code) {
 /// Windows hands back a `FILETIME` in 100-nanosecond ticks since 1601; the
 /// difference between the two epochs is 11644473600 seconds, which is the
 /// constant subtracted below before the division into seconds.
-fn emit_now(code: &mut Code, now: Option<u32>) {
+fn emit_now(code: &mut Code, target: Target, now: Option<u32>) {
     code.label("rt_time_now");
     code.push(RBP);
     code.mov_rbp_rsp();
@@ -100,14 +108,25 @@ fn emit_now(code: &mut Code, now: Option<u32>) {
             code.xor_rr(RDX, RDX);
             code.div(RCX);
         }
-        None => {
-            // `clock_gettime(CLOCK_REALTIME = 0, &timespec)`.
-            code.mov_imm32_zero(RDI, 0);
-            code.lea_disp8(RSI, RBP, -16);
-            code.mov_imm32_zero(RAX, 228);
-            code.syscall();
-            code.load(RAX, -16);
-        }
+        None => match target {
+            Target::MacX86_64 => {
+                // `gettimeofday(&timeval, NULL)`: syscall 116; tv_sec is the
+                // first word of the `{ sec, usec }` pair at `rbp - 16`.
+                code.lea_disp8(RDI, RBP, -16);
+                code.mov_imm32_zero(RSI, 0);
+                code.mov_imm64(RAX, 0x200_0074);
+                code.syscall();
+                code.load(RAX, -16);
+            }
+            _ => {
+                // `clock_gettime(CLOCK_REALTIME = 0, &timespec)`.
+                code.mov_imm32_zero(RDI, 0);
+                code.lea_disp8(RSI, RBP, -16);
+                code.mov_imm32_zero(RAX, 228);
+                code.syscall();
+                code.load(RAX, -16);
+            }
+        },
     }
     code.leave();
     code.ret();
@@ -116,7 +135,14 @@ fn emit_now(code: &mut Code, now: Option<u32>) {
 /// `rt_time_wait`: `rdi` holds the double's bits. A non-finite or negative
 /// amount raises `E061` with the interpreter's sentence, the number rendered
 /// by the same writer `print` uses.
-fn emit_wait(code: &mut Code, sleep: Option<u32>, identity: u32, pre: u32, suf: u32) {
+fn emit_wait(
+    code: &mut Code,
+    target: Target,
+    sleep: Option<u32>,
+    identity: u32,
+    pre: u32,
+    suf: u32,
+) {
     code.label("rt_time_wait");
     code.push(RBP);
     code.mov_rbp_rsp();
@@ -149,21 +175,42 @@ fn emit_wait(code: &mut Code, sleep: Option<u32>, identity: u32, pre: u32, suf: 
             call_import(code, slot);
         }
         None => {
-            // `nanosleep(&timespec)`: whole seconds and the rest in
-            // nanoseconds; `rbp - 32` is the `{ sec, nsec }` pair, contiguous.
+            // Whole seconds first; the pair at `rbp - 32` is contiguous.
             code.cvttsd2si(RCX, XMM0);
             code.store(-32, RCX);
             code.cvtsi2sd(XMM1, RCX);
             code.subsd(XMM0, XMM1);
-            code.mov_imm64(RCX, 0x41CD_CD65_0000_0000);
-            code.movq_xmm_gpr(XMM1, RCX);
-            code.mulsd(XMM0, XMM1);
-            code.cvttsd2si(RCX, XMM0);
-            code.store(-24, RCX);
-            code.lea_disp8(RDI, RBP, -32);
-            code.mov_imm32_zero(RSI, 0);
-            code.mov_imm32_zero(RAX, 35);
-            code.syscall();
+            match target {
+                Target::MacX86_64 => {
+                    // `select(0, NULL, NULL, NULL, &timeval)`: syscall 93; the
+                    // remainder becomes microseconds (`1e6`, not nanoseconds).
+                    code.mov_imm64(RCX, 0x412E_8480_0000_0000);
+                    code.movq_xmm_gpr(XMM1, RCX);
+                    code.mulsd(XMM0, XMM1);
+                    code.cvttsd2si(RCX, XMM0);
+                    code.store(-24, RCX);
+                    code.xor_rr(RDI, RDI);
+                    code.xor_rr(RSI, RSI);
+                    code.xor_rr(RDX, RDX);
+                    code.xor_rr(R10, R10);
+                    code.lea_disp8(R8, RBP, -32);
+                    code.mov_imm64(RAX, 0x200_005D);
+                    code.syscall();
+                }
+                _ => {
+                    // `nanosleep(&timespec)`: whole seconds and the rest in
+                    // nanoseconds; `rbp - 32` is the `{ sec, nsec }` pair.
+                    code.mov_imm64(RCX, 0x41CD_CD65_0000_0000);
+                    code.movq_xmm_gpr(XMM1, RCX);
+                    code.mulsd(XMM0, XMM1);
+                    code.cvttsd2si(RCX, XMM0);
+                    code.store(-24, RCX);
+                    code.lea_disp8(RDI, RBP, -32);
+                    code.mov_imm32_zero(RSI, 0);
+                    code.mov_imm32_zero(RAX, 35);
+                    code.syscall();
+                }
+            }
         }
     }
     code.mov_imm32_zero(RAX, 0);

@@ -95,7 +95,7 @@ pub(crate) fn declare_imports(
     target: Target,
 ) -> FileApi {
     match target {
-        Target::LinuxX86_64 => FileApi::default(),
+        Target::LinuxX86_64 | Target::MacX86_64 => FileApi::default(),
         Target::WindowsX86_64 => FileApi {
             multi_to_wide: Some(import(data, imports, "MultiByteToWideChar")),
             wide_to_multi: Some(import(data, imports, "WideCharToMultiByte")),
@@ -181,7 +181,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, target: Target, api: FileAp
             emit_windows_delete(code, &api, &words);
             emit_windows_list(code, &api, &words);
         }
-        Target::LinuxX86_64 => {
+        Target::LinuxX86_64 | Target::MacX86_64 => {
             emit_linux_path(code);
             emit_linux_detail(code, data, &words);
             emit_linux_read(code, &words);

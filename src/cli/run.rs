@@ -398,7 +398,7 @@ pub(crate) fn run_compiled_project(manifest: &manifest::Manifest, no_warn: bool)
         eprintln!();
         return run_executable(&out, &[]);
     }
-    let code = cmd_build(no_warn);
+    let code = cmd_build(no_warn, None);
     if code != 0 {
         return code;
     }
@@ -572,7 +572,7 @@ pub(crate) fn build_single_file(
         &search_dirs,
         &dependencies,
     );
-    match crate::backend::build_source_with_libraries(&src, &mut loader, &out, true) {
+    match crate::backend::build_source_with_libraries(&src, &mut loader, &out, true, None) {
         Ok(()) => {
             progress::compiled_in(started.elapsed().as_secs_f64());
             Ok(())
@@ -608,7 +608,7 @@ fn run_native(
             ));
         }
     }
-    crate::backend::build_source_with_libraries(source, loader, out, true).map_err(|e| (e, 1))?;
+    crate::backend::build_source_with_libraries(source, loader, out, true, None).map_err(|e| (e, 1))?;
 
     let exe = fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf());
     let started = std::time::Instant::now();

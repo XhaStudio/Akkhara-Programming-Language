@@ -24,6 +24,11 @@ pub(crate) struct Platform {
     pub(crate) sleep: Option<u32>,
     /// `GetSystemTimeAsFileTime`, which `time.rs` calls for `ယခု`.
     pub(crate) now: Option<u32>,
+    /// `SetConsoleOutputCP`, which `rt_console_init` calls so UTF-8 bytes
+    /// written to the Windows console show as text (Myanmar included).
+    pub(crate) set_output_cp: Option<u32>,
+    /// `SetConsoleCP`, the matching input codepage for `input`.
+    pub(crate) set_input_cp: Option<u32>,
 }
 
 /// Reserve the slots the Windows shims call through. They are reserved first
@@ -35,7 +40,7 @@ pub(crate) fn declare_imports(
     target: Target,
 ) -> Platform {
     match target {
-        Target::LinuxX86_64 => Platform::default(),
+        Target::LinuxX86_64 | Target::MacX86_64 => Platform::default(),
         Target::WindowsX86_64 => {
             let handle = data.reserve_slot();
             imports.push(Import {
@@ -79,6 +84,18 @@ pub(crate) fn declare_imports(
                 name: "GetSystemTimeAsFileTime",
                 slot: now,
             });
+            let set_output_cp = data.reserve_slot();
+            imports.push(Import {
+                dll: "kernel32.dll",
+                name: "SetConsoleOutputCP",
+                slot: set_output_cp,
+            });
+            let set_input_cp = data.reserve_slot();
+            imports.push(Import {
+                dll: "kernel32.dll",
+                name: "SetConsoleCP",
+                slot: set_input_cp,
+            });
             Platform {
                 handle: Some(handle),
                 write: Some(write),
@@ -87,6 +104,8 @@ pub(crate) fn declare_imports(
                 virtual_alloc: Some(virtual_alloc),
                 sleep: Some(sleep),
                 now: Some(now),
+                set_output_cp: Some(set_output_cp),
+                set_input_cp: Some(set_input_cp),
             }
         }
     }
@@ -99,15 +118,19 @@ const STDERR: (u32, u32) = (2, -12i32 as u32);
 
 /// `write(ptr = rax, length = rcx)` to stdout and to stderr, then
 /// `exit(code = rax)`.
-pub(crate) fn emit_write_and_exit(code: &mut Code, platform: &Platform) {
-    emit_write(code, platform, "rt_write", STDOUT);
-    emit_write(code, platform, "rt_write_err", STDERR);
+pub(crate) fn emit_write_and_exit(code: &mut Code, platform: &Platform, target: Target) {
+    emit_write(code, platform, target, "rt_write", STDOUT);
+    emit_write(code, platform, target, "rt_write_err", STDERR);
 
     code.label("rt_exit");
     match platform.exit {
         None => {
             code.mov_rr(RDI, RAX);
-            code.mov_imm32_zero(RAX, 60);
+            // Linux: exit is syscall 60. Darwin: BSD syscall 1, class bit set.
+            match target {
+                Target::MacX86_64 => code.mov_imm64(RAX, 0x200_0001),
+                _ => code.mov_imm32_zero(RAX, 60),
+            }
             code.syscall();
             code.ud2();
         }
@@ -121,16 +144,46 @@ pub(crate) fn emit_write_and_exit(code: &mut Code, platform: &Platform) {
     }
 }
 
+/// `rt_console_init`: switch a Windows console to UTF-8 so text the program
+/// prints shows its real characters instead of the current codepage's
+/// mojibake. This is what `main` calls first; on Linux it does nothing and is
+/// not emitted.
+pub(crate) fn emit_console_init(code: &mut Code, platform: &Platform) {
+    code.label("rt_console_init");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    if let Some(slot) = platform.set_output_cp {
+        code.mov_imm32_zero(RCX, 65001);
+        call_import(code, slot);
+    }
+    if let Some(slot) = platform.set_input_cp {
+        code.mov_imm32_zero(RCX, 65001);
+        call_import(code, slot);
+    }
+    code.leave();
+    code.ret();
+}
+
 /// One `write` routine: `write(pointer = rax, length = rcx)` to `stream`.
-fn emit_write(code: &mut Code, platform: &Platform, label: &str, stream: (u32, u32)) {
+fn emit_write(
+    code: &mut Code,
+    platform: &Platform,
+    target: Target,
+    label: &str,
+    stream: (u32, u32),
+) {
     code.label(label);
     match platform.handle {
         None => {
-            // Linux: write(fd, ptr, len), by syscall.
+            // Linux: write(fd, ptr, len), syscall 1. Darwin: syscall 4 with
+            // the BSD class bit (0x2000000).
             code.mov_rr(RDX, RCX);
             code.mov_rr(RSI, RAX);
             code.mov_imm32_zero(RDI, stream.0);
-            code.mov_imm32_zero(RAX, 1);
+            match target {
+                Target::MacX86_64 => code.mov_imm64(RAX, 0x200_0004),
+                _ => code.mov_imm32_zero(RAX, 1),
+            }
             code.syscall();
             code.ret();
         }
@@ -304,4 +357,29 @@ pub(crate) fn emit_str(code: &mut Code, data: &mut Data) {
     code.call("rt_write_newline");
     code.leave();
     code.ret();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_declares_the_console_codepage_imports() {
+        let mut data = Data::default();
+        let mut imports = Vec::new();
+        let platform = declare_imports(&mut data, &mut imports, Target::WindowsX86_64);
+        let names: Vec<&str> = imports.iter().map(|import| import.name).collect();
+        assert!(names.contains(&"SetConsoleOutputCP"), "{:?}", names);
+        assert!(names.contains(&"SetConsoleCP"), "{:?}", names);
+        assert!(platform.set_output_cp.is_some());
+        assert!(platform.set_input_cp.is_some());
+        let mut linux_imports = Vec::new();
+        let linux = declare_imports(&mut Data::default(), &mut linux_imports, Target::LinuxX86_64);
+        assert!(linux_imports.is_empty());
+        assert!(linux.set_output_cp.is_none());
+        let mut mac_imports = Vec::new();
+        let mac = declare_imports(&mut Data::default(), &mut mac_imports, Target::MacX86_64);
+        assert!(mac_imports.is_empty());
+        assert!(mac.set_output_cp.is_none());
+    }
 }

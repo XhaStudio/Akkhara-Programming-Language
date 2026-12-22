@@ -26,6 +26,9 @@ pub(crate) fn linker(target: Target) -> Box<dyn Linker> {
     match target {
         Target::LinuxX86_64 => Box::new(LinuxLinker),
         Target::WindowsX86_64 => Box::new(WindowsLinker),
+        // macOS is a Unix: writing the bytes and setting the executable bit is
+        // the same file operation.
+        Target::MacX86_64 => Box::new(LinuxLinker),
     }
 }
 
@@ -44,7 +47,7 @@ mod tests {
 
     #[test]
     fn each_target_writes_the_bytes_to_disk() {
-        for (index, target) in [Target::LinuxX86_64, Target::WindowsX86_64]
+        for (index, target) in [Target::LinuxX86_64, Target::WindowsX86_64, Target::MacX86_64]
             .into_iter()
             .enumerate()
         {

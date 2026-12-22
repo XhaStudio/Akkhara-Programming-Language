@@ -772,7 +772,7 @@ mod request_check {
         code.mov_imm32_zero(RAX, 3);
         code.call("rt_exit");
 
-        crate::runtime::print::emit_write_and_exit(&mut code, &platform);
+        crate::runtime::print::emit_write_and_exit(&mut code, &platform, target);
         crate::runtime::print::emit_int(&mut code, &mut data);
         crate::runtime::print::emit_str(&mut code, &mut data);
         crate::runtime::heap::emit(&mut code, &mut data, target, &platform, heap);

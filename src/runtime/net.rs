@@ -87,7 +87,7 @@ pub(crate) fn declare_imports(
     target: Target,
 ) -> NetApi {
     match target {
-        Target::LinuxX86_64 => NetApi::default(),
+        Target::LinuxX86_64 | Target::MacX86_64 => NetApi::default(),
         Target::WindowsX86_64 => NetApi {
             startup: Some(import(data, imports, "WSAStartup")),
             socket: Some(import(data, imports, "socket")),
@@ -125,7 +125,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, target: Target, api: NetApi
     let wsadata = data.reserve_arena(512);
     match target {
         Target::WindowsX86_64 => emit_windows(code, api, address, lookup, wsadata),
-        Target::LinuxX86_64 => emit_linux(code, data, address, lookup),
+        Target::LinuxX86_64 | Target::MacX86_64 => emit_linux(code, data, address, lookup),
     }
 }
 
@@ -1420,7 +1420,7 @@ mod socket_check {
         code.mov_imm32_zero(RAX, 0);
         code.call("rt_exit");
 
-        crate::runtime::print::emit_write_and_exit(&mut code, &platform);
+        crate::runtime::print::emit_write_and_exit(&mut code, &platform, target);
         emit(&mut code, &mut data, target, api);
         let (text, data_fixups) = code.finish().expect("the socket routines assemble");
         let (bytes, data_pointers) = data.into_parts();

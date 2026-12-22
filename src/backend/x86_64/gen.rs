@@ -734,6 +734,12 @@ impl Gen {
         name: &str,
         args: &[Operand],
     ) -> Result<(), String> {
+        // macOS has no window runtime yet: every App call is refused there.
+        if self.target == Target::MacX86_64 {
+            return Err(unsupported(&format!(
+                "the `App` call `{name}` on macOS"
+            )));
+        }
         // Linux has the N4-2 window so far: `screen`, `title`, `label`,
         // `button`, `set`, `close` and `run`. The rest still names a refusal
         // rather than a routine that does not exist.
@@ -2428,6 +2434,16 @@ impl Gen {
                         "a library call to \"{canonical}\" ၏ \"{func}\""
                     )));
                 };
+                // macOS reaches the system with syscalls only, so the
+                // libraries that need the file or socket layer are refused
+                // until that layer has a Darwin implementation.
+                if self.target == Target::MacX86_64
+                    && matches!(canonical, "file" | "request" | "server")
+                {
+                    return Err(unsupported(&format!(
+                        "the `{canonical}` library on macOS"
+                    )));
+                }
                 // `server.reply` and `server.redirect` take one optional
                 // trailing argument, as they do when interpreted.
                 let optional = crate::stdlib::native_library_optional_last(canonical, func);
@@ -2938,6 +2954,9 @@ impl Gen {
             MirInst::HttpGet {
                 dest, url, line, ..
             } => {
+                if self.target == Target::MacX86_64 {
+                    return Err(unsupported("an HTTP get on macOS"));
+                }
                 if let Operand::Const(Const::Str(text)) = url {
                     let endpoint = crate::backend::request_url::check(text, self.target)?;
                     if endpoint.secure() {

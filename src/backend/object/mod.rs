@@ -1,9 +1,8 @@
 //! Executable image writers, one per platform container.
 //!
 //! `ObjectWriter` is the common interface: the backend and the runtime test
-//! helpers ask `writer` for a target and call `write`. `elf` and `pe` produce a
-//! complete runnable file; `macho` is a note until there is an aarch64/macOS
-//! backend to write for.
+//! helpers ask `writer` for a target and call `write`. `elf`, `pe` and `macho`
+//! each produce a complete runnable file for their platform.
 
 pub(crate) mod elf;
 pub(crate) mod macho;
@@ -23,6 +22,7 @@ pub(crate) fn writer(target: Target) -> Box<dyn ObjectWriter> {
     match target {
         Target::LinuxX86_64 => Box::new(elf::Elf),
         Target::WindowsX86_64 => Box::new(pe::Pe),
+        Target::MacX86_64 => Box::new(macho::Macho),
     }
 }
 

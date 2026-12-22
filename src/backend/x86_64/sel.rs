@@ -125,6 +125,12 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
         code.push(RBP);
         code.mov_rbp_rsp();
         code.sub_rsp(slots.frame);
+        // On Windows the console must be set to UTF-8 before the first write,
+        // or Myanmar (and any non-ASCII) text prints as the old codepage's
+        // mojibake. `rt_console_init` is emitted only for a Windows target.
+        if index == 0 && target == Target::WindowsX86_64 {
+            code.call("rt_console_init");
+        }
         // The parameters arrive in registers and live in frame slots from the
         // first instruction on.
         for (position, param) in function.params.iter().enumerate() {

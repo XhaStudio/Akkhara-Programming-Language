@@ -50,14 +50,17 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data, target: Target, platform: &
 
     code.label("rt_input_read");
     match target {
-        Target::LinuxX86_64 => {
-            // read(0, buffer + length, 1)
+        Target::LinuxX86_64 | Target::MacX86_64 => {
+            // read(0, buffer + length, 1): syscall 0 on Linux, 3 on Darwin.
             code.mov_imm32_zero(RDI, 0);
             code.mov_data_address(RSI, buffer);
             code.load(RCX, -8);
             code.add_rr(RSI, RCX);
             code.mov_imm32_zero(RDX, 1);
-            code.mov_imm32_zero(RAX, 0);
+            match target {
+                Target::MacX86_64 => code.mov_imm64(RAX, 0x200_0003),
+                _ => code.mov_imm32_zero(RAX, 0),
+            }
             code.syscall();
             code.test_rr(RAX, RAX);
             code.jcc(CC_LE, "rt_input_done");

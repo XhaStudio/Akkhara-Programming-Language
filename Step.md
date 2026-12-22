@@ -4053,3 +4053,132 @@ N5-1 (runtime imports + URL split), N5-2 (request/response), N5-3
 | `cargo test --test cli` (Windows) | **၉ အောင်၊ ၀ ကျ** | exit 0 |
 | `cargo test --test build` (Windows) | **၄၂ အောင်၊ ၀ ကျ** | ၃၄.၄၃ စက္ကန့် |
 | `cargo build --bin akk` (Windows) | အောင် | exit 0 |
+
+### check — Backend B-10: cross-compilation `--target` (၂၀၂၆ ဒီဇင်ဘာ ၂၂)
+
+**စစ်မည့်အချက်:**
+
+1. `akk build` (file နှင့် project နှစ်မျိုးလုံး) တွင် `--target <triple>`
+   (နှင့် `--target=<triple>`) လက်ခံရမည်။
+2. Backend ကို host အစား triple အလိုက် ရွေးရမည်; triple မသိလျှင်
+   `E177` ဖြင့် ငြင်းပြီး ရနိုင်သော target များကို ပြရမည်။
+3. Host က result ကို မ run နိုင်လျှင် ရှင်းလင်းစွာ ပြရမည်။
+4. ဒုတိယ target အတွက် build လုပ်လျှင် ဖိုင် ထွက်ရမည်။
+5. `cargo test --bin akk`, `--test cli`, `--test build` နှင့်
+   `cargo build --bin akk` အောင်ရမည်။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/cli/mod.rs`: `--target <triple>` / `--target=<triple>` ကို global flags
+  အဖြစ် ဖတ်ပြီး `cmd_build`/`cmd_build_file` သို့ ပို့သည်; usage စာသား ပြင်သည်။
+- `src/backend/mod.rs`: `backend_for(triple)` factory; တူသော triple ရှိသော
+  backend ကို ပြန်သည်၊ မရှိလျှင် `E177` (ရနိုင်သော target များ စာရင်း ပါ);
+  `finish()`/`build_source_with_libraries()` တွင် target parameter ထည့်သည်;
+  cross target ဖြစ်လျှင် stderr တွင် `Cross-compiled for <triple>; this host
+  (<host>) cannot run the result.` ရေးသည်; test ၁ ခု ထည့်သည်
+  (`backend_for_selects_by_triple`)。
+- `src/cli/build.rs`: target အလိုက် executable suffix (`.exe` / မရှိ) နှင့်
+  `[target.windows] output` ရွေးမှု; `manifest_output_path_for`,
+  `single_file_output_for` ထည့်သည်။
+- `src/cli/run.rs`: `cmd_build` နှင့် `build_source_with_libraries` ခေါ်ပုံကို
+  target `None` ဖြင့် ပြင်သည်။
+- `tests/cli.rs`: test ၂ ခု ထည့်သည် —
+  `cross_target_build_writes_a_file_for_the_other_x86_64_target` (Windows တွင်
+  Linux ELF; Linux တွင် Windows MZ, stderr တွင် "cannot run" ပါခြင်း) နှင့်
+  `unknown_target_is_refused_with_e177`။
+- `Backend.md`: B-10 ပြီးကြောင်း မှတ်သည်; test အရေအတွက်ကို ၂၈၀ / CLI ၁၁
+  ဟု ပြင်သည်။
+- `knowledge.md`: unit test ၂၈၀; CLI ၁၁; B-1..B-10 ပြီးကြောင်း၊ B-11 နောက်ဟု
+  မှတ်သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo test --bin akk` (Windows) | **၂၈၀ အောင်၊ ၀ ကျ** | backend test ၁ ခု အပါဝင်; ၅၃.၁၄ စက္ကန့် |
+| `cargo test --test cli` (Windows) | **၁၁ အောင်၊ ၀ ကျ** | cross-target test ၂ ခု အပါဝင်; ၈.၂၅ စက္ကန့် |
+| `cargo test --test build` (Windows) | **၄၂ အောင်၊ ၀ ကျ** | ၅၀.၅၆ စက္ကန့် |
+| `cargo build --bin akk` (Windows) | အောင် | exit 0 |
+
+### check — Windows console UTF-8 (Myanmar font) ပြင်ဆင်မှု (၂၀၂၆ ဒီဇင်ဘာ ၂၂)
+
+**ပြဿနာ:** Windows တွင် native program က မြန်မာစာ (သို့မဟုတ် ASCII မဟုတ်သော
+စာသား) ကို print လုပ်လျှင် console ၏ လက်ရှိ codepage (e.g. 437/1252) ဖြင့်
+ဖတ်သဖြင့် mojibake (`á€…á€®...`) ပေါ်သည်။ UTF-8 bytes ကို Windows console
+က UTF-8 အဖြစ် မ ဖတ်သောကြောင့် ဖြစ်သည်။
+
+**စစ်မည့်အချက်:**
+
+1. Windows target တွင် program စတင်သည့်အခါ console output/input codepage ကို
+   UTF-8 (65001) သတ်မှတ်ရမည်။
+2. Linux target တွင် ထို ခေါ်ဆိုမှု မ ပါရ။
+3. Output bytes (pipe/file) မပြောင်းရ; native suite အောင်ရမည်။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/runtime/print.rs`: `Platform` တွင် `set_output_cp`/`set_input_cp` ထည့်သည်;
+  `kernel32.dll` imports တွင် `SetConsoleOutputCP` နှင့် `SetConsoleCP`
+  ထည့်သည်; `rt_console_init` (rcx = 65001 ဖြင့် နှစ်ခုလုံးကို ခေါ်သည်) emit
+  လုပ်သည်; test ၁ ခု ထည့်သည်
+  (`windows_declares_the_console_codepage_imports`)။
+- `src/runtime/mod.rs`: Windows target တွင် `print::emit_console_init` ကို
+  ခေါ်သည်။
+- `src/backend/x86_64/sel.rs`: function 0 (`main`) ၏ prologue ပြီးနောက်တွင်
+  Windows target အတွက် `rt_console_init` ကို ခေါ်သည်။
+- `Backend.md`, `knowledge.md`: unit test ၂၈၁ ဟု ပြင်သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo test --bin akk` (Windows) | **၂၈၁ အောင်၊ ၀ ကျ** | console import test ၁ ခု အပါဝင်; ၅၉.၄၄ စက္ကန့် |
+| `cargo test --test cli` (Windows) | **၁၁ အောင်၊ ၀ ကျ** | ၁၀.၈၈ စက္ကန့် |
+| `cargo test --test build` (Windows) | **၄၂ အောင်၊ ၀ ကျ** | ၆၁.၇၆ စက္ကန့် |
+| `cargo build --bin akk` (Windows) | အောင် | exit 0 |
+| native exe import/bytes စစ်ချက် | အောင် | `SetConsoleOutputCP`/`SetConsoleCP` ပါသည်; piped output က UTF-8 bytes မှန်သည် |
+| `cargo test --test native` (Windows) | **၃၁ အောင်၊ ၀ ကျ** | ၉၂၅.၃၅ စက္ကန့် |
+
+### check — Backend B-11: macOS / Mach-O (၂၀၂၆ ဒီဇင်ဘာ ၂၂)
+
+**စစ်မည့်အချက်:**
+
+1. `src/backend/object/macho.rs` က complete `MH_EXECUTE` Mach-O ဖိုင် ထုတ်ရမည်
+   (`__PAGEZERO`, `__TEXT`, `__DATA`, `LC_LOAD_DYLINKER`, `LC_VERSION_MIN_MACOSX`,
+   `LC_MAIN`)။
+2. `x86_64-apple-darwin` target ကို `backends()` တွင် မှတ်ပုံတင်ရမည်။
+3. runtime က Darwin syscall များ (read/write/exit/mmap/gettimeofday/select) ကို
+   သုံးရမည်; Windows/Linux လမ်းကြောင်း မပြောင်းရ။
+4. Mac တွင် မထောက်ပံ့သေးသော construct များ (`App`, `file`, `request`,
+   `server`, HTTP get) ကို `E177` ဖြင့် ငြင်းရမည်။
+5. `cargo test --bin akk`, `--test cli`, `--test build` နှင့်
+   `cargo build --bin akk` အောင်ရမည်။
+
+**ပြင်ဆင်ချက်:**
+
+- `src/backend/object/macho.rs`: Mach-O writer အသစ် (BASE `0x1_0000_0000`,
+  header + load commands 528 bytes, page-aligned data); test ၂ ခု ထည့်သည်
+  (`the_header_is_a_64_bit_x86_64_executable`, `the_entry_point_is_inside_the_text_section`)။
+- `src/backend/object/mod.rs`: `Target::MacX86_64` ကို `macho::Macho` သို့ ချသည်။
+- `src/backend/link/mod.rs`: Mac ကို `LinuxLinker` (executable bit) ဖြင့်
+  ချသည်။
+- `src/backend/mod.rs`: `Native { target: Target::MacX86_64 }` ကို `backends()`
+  တွင် ထည့်သည်; `macos_target_compiles_a_hello_program` test ၁ ခု ထည့်သည်;
+  `backends_cover_both_x86_64_targets` ကို x86 backend ၃ ခု စစ်ရန် ပြင်သည်။
+- `src/backend/x86_64/gen.rs`: Mac target တွင် `App`, `file`, `request`,
+  `server`, HTTP get ကို `E177` ဖြင့် ငြင်းသည်။
+- `src/runtime/print.rs`, `input.rs`, `heap.rs`, `time.rs`: Darwin syscall
+  နံပါတ်များ (exit 0x2000001, write 0x2000004, read 0x2000003, mmap
+  0x20000C5, gettimeofday 0x2000074, select 0x200005D) ထည့်သည်; Linux
+  လမ်းကြောင်း မပြောင်းပါ။
+- `src/runtime/file.rs`, `net.rs`, `http.rs`: Mac ကို Linux နည်းတူ syscall
+  လမ်းကြောင်း သုံးသည်။
+- `src/runtime/mod.rs`: `Target::MacX86_64` ကို host/emit လမ်းကြောင်းတွင်
+  ထည့်သည်။
+- `Backend.md`, `knowledge.md`: B-11 ပြီးကြောင်း မှတ်သည်; test အရေအတွက်ကို
+  ၂၈၅ / CLI ၁၁ / build ၄၂ ဟု ပြင်သည်။
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+|---|---|---|
+| `cargo test --bin akk` (Windows) | **၂၈၅ အောင်၊ ၀ ကျ** | Mach-O test ၂ ခု + macOS compile test ၁ ခု အပါဝင်; ၉၇.၃၆ စက္ကန့် (serial) |
+| `cargo test --test cli` (Windows) | **၁၁ အောင်၊ ၀ ကျ** | ၇.၇၅ စက္ကန့် |
+| `cargo test --test build` (Windows) | **၄၂ အောင်၊ ၀ ကျ** | ၄၉.၆၂ စက္ကန့် |
+| `cargo build --bin akk` (Windows) | အောင် | exit 0 |
+| cross-build (Windows host) | အောင် | `akk build hello.akk --target x86_64-apple-darwin` က Mach-O ဖိုင် ထုတ်သည်; host က run မရ (stderr: "cannot run") |
+| macOS ပေါ်တွင် run | မစစ်နိုင် | macOS host/cross tooling လိုသည် |
+

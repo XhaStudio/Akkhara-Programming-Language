@@ -1,3 +1,72 @@
+# Akkhara `v3.1.15` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၂
+**အထူးအဆင့် (tag):** `v3.1.15`
+
+ဤဗားရှင်းသည် `Backend.md` ၏ B-10 (cross-compilation `--target`) နှင့်
+B-11 (macOS / Mach-O) ကို ပြီးစီးသည်။ ထို့အပြင် Windows console တွင်
+မြန်မာစာ (နှင့် ASCII မ ဟုတ်သော စာသား) ပေါ်ရန် console codepage ကို
+UTF-8 သတ်မှတ်ပေးသည်။ Program ၏ run-time အပြုအမူ မ ပြောင်းပါ။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ                        | ယခင်         | အခု          |
+| --------------------------- | ------------ | ------------ |
+| `Cargo.toml` / `Cargo.lock` | `3.1.14`     | `3.1.15`     |
+| `akk --version`             | `akk 3.1.14` | `akk 3.1.15` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မ ပြောင်းပါ။
+
+## ၂။ Cross-compilation `--target` (B-10)
+
+- `akk build` (file နှင့် project နှစ်မျိုးလုံး) တွင် `--target <triple>` နှင့်
+  `--target=<triple>` ကို လက်ခံသည်။
+- `backend_for(triple)` က triple အလိုက် backend ကို ရွေးသည်; မသိသော triple ကို
+  `E177` ဖြင့် ငြင်းပြီး ရနိုင်သော target များကို ပြသည်။
+- target မ ကိုက်လျှင် stderr တွင် `Cross-compiled for <triple>; this host
+  (<host>) cannot run the result.` ရေးသည်; ဖိုင်ကို ဆက် ရေးသည်။
+- executable suffix က target အလိုက် ဖြစ်သည် (`.exe` / မရှိ)။
+- Test များ: `tests/cli.rs` တွင် cross-target ELF/MZ test နှင့် unknown-target
+  `E177` test ၂ ခု။
+
+## ၃။ macOS / Mach-O (B-11)
+
+- `src/backend/object/macho.rs`: complete `MH_EXECUTE` Mach-O writer
+  (`__PAGEZERO`, `__TEXT`, `__DATA`, `LC_LOAD_DYLINKER`, `LC_VERSION_MIN_MACOSX`,
+  `LC_MAIN`)။
+- `x86_64-apple-darwin` target ကို `backends()` တွင် မှတ်ပုံတင်သည်။
+- runtime က Darwin syscall များ (read/write/exit/mmap/gettimeofday/select) ကို
+  သုံးသည်။
+- Mac တွင် မထောက်ပံ့သေးသော construct များ (`App`, `file`, `request`,
+  `server`, HTTP get) ကို `E177` ဖြင့် ငြင်းသည်။
+- Windows host တွင် cross-build လုပ်လျှင် valid Mach-O ဖိုင် ထုတ်သည်။
+  macOS ပေါ်တွင် run စစ်ခြင်းကို မ လုပ်နိုင်သေးပါ။
+
+## ၄။ Windows console UTF-8
+
+- Windows target တွင် `main` စတင်သည့်အခါ `SetConsoleOutputCP`/`SetConsoleCP`
+  ကို 65001 (UTF-8) သတ်မှတ်သည်။
+- Linux target တွင် ထို ခေါ်ဆိုမှု မ ပါပါ။
+- Output bytes (pipe/file) မ ပြောင်းပါ။
+
+## ၅။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု                        | ရလဒ်              | မှတ်ချက် |
+| --------------------------------- | ------------------ | -------- |
+| `cargo build --bin akk`           | အောင်              | Windows  |
+| `cargo test --bin akk`            | 285 အောင်၊ 0 ကျ   | Windows (serial) |
+| `cargo test --test cli`           | 11 အောင်၊ 0 ကျ    | Windows  |
+| `cargo test --test build`         | 42 အောင်၊ 0 ကျ   | Windows  |
+| `akk --version`                   | `akk 3.1.15`       | version test |
+
+## ၆။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- macOS ပေါ်တွင် run စစ်ခြင်း မ လုပ်နိုင်သေးပါ (macOS host/cross tooling လိုသည်)။
+- aarch64 backend သည် skeleton သာ ဖြစ်သည်။
+- CP-1..CP-6 (FFI, export, embedding) ကို မ စရသေးပါ။
+
+---
+
 # Akkhara `v3.1.14` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၂

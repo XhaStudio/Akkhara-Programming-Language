@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.1.15
+
+### Added
+
+- Cross-compilation `--target <triple>` / `--target=<triple>` for `akk build`
+  (file and project). `backend_for` selects by triple and refuses unknown
+  triples with `E177`. Output suffix follows the target. A non-host target
+  prints `Cross-compiled for ...; this host (...) cannot run the result.` and
+  still writes the file. Tests: 2 new CLI cases.
+- macOS / Mach-O support: complete `MH_EXECUTE` writer in
+  `src/backend/object/macho.rs`, `x86_64-apple-darwin` in `backends()`,
+  Darwin syscalls in the runtime (read/write/exit/mmap/gettimeofday/select),
+  and `E177` refusals for `App`, `file`, `request`, `server` and HTTP get.
+- Windows console UTF-8: `rt_console_init` sets `SetConsoleOutputCP`/
+  `SetConsoleCP` to 65001 on Windows; Linux emits none of it.
+
+### Tests
+
+- `cargo test --bin akk`: 285 passed.
+- `cargo test --test cli`: 11 passed.
+- `cargo test --test build`: 42 passed.
+
+
 ## 3.1.14
 
 ### Added

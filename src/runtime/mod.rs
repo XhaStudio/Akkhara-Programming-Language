@@ -52,6 +52,7 @@ use crate::backend::x86_64::{Code, Data, Import};
 pub(crate) enum Target {
     LinuxX86_64,
     WindowsX86_64,
+    MacX86_64,
 }
 
 impl Target {
@@ -61,6 +62,8 @@ impl Target {
             Some(Target::LinuxX86_64)
         } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
             Some(Target::WindowsX86_64)
+        } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            Some(Target::MacX86_64)
         } else {
             None
         }
@@ -80,6 +83,12 @@ impl Target {
                 vendor: "pc",
                 os: "windows",
                 abi: "msvc",
+            },
+            Target::MacX86_64 => TargetTriple {
+                arch: "x86_64",
+                vendor: "apple",
+                os: "darwin",
+                abi: "",
             },
         }
     }
@@ -103,7 +112,11 @@ impl TargetTriple {
 
 impl fmt::Display for TargetTriple {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}-{}-{}", self.arch, self.vendor, self.os, self.abi)
+        if self.abi.is_empty() {
+            write!(f, "{}-{}-{}", self.arch, self.vendor, self.os)
+        } else {
+            write!(f, "{}-{}-{}-{}", self.arch, self.vendor, self.os, self.abi)
+        }
     }
 }
 
@@ -156,7 +169,10 @@ pub(crate) fn emit(
     // `winhttp.dll` comes last, and only for a Windows program that sends a
     // request (N5-1), so a program without `request` names no WinHTTP DLL.
     let winhttp_api = winhttp::declare_imports(data, imports, target, uses_request);
-    print::emit_write_and_exit(code, &platform);
+    print::emit_write_and_exit(code, &platform, target);
+    if target == Target::WindowsX86_64 {
+        print::emit_console_init(code, &platform);
+    }
     // The two raise routines first: a run-time failure is a pending error, and
     // every panic below marks it through `rt_raise_panic`.
     let errors = raise::ErrorSlots {
@@ -185,7 +201,7 @@ pub(crate) fn emit(
     collections::emit(code, data);
     dynamic::emit(code, data);
     random::emit(code, data);
-    time::emit(code, data, platform.sleep, platform.now);
+    time::emit(code, data, target, platform.sleep, platform.now);
     json::emit(code, data);
     json_parse::emit(code, data);
     file::emit(code, data, target, file_api);
@@ -227,6 +243,14 @@ mod tests {
         assert_eq!(
             Target::WindowsX86_64.triple().to_string(),
             "x86_64-pc-windows-msvc"
+        );
+    }
+
+    #[test]
+    fn mac_target_has_an_apple_darwin_triple() {
+        assert_eq!(
+            Target::MacX86_64.triple().to_string(),
+            "x86_64-apple-darwin"
         );
     }
 

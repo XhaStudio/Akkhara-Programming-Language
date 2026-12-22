@@ -72,9 +72,9 @@ Tests:
 | `cargo test --test build` | 42 build tests (~25 s Linux, ~35 s Windows); passes on Windows and WSL Kali |
 | `cargo test --test parity` | 3 compiled-vs-expected checks (~75 s Windows) |
 | `cargo test --test native` | 31 tests, builds and runs native fixtures (measured ~1200 s on this Windows host, ~620 s Linux; App window test skips on Linux) |
-| `cargo test --bin akk` | 279 tests (passes on Windows and WSL Kali), includes analyzer unit tests, `backend::tests`, `object::tests`, `link::tests`, and `backend::request_url` |
+| `cargo test --bin akk` | 281 tests (Windows; WSL Kali not re-run since 260), includes analyzer unit tests, `backend::tests`, `object::tests`, `link::tests`, `runtime::print::tests`, and `backend::request_url` |
 | `cargo test --bin akk backend::x86_64::tests` | analyzer unit tests (fast) |
-| `cargo test --test cli` / `--test cli_project` | CLI and project commands (9 tests in `cli`) |
+| `cargo test --test cli` / `--test cli_project` | CLI and project commands (11 tests in `cli`: 9 + cross-target build + unknown target) |
 | `cargo test --test docs_collections` | runs every `akk`/`akk-build` sample in `docs/COLLECTIONS.md` and compares output (~35–65 s) |
 | `python tests/app/appcheck.py` | Windows desktop only: App windows, widgets, dialogs, events (~30 s; needs `target/debug/akk.exe`) |
 | `python tests/app/x11check.py [check]` | Linux driver (ctypes `libX11` under `Xvfb`, `DISPLAY=:99`); `window_close` and `app_click` pass (N4-1/N4-2), other checks print `skip` until their step lands |
@@ -146,8 +146,9 @@ On this Windows machine the C: drive is small. Keep the Windows build cache on
   model, generic/optional annotations); TS-2+ type checker is open. Untyped
   programs and existing `E101`/`E103` behavior must not break.
   `Backend.md` plans the LLVM-like pipeline (B-1..B-11) and interoperability
-  with other languages (CP-1..CP-6, 24 ordered steps). B-1..B-9 are done;
-  B-10 (cross-compilation `--target`) is next. No CP step is started.
+  with other languages (CP-1..CP-6, 24 ordered steps). B-1..B-11 are done
+  (B-11: macOS / Mach-O writer, Darwin syscalls, `E177` refusals for the
+  unsupported libraries). No CP step is started.
   Pipeline now: `TargetTriple` (`src/runtime/mod.rs`); `Backend` trait
   (`name`, `triple`, `image`, `executable`); `passes(optimize)` runs
   `LowerStrings` -> `Analyze` -> `Optimize` (skipped with `--no-opt`);
@@ -155,14 +156,20 @@ On this Windows machine the C: drive is small. Keep the Windows build cache on
   registers, so `RegAlloc::run` is an identity pass); object output goes
   through `ObjectWriter` + `writer(target)`; disk output goes through
   `Linker` + `linker(target)`; `backends()` also lists the `aarch64` skeleton
-  (`aarch64-unknown-linux-gnu`, refuses every program with `E177`). Runtime
-  test helpers use the same factories.
+  (`aarch64-unknown-linux-gnu`, refuses every program with `E177`);
+  `akk build --target <triple>` selects a backend by triple through
+  `backend_for` (unknown triple = `E177`), uses the target suffix, and
+  prints a "Cross-compiled ... cannot run the result" note when the target
+  is not the host. Runtime   test helpers use the same factories. On Windows, `main` calls
+  `rt_console_init` first (`SetConsoleOutputCP`/`SetConsoleCP` 65001) so
+  console text is UTF-8 (Myanmar included); Linux emits none of it.
   It keeps the custom backend: MIR, raw encoder, direct PE/ELF writers, no
   external assembler or linker. Interop (FFI, exports, embedding) is not
   available yet; backend refactor alone does not add it. The old
   `Call_plan.md` was merged into `Backend.md` and deleted.
-- **Release state (as of 2026-12-22).** `3.1.14` covers TS-1 (type model
-  and annotations) and backend pipeline B-1..B-9; `Cargo.toml`, `Cargo.lock`,
+- **Release state (as of 2026-12-22).** `3.1.15` covers TS-1 (type model
+  and annotations), backend pipeline B-1..B-11 (cross-compilation and macOS /
+  Mach-O), and the Windows console UTF-8 fix. `Cargo.toml`, `Cargo.lock`,
   `Release.md` and `CHANGELOG.md` say so. Previous release is `3.1.13`
   (if-chain and if-structure checks, arguments-first calls). Before a tag: run Windows `cargo test --bin akk` and WSL
   `cargo test --test native`.

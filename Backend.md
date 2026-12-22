@@ -13,7 +13,7 @@ The backend restructure does not by itself make Akkhara interoperate with other 
 - Make targets selectable by a target triple.
 - Make optimization and analysis runnable as ordered passes.
 - Make adding a new CPU or OS a matter of adding one module.
-- Keep the 279 unit tests and 9 CLI tests passing.
+- Keep the 281 unit tests and 11 CLI tests passing.
 
 ## Current State
 
@@ -196,12 +196,23 @@ The interoperability steps below are still required.
 ### Step B-10: Cross-compilation support
 
 - Difficulty: hard.
+- Status: done (2026-12-22) in `src/cli/` and `src/backend/mod.rs`.
 - Files: `src/cli/build.rs`, `src/backend/mod.rs`.
 - Actions:
   - Add `--target <triple>` to `akk build`.
   - Select backend by triple instead of host.
   - Error clearly when the host cannot run the result.
-- Acceptance: build for a second target produces a file.
+- Result: `akk build [file] --target <triple>` (and `--target=<triple>`)
+  parses the triple in `src/cli/mod.rs`; `backend::backend_for(triple)`
+  selects the backend by triple and refuses an unknown triple with `E177`,
+  listing the available targets. The output suffix follows the target
+  (`.exe` for Windows, nothing for Linux). When the built triple is not the
+  host triple, stderr says `Cross-compiled for <triple>; this host
+  (<host>) cannot run the result.` The file is still written.
+- Acceptance: build for a second target produces a file. Checked with
+  `cargo test --bin akk` (280), `--test cli` (11), `--test build` (42), and
+  `cargo build --bin akk`. New CLI tests: cross-target ELF on Windows (MZ on
+  Linux) and unknown-target `E177`.
 
 ### Step B-11: macOS / Mach-O support
 
@@ -211,7 +222,15 @@ The interoperability steps below are still required.
   - Implement Mach-O writer.
   - Add macOS target triple.
   - Wire runtime imports for macOS.
-- Acceptance: build and run on macOS (requires macOS host or cross tooling).
+- Acceptance: a complete Mach-O writer (`src/backend/object/macho.rs`), the
+  `x86_64-apple-darwin` target in `backends()`, Darwin syscalls in the
+  runtime (read/write/exit/mmap/gettimeofday/select), and `E177` refusals for
+  `App`, `file`, `request`, `server` and HTTP get. Build and run on macOS still
+  needs a macOS host or cross tooling; on a Windows host the produced file is
+  a valid Mach-O (`file` reports `Mach-O 64-bit x86_64 executable`) and stderr
+  says `Cross-compiled for ...; this host (...) cannot run the result.`
+  Checked with `cargo test --bin akk` (285), `--test cli` (11),
+  `--test build` (42), and `cargo build --bin akk`.
 
 ## Interoperability Work
 
@@ -406,7 +425,7 @@ For each step: write its check in `Step.md` first -> define semantics -> parser/
 - For interoperability fixtures, also run the relevant `--test build`, `--test native`, and `--test parity`.
 - Run `cargo test --test native` in the background and wait on its log (it is long).
 - Every new error code goes into `diagnostics::codes::ALL` and the registry test must pass.
-- Keep the 279 unit tests and 9 CLI tests passing at every step.
+- Keep the 281 unit tests and 11 CLI tests passing at every step.
 - When a feature is done, record the result in `Step.md` and sync `README.md` and `CHANGELOG.md`.
 
 ## Open Questions

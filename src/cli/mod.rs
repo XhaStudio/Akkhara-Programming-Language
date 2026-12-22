@@ -63,10 +63,36 @@ pub fn run() -> i32 {
     // `--no-opt` is only read by `akk build <file>`: it compiles without the
     // MIR passes, so the slice can be checked with the optimiser off too.
     let no_opt = args.iter().any(|a| a == "--no-opt");
-    let args: Vec<String> = args
-        .into_iter()
-        .filter(|a| a != "--no-warn" && a != "--no-opt")
-        .collect();
+    // `--target <triple>` is only read by `akk build`: it picks the backend by
+    // triple instead of the host. Both `--target T` and `--target=T` work.
+    let mut target: Option<String> = None;
+    let mut filtered: Vec<String> = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--no-warn" || arg == "--no-opt" {
+            continue;
+        }
+        if arg == "--target" {
+            match iter.next() {
+                Some(value) => target = Some(value),
+                None => {
+                    eprintln!("`--target` ကို target triple တစ်ခု လိုအပ်ပါသည်။");
+                    return 1;
+                }
+            }
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--target=") {
+            if value.is_empty() {
+                eprintln!("`--target` ကို target triple တစ်ခု လိုအပ်ပါသည်။");
+                return 1;
+            }
+            target = Some(value.to_string());
+            continue;
+        }
+        filtered.push(arg);
+    }
+    let args = filtered;
 
     if args.len() < 2 {
         print_usage();
@@ -126,8 +152,8 @@ pub fn run() -> i32 {
         // `akk build <file>` writes a native executable beside the source;
         // with no file it bundles the project, as it always has.
         "build" => match args.get(2) {
-            Some(file) => build::cmd_build_file(file, !no_opt),
-            None => build::cmd_build(no_warn),
+            Some(file) => build::cmd_build_file(file, !no_opt, target.as_deref()),
+            None => build::cmd_build(no_warn, target.as_deref()),
         },
         "run" => run::cmd_run(no_warn, args.get(2).map(String::as_str)),
         "update" => {
@@ -189,7 +215,7 @@ pub(crate) fn print_usage() {
     eprintln!("       akk run [file]             (akk.toml ပရောဂျက်ကို ဖွင့်သည်)");
     eprintln!("       akk new <name>             (ပရောဂျက် ဖိုဒါ အသစ် ဖန်တီးသည်)");
     eprintln!("       akk build                  (ပရောဂျက်ကို ဖွင့်ပေးမည့် executable တစ်ခု ရေးသည်)");
-    eprintln!("       akk build <file name> [--no-opt]  (ဖိုင်ကို native executable အဖြစ် ရေးသည်)");
+    eprintln!("       akk build [file name] [--no-opt] [--target <triple>]  (ဖိုင်ကို native executable အဖြစ် ရေးသည်)");
     eprintln!("       akk report [folder]        (ဖိုဒါထဲရှိ .akk အားလုံးကို ဖွင့်သည်)");
     eprintln!("       akk --version | -v");
     eprintln!("       akk --check");

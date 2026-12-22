@@ -128,19 +128,29 @@ fn emit_chunk(
     code.store_ptr(R8, RCX);
 
     match target {
-        Target::LinuxX86_64 => {
-            // `mmap(NULL, size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS,
-            // -1, 0)`. A result in `-4095..=-1` is an errno, not an address.
+        Target::LinuxX86_64 | Target::MacX86_64 => {
+            // `mmap(NULL, size, PROT_READ|PROT_WRITE, private|anon, -1, 0)`.
+            // Linux: syscall 9, flags 0x22, an errno is `-4095..=-1`.
+            // Darwin: syscall 197, flags 0x1002, an error sets the carry flag.
             code.mov_imm32_zero(RDI, 0);
             code.load(RSI, -24);
             code.mov_imm32_zero(RDX, 3);
-            code.mov_imm32(R10, 0x22);
+            code.mov_imm32(R10, if target == Target::MacX86_64 { 0x1002 } else { 0x22 });
             code.mov_imm32(R8, -1);
             code.mov_imm32_zero(R9, 0);
-            code.mov_imm32_zero(RAX, 9);
-            code.syscall();
-            code.cmp_imm32(RAX, -4096);
-            code.jcc(CC_AE, "heap_chunk_failed");
+            match target {
+                Target::MacX86_64 => {
+                    code.mov_imm64(RAX, 0x200_00C5);
+                    code.syscall();
+                    code.jcc(CC_B, "heap_chunk_failed");
+                }
+                _ => {
+                    code.mov_imm32_zero(RAX, 9);
+                    code.syscall();
+                    code.cmp_imm32(RAX, -4096);
+                    code.jcc(CC_AE, "heap_chunk_failed");
+                }
+            }
         }
         Target::WindowsX86_64 => match platform.virtual_alloc {
             // `VirtualAlloc(NULL, size, MEM_COMMIT|MEM_RESERVE,
