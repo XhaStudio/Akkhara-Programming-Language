@@ -1,0 +1,20 @@
+# order_bool_error.akk -- ordering a bool, or ordering a bool against another
+# kind, raises the value model's E042 with the statement line and both kind
+# names, catchable by a clause for E042.
+စမ်းရန်
+    print(True < False);
+E042 ကို ဖမ်းပါ။
+    print("bool bool");
+ပြီး။
+စမ်းရန်
+    print(1 < True);
+E042 ကို ဖမ်းပါ။
+    print("int bool");
+ပြီး။
+စမ်းရန်
+    print("a" > True);
+E042 ကို ဖမ်းပါ။
+    print("str bool");
+ပြီး။
+print(True == True);
+print(True != False);

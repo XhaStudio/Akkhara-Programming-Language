@@ -72,6 +72,9 @@ pub enum Expr {
     /// Library call in the eng spelling: `<lib>.<fn>(arg1, arg2, ...)` --
     /// the same call as the Myanmar `<lib> ၏ <fn>(args) ကို လုပ်ပါ။`.
     LibCall(String, String, Vec<Expr>, usize),
+    /// A method call on a receiver expression that is not a plain name, such
+    /// as `xs[0].m()` or `make().m()`.
+    MethodCall(Box<Expr>, String, Vec<Expr>, usize),
     /// A library function named without calling it: `<lib>.<fn>`. Its
     /// value is a callable, so `TOOL = Tools.add;` binds `add` and a later
     /// `TOOL(1, 100)` invokes it.
@@ -85,4 +88,11 @@ pub enum Expr {
     /// a recognized library (currently only "request"); the interpreter
     /// checks that it has actually been imported before calling out.
     HttpGet(String, Box<Expr>, usize),
+    /// `match (<value>) { <pattern> => <expr>, ... }` and the Myanmar
+    /// parenthesized form `(ရွေးရန် (x) <pattern> => <expr>, ...)`.
+    Match {
+        subject: Box<Expr>,
+        arms: Vec<ExprMatchArm>,
+        line: usize,
+    },
 }

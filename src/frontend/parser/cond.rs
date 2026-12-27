@@ -214,7 +214,9 @@ pub(crate) fn parse_typecheck_name(tokens: &[Token]) -> Option<String> {
     }
     if tokens.len() == 1 {
         if let Tok::Ident(s) = &tokens[0].tok {
-            if matches!(s.as_str(), TC_STR | TC_NUM | TC_FLOAT) {
+            if matches!(s.as_str(), TC_STR | TC_NUM | TC_FLOAT)
+                || matches!(s.as_str(), "object" | "အရာဝတ္ထု" | "func")
+            {
                 return Some(s.clone());
             }
         }

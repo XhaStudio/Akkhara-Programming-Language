@@ -1,0 +1,32 @@
+# dynamic_iter.akk -- a `for` loop over a value whose kind is only known at
+# run time: list, dict, text, int range, float range, and mixed elements.
+a = (9, 9);
+a = [3, 4];
+for v in a {
+    print(v);
+}
+b = (9, 9);
+b = {"x" သည် 1 ဖြစ်၏။};
+for k in b {
+    print(k);
+}
+c = (9, 9);
+c = "မြန်";
+for ch in c {
+    print(ch);
+}
+d = (9, 9);
+d = 3;
+for i in d {
+    print(i);
+}
+e = (9, 9);
+e = 2.5;
+for i in e {
+    print(i);
+}
+f = (9, 9);
+f = [1, "two"];
+for v in f {
+    print(v);
+}

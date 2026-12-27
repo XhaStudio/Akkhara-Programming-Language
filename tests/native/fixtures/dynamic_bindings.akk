@@ -1,0 +1,46 @@
+# dynamic_bindings.akk -- TS-5: a binding grows through several kinds, a plain
+# function takes two kinds at its call sites, a variable holds two functions of
+# the same shape, and `min`/`max` dispatch on a dynamic argument's tag.
+x = 1;
+print(x);
+x = 2.5;
+print(x);
+x = "three";
+print(x);
+
+fn show(v) {
+    print(v);
+}
+show(4);
+show("five");
+
+fn twice(v) {
+    return v + v;
+}
+print(twice(6));
+print(twice("ab"));
+
+fn add1(n) {
+    return n + 1;
+}
+fn triple(n) {
+    return n * 3;
+}
+flag = 1 == 1;
+f = flag ? add1 : triple;
+print(f(2));
+f = add1;
+print(f(2));
+f = triple;
+print(f(2));
+
+fn low(a) {
+    return min(a, 2);
+}
+print(low(1));
+print(low(2.5));
+စမ်းရန်
+    print(low("s"));
+E110 ကို ဖမ်းပါ။
+    print("caught");
+ပြီး။

@@ -1,0 +1,13 @@
+# object_arith_error.akk -- arithmetic on an object raises the value model's
+# E040 with the statement's line, and a clause for E040 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    print(p + 1);
+E040 ကို ဖမ်းပါ။
+    print("arith caught");
+ပြီး။

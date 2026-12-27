@@ -8,6 +8,69 @@
 
 use super::*;
 use crate::types::Type;
+use std::cell::RefCell;
+
+thread_local! {
+    static TYPE_PARAMS: RefCell<Vec<Vec<String>>> = RefCell::new(Vec::new());
+    static KNOWN_TYPES: RefCell<std::collections::HashSet<String>> =
+        RefCell::new(std::collections::HashSet::new());
+}
+
+/// Names the current file declares as a class or enum, so an annotation can
+/// name that type even though the declaration sits elsewhere in the file.
+pub(crate) fn set_known_types(names: std::collections::HashSet<String>) {
+    KNOWN_TYPES.with(|known| *known.borrow_mut() = names);
+}
+
+fn is_known_type(name: &str) -> bool {
+    KNOWN_TYPES.with(|known| known.borrow().contains(name))
+}
+
+/// Collect class and enum names from a token stream before any statement is
+/// parsed.
+pub(crate) fn collect_declared_type_names(
+    tokens: &[Token],
+) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    let mut i = 0usize;
+    while i + 1 < tokens.len() {
+        let declares = ident_eq(&tokens[i].tok, KW_CLASS_DEF)
+            || ident_eq(&tokens[i].tok, KW_ENUM_DEF)
+            || ident_eq(&tokens[i].tok, ENG_ENUM);
+        if declares {
+            if let Tok::Ident(name) = &tokens[i + 1].tok {
+                names.insert(name.clone());
+            }
+        }
+        i += 1;
+    }
+    names
+}
+
+pub(crate) struct TypeParamGuard;
+
+impl Drop for TypeParamGuard {
+    fn drop(&mut self) {
+        TYPE_PARAMS.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Allow generic type parameter names while parsing a function signature.
+pub(crate) fn push_type_params(params: Vec<String>) -> TypeParamGuard {
+    TYPE_PARAMS.with(|stack| stack.borrow_mut().push(params));
+    TypeParamGuard
+}
+
+fn is_type_param(name: &str) -> bool {
+    TYPE_PARAMS.with(|stack| {
+        stack
+            .borrow()
+            .iter()
+            .any(|params| params.iter().any(|p| p == name))
+    })
+}
 
 /// Parse a complete type annotation from `tokens`.
 pub(crate) fn parse_type_tokens(tokens: &[Token], line: usize) -> Result<Type, String> {
@@ -115,15 +178,36 @@ pub(crate) fn parse_type_at(
             }
         }
         let ty = apply_type_args(&base, args, line, &display)?;
+        // Union type: `list<int> | str`.
+        if matches!(tokens.get(index).map(|t| &t.tok), Some(Tok::Pipe)) {
+            let (rhs, next) = parse_type_at(tokens, index + 1, line)?;
+            return Ok((Type::Union(vec![ty, rhs]), next));
+        }
+        // Nullable shorthand: `list<int>?` wraps the whole type in Option.
+        if matches!(tokens.get(index).map(|t| &t.tok), Some(Tok::Question)) {
+            return Ok((Type::Option(Box::new(ty)), index + 1));
+        }
         return Ok((ty, index));
     }
 
     // A bare name. `fn` is the English function-type keyword; the model's
     // canonical bare name is `func`.
     let lookup = if base == "fn" { "func" } else { base.as_str() };
-    match Type::named(lookup) {
-        Some(ty) => Ok((ty, index)),
-        None => Err(eng_bad_type_err(line, &display)),
+    let ty = match Type::named(lookup) {
+        Some(ty) => ty,
+        None if is_type_param(&base) || is_known_type(&base) => Type::Named(base.clone()),
+        None => return Err(eng_bad_type_err(line, &display)),
+    };
+    // Union type: `int | str`.
+    if matches!(tokens.get(index).map(|t| &t.tok), Some(Tok::Pipe)) {
+        let (rhs, next) = parse_type_at(tokens, index + 1, line)?;
+        return Ok((Type::Union(vec![ty, rhs]), next));
+    }
+    // Nullable shorthand: `int?` wraps the type in Option.
+    if matches!(tokens.get(index).map(|t| &t.tok), Some(Tok::Question)) {
+        Ok((Type::Option(Box::new(ty)), index + 1))
+    } else {
+        Ok((ty, index))
     }
 }
 
@@ -153,8 +237,8 @@ fn apply_type_args(
             Ok(Type::Dict(Box::new(key), Box::new(value)))
         }
         "tuple" | "အစု" => Ok(Type::Tuple(args)),
-        "option" => Ok(Type::Option(Box::new(one(args)?))),
-        "result" => {
+        "option" | "Option" => Ok(Type::Option(Box::new(one(args)?))),
+        "result" | "Result" => {
             let (ok, err) = two(args)?;
             Ok(Type::Result(Box::new(ok), Box::new(err)))
         }

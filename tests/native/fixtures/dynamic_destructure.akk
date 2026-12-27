@@ -1,0 +1,14 @@
+# dynamic_destructure.akk -- destructuring values whose element kinds (or
+# collection kind) are only known at run time.
+[a, b] = [1, "x"];
+print(a);
+print(b);
+print(a + 2);
+print(b + "!");
+fn split(v) {
+    [p, q] = v;
+    print(p);
+    print(q);
+}
+split([3, 4]);
+split((5, 6));

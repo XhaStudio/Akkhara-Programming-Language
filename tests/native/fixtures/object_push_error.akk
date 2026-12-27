@@ -1,0 +1,13 @@
+# object_push_error.akk -- push() of an object raises the value model's E110
+# with the call line, and a clause for E110 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    push(p, 2);
+E110 ကို ဖမ်းပါ။
+    print("push caught");
+ပြီး။

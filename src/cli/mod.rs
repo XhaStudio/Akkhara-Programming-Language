@@ -7,6 +7,10 @@
 
 pub(crate) mod build;
 pub(crate) mod check;
+pub(crate) mod fmt;
+pub(crate) mod lint;
+pub(crate) mod lsp;
+pub(crate) mod test;
 pub(crate) mod install;
 pub(crate) mod new;
 pub(crate) mod progress;
@@ -63,13 +67,17 @@ pub fn run() -> i32 {
     // `--no-opt` is only read by `akk build <file>`: it compiles without the
     // MIR passes, so the slice can be checked with the optimiser off too.
     let no_opt = args.iter().any(|a| a == "--no-opt");
+    let stacktrace = args.iter().any(|a| a == "--stacktrace");
+    if stacktrace {
+        crate::backend::STACKTRACE.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     // `--target <triple>` is only read by `akk build`: it picks the backend by
     // triple instead of the host. Both `--target T` and `--target=T` work.
     let mut target: Option<String> = None;
     let mut filtered: Vec<String> = Vec::new();
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
-        if arg == "--no-warn" || arg == "--no-opt" {
+        if arg == "--no-warn" || arg == "--no-opt" || arg == "--stacktrace" {
             continue;
         }
         if arg == "--target" {
@@ -110,6 +118,22 @@ pub fn run() -> i32 {
         }
         "--check" | "check" => {
             check::cmd_check();
+            0
+        }
+        "fmt" => {
+            fmt::cmd_fmt(&args[2..]);
+            0
+        }
+        "lint" => {
+            lint::cmd_lint(&args[2..]);
+            0
+        }
+        "test" => {
+            test::cmd_test(&args[2..]);
+            0
+        }
+        "lsp" => {
+            lsp::cmd_lsp();
             0
         }
         "report" => {
@@ -216,6 +240,7 @@ pub(crate) fn print_usage() {
     eprintln!("       akk new <name>             (ပရောဂျက် ဖိုဒါ အသစ် ဖန်တီးသည်)");
     eprintln!("       akk build                  (ပရောဂျက်ကို ဖွင့်ပေးမည့် executable တစ်ခု ရေးသည်)");
     eprintln!("       akk build [file name] [--no-opt] [--target <triple>]  (ဖိုင်ကို native executable အဖြစ် ရေးသည်)");
+    eprintln!("       akk fmt <file name> [--check]  (ဖိုင်ကို format လုပ်သည်)");
     eprintln!("       akk report [folder]        (ဖိုဒါထဲရှိ .akk အားလုံးကို ဖွင့်သည်)");
     eprintln!("       akk --version | -v");
     eprintln!("       akk --check");

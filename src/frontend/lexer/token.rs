@@ -25,6 +25,7 @@ pub enum Tok {
     LBrace,        // {
     RBrace,        // }
     Comma,         // ,
+    Pipe,          // |  (union type: `int | str`)
 }
 
 #[derive(Debug, Clone)]

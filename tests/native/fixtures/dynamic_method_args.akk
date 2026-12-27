@@ -1,0 +1,22 @@
+# dynamic_method_args.akk -- a method with an argument called on an object
+# whose class is only known at run time.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် plus(self, n) သည်
+        return self ၏ x + n;
+    ပြီး။
+ပြီး။
+ပုံသေ Box(v) သည်
+    အလုပ် Box သည်
+        အတု v သည် v ဖြစ်၏။
+    ပြီး။
+    အလုပ် plus(self, n) သည်
+        return self ၏ v + n * 10;
+    ပြီး။
+ပြီး။
+xs သည် [Point(3), Box(4)] ဖြစ်၏။
+for p in xs {
+    print(p.plus(2));
+}

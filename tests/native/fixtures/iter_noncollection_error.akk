@@ -1,0 +1,29 @@
+# iter_noncollection_error.akk -- iterating a settled non-iterable value
+# (a bool, null or a function value) raises the value model's E045 with the
+# loop line, and a clause for E045 catches it.
+fn double(x) { return x * 2; }
+b = True;
+n = null;
+f = double;
+စမ်းရန်
+    for k in b {
+        print(k);
+    }
+E045 ကို ဖမ်းပါ။
+    print("bool iter caught");
+ပြီး။
+စမ်းရန်
+    for k in n {
+        print(k);
+    }
+E045 ကို ဖမ်းပါ။
+    print("null iter caught");
+ပြီး။
+စမ်းရန်
+    for k in f {
+        print(k);
+    }
+E045 ကို ဖမ်းပါ။
+    print("fn iter caught");
+ပြီး။
+print("done");

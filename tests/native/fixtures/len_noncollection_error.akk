@@ -1,0 +1,29 @@
+# len_noncollection_error.akk -- len() of a settled non-collection (an int,
+# a float, a bool or a function value) raises the value model's E110 with the
+# call line, and a clause for E110 catches it.
+fn double(x) { return x * 2; }
+i = 1;
+f = 1.5;
+b = True;
+fnv = double;
+စမ်းရန်
+    print(len(i));
+E110 ကို ဖမ်းပါ။
+    print("int len caught");
+ပြီး။
+စမ်းရန်
+    print(len(f));
+E110 ကို ဖမ်းပါ။
+    print("float len caught");
+ပြီး။
+စမ်းရန်
+    print(len(b));
+E110 ကို ဖမ်းပါ။
+    print("bool len caught");
+ပြီး။
+စမ်းရန်
+    print(len(fnv));
+E110 ကို ဖမ်းပါ။
+    print("fn len caught");
+ပြီး။
+print(len("ab"));

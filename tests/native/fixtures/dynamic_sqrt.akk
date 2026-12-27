@@ -1,0 +1,6 @@
+# dynamic_sqrt.akk -- `sqrt` on a value whose kind is only known at run time.
+s မှာ "x" ဖြစ်၏။
+s မှာ 16 ဖြစ်၏။
+print(sqrt(s));
+s မှာ 2.25 ဖြစ်၏။
+print(sqrt(s));

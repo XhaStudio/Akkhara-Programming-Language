@@ -4182,3 +4182,158 @@ N5-1 (runtime imports + URL split), N5-2 (request/response), N5-3
 | cross-build (Windows host) | အောင် | `akk build hello.akk --target x86_64-apple-darwin` က Mach-O ဖိုင် ထုတ်သည်; host က run မရ (stderr: "cannot run") |
 | macOS ပေါ်တွင် run | မစစ်နိုင် | macOS host/cross tooling လိုသည် |
 
+
+## Step — Type safety (TS-1 / initial TS-2) (2026 ဒီဇင်ဘာ ၂၂)
+
+**အခြေအနေ:**
+
+- TS-1 (type model + annotation) ပြီး။
+- TS-2 (type checker + `E181`–`E183`) စတင်ပြီး — `src/types/check.rs` permissive
+  AST checker, `src/backend/mod.rs` တွင် integrate, duplicate match arms နှင့်
+  incomplete builtin signatures သန့်စင်ပြီး။
+- ယခု 285 unit tests, 11 CLI tests, 42 build tests, 3 parity tests အောင်သည်။
+
+
+## Step — Null safety (initial TS-4) (2026 ဒီဇင်ဘာ ၂၂)
+
+- `T?` nullable shorthand parse လုပ်သည်။
+- `src/types/check.rs`: `if`/`while` null narrowing နှင့် Option unchecked use `E181`။
+- Tests: 285 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+
+
+## Step — Union type (initial TS-3) (2026 ဒီဇင်ဘာ ၂၂)
+
+- `Type::Union` နှင့် `A | B` parse ထည့်သည် (`|` token)။
+- `compatible` တွင် union ကို ကိုင်တွယ်သည်။
+- Tests: 285 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+
+
+## Step — akk lint (initial T-2) (2026 ဒီဇင်ဘာ ၂၂)
+
+- `akk lint <file> [--deny]` command ထည့်သည်။
+- Tests: build 42, parity 3, unit 285 အောင်သည်။
+
+
+## Step — akk test (initial T-3) (2026 ဒီဇင်ဘာ ၂၂)
+
+- `akk test [dir] [--filter <name>]` command ထည့်သည်။
+- Tests: unit 285, cli 11, build 42, parity 3 အောင်သည်။
+
+
+## Step — TS-2 complete (2026 ဒီဇင်ဘာ ၂၂)
+
+- Builtin signature/arity checks, annotated function calls, collection elements ထည့်သည်။
+- Tests: 285 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+
+
+## Step — TS-4 else-branch null narrowing (2026 ဒီဇင်ဘာ ၂၂)
+
+- `if` ၏ else branch တွင် null narrowing အပြန်အလှန် လုပ်သည်။
+- Tests: 285 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+
+
+## Step — TS-3 generic function parameters (initial) (2026 ဒီဇင်ဘာ ၂၂)
+
+- `fn id<T>(x : T) -> T` ပုံစံ generic type parameter parse လုပ်သည်။
+- Type checker က `T` ကို Dynamic အဖြစ် ကိုင်တွယ်သည်။ Monomorphization မ လုပ်ရသေးပါ။
+- Tests: 285 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+
+
+## Step — TS-3 monomorphization + union narrowing (2026 ဒီဇင်ဘာ ၂၃)
+
+- `src/types/check.rs`: `check_and_monomorphize` သည် generic function ကို
+  call site ၏ concrete type အလိုက် `name#monoN` specialized function မိတ္တူပွား
+  ပြီး call name များကို ပြန်ရေးသည်။ Body ကို instantiation တစ်ခုစီတွင်
+  concrete type ဖြင့် စစ်သည်; return/argument type မကိုက်လျှင် `E181`/`E182`/`E183`။
+- `src/backend/mod.rs`: build မတိုင်မီ `check_and_monomorphize` ကို သုံးသဖြင့်
+  specialized function တစ်ခုစီသည် type တစ်မျိုးတည်းသာ ရရှိပြီး native backend က
+  သီးခြား routine ထုတ်သည်။ `id(5)` နှင့် `id("hi")` နှစ်မျိုးလုံး run သည်။
+- Union narrowing: `if (x သည် ကိန်း)` / type check ပြီးနောက် branch အတွင်း
+  union member များ ကျဉ်းသည်; `x != null`/`x == null` ဖြင့် null ပါသော
+  union ကို ကျဉ်းစေသည်။ `if`/`while` ၏ negate form ကိုလည်း ကိုင်တွယ်သည်။
+- Tests: 294 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+  Manual run: generic `id<T>` int/str, recursive generic, `list<T>` head,
+  union `x သည် ကိန်း` branch — output မှန်သည်။
+
+
+## Step — TS-4 null safety + Result checks (2026 ဒီဇင်ဘာ ၂၃)
+
+- `src/types/check.rs`: `&&` truthy / `||` falsy chain narrowing; early
+  return/raise branch ပြီးနောက် ကျန် block တွင် condition-false narrowing။
+- Option/Result ကို မ စစ်ဘဲ argument/unary minus/arithmetic/field တွင်
+  သုံးလျှင် `E181`; function call argument mismatch တွင် nullable value
+  ဖြစ်လျှင် `E181`, ကျန်လျှင် `E182`။
+- `Result<T, E>`: normal return ကို `T` နှင့် (`E183`), `throw`/`raise`
+  payload ကို `E` နှင့် (`E181`) စစ်သည်; catch variable ကို `E`/`str`
+  သတ်မှတ်သည်။ `?` operator ကို မ ထည့်ရသေးပါ။
+- Union `compatible` ကို ပိုတင်းကျပ်သည်: actual union ၏ member အားလုံး
+  expected နှင့် ကိုက်ရမည်၊ ထို့ကြောင့် narrowing မ လုပ်ဘဲ union ကို
+  concrete type အဖြစ် သုံး၍ မ ရ။
+- Tests: 298 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+  Manual run: nullable `int?` param + early return, `result<int, str>`
+  function — output မှန်သည်။
+
+
+## Step — TS-5 `E177` gap လျှော့ချခြင်း (2026 ဒီဇင်ဘာ ၂၃)
+
+- `src/backend/x86_64/mod.rs`: `learn_temp`/`learn_var`/`set_callee_param`
+  သည် kind ကွဲလျှင် `Kind::Dynamic` သို့ widen လုပ်သည်; `default_numbers`
+  တွင် parameter ၏ kind အသစ် (dynamic အပါ) ကို body var သို့ ပြန်ပို့သည်။
+  Function value variable သည် တူညီသော arity/captures/result ရှိသော
+  routine နှစ်ခုကို run-time dispatch လုပ်နိုင်သည်။
+- `src/backend/x86_64/gen.rs`, `sel.rs`: `store_typed` ဖြင့် dynamic
+  destination/binding သို့ static value ကို `{ tag, word }` pair ဖြစ် box
+  လုပ်သည်; dynamic parameter argument နှင့် dynamic return ကိုလည်း box
+  လုပ်သည်; `min`/`max` တွင် dynamic argument ၏ tag ကို run time တွင် စစ်၍
+  မကိန်းဖြစ်လျှင် `E110` ကို ဆက်သုံးသည်။
+- `tests/fixtures/collections.akk`, `remaining_forms.akk` ကို parity `match`
+  သို့ ပြောင်းသည်; native fixtures `dynamic_bindings.akk`,
+  `remaining_forms.akk` နှင့် `CASES` entry များ ထည့်သည်။
+- Tests: 298 unit, 11 CLI, 42 build, 3 parity အောင်သည်။
+  Manual run: binding int/float/str ပြောင်း၍ print; `show(4)`/`show("five")`;
+  `twice(6)`/`twice("ab")`; function value variable dispatch;
+  `min(dynamic, 2)` နှင့် run-time `E110` catch — output မှန်သည်။
+
+
+## Step — PM-1 enum / Option / Result (2026 ဒီဇင်ဘာ ၂၃)
+
+- `src/frontend/ast/stmt.rs`: `Stmt::EnumDef` နှင့် `EnumVariant` (payload
+  type များ)။
+- `src/frontend/parser/class.rs`, `ty.rs`, `stmt.rs`, `mod.rs`: eng syntax
+  `enum Shape { Circle(float), Rect(float, float) }` နှင့် Myanmar syntax
+  `အမျိုးအစားခွဲ Color သည် Red, Green ပြီး။`။ Class/enum အမည်များကို
+  declaration မတိုင်မီ prepass ဖြင့် စုပြီး type annotation တွင်
+  `Type::Named` အဖြစ် လက်ခံသည်။ `Option<T>`/`Result<T,E>` spelling
+  နှစ်မျိုးလုံး လက်ခံသည်။
+- `src/types/check.rs`: enum table နှင့် variant constructor စစ်ခြင်း;
+  payload arity/type မကိုက်လျှင် `E182`/`E181`။ `Option.Some`,
+  `Option.None`, `Result.Ok`, `Result.Err` ကို built-in enum constructor
+  အဖြစ် infer လုပ်သည်။ Enum value သည် concrete `Named`/`Option`/`Result`
+  type ဖြစ်သည်။ Class နှင့် enum ကို သီးခြား ထားသည်။
+- `src/ir/hir.rs`, `lower.rs`, `dump.rs`: `HirExpr::EnumCtor`;
+  `Enum.Variant`/`Enum.Variant(args)` ကို object (class = enum name,
+  field `variant` = variant name, payload field `arg0`, `arg1`, ...) အဖြစ်
+  lower လုပ်သည်။ Existing object runtime ကို ပြန်သုံးသဖြင့် print,
+  store, parameter, return အားလုံး အလုပ်လုပ်သည်။
+- Tests: `enum_payload_types_are_checked`,
+  `option_and_result_constructors_are_typed`,
+  `enums_parse_in_eng_and_myanmar_spellings`; native fixture `enums.akk`။
+- Tests: 301 unit, 11 CLI, 42 build, 3 parity, native
+  `built_programs_match_the_interpreter` 1 passed (30 filtered, 601.25s)
+  အောင်သည်။
+  Manual run: `Shape.Circle(2.5)`, `Color.Green`, Myanmar enum,
+  `Option.Some`/`None`, `Result.Ok`/`Err` output မှန်; မှားသော payload
+  `Shape.Circle("big")` တွင် `E182` ဖြင့် build ရပ်; `--no-opt` build
+  output တူသည်။
+
+
+
+## Step — akk lint (T-2 complete) (2026 ဒီဇင်ဘာ ၂၃)
+
+- `src/cli/lint.rs`: import များကို `LibraryLoader` ဖြင့် ဖြေရှင်းပြီး imported script/package များကိုလည်း စစ်သည်; library warning များကို မိမိ file prefix ဖြင့် ပြသည်; `--deny` ဖြင့် exit 1။
+- Tests: build ok, manual lint on sibling import shows `Tools.akk: W001 ...`.
+
+## Step — akk test helpers (T-3) (2026 ဒီဇင်ဘာ ၂၃)
+
+- `expect_eq`, `expect_true`, `expect_error` helper functions ကို `builtin_fn_source` မှတစ်ဆင့် ပံ့ပိုးသည်။
+- `akk test` runner သည် pass/fail summary နှင့် exit code (0/1) ပေးပြီး `--filter` ကို ဆက်ထောက်ပံ့သည်။

@@ -29,6 +29,8 @@ pub(crate) struct Frame {
 pub(crate) struct Resolver {
     table: SymbolTable,
     stack: Vec<Frame>,
+    /// Lexical shadow bindings (pattern variables). The last map wins.
+    bindings: Vec<std::collections::HashMap<String, VarId>>,
     /// The id the next entered frame takes.
     next_frame: usize,
     unresolved: Vec<Unresolved>,
@@ -43,6 +45,7 @@ impl Resolver {
                 params: Vec::new(),
                 captures: Vec::new(),
             }],
+            bindings: Vec::new(),
             next_frame: 1,
             unresolved: Vec::new(),
         }
@@ -73,10 +76,51 @@ impl Resolver {
         id
     }
 
+    /// Open a lexical scope for pattern bindings.
+    pub(crate) fn push_bindings(&mut self) {
+        self.bindings.push(std::collections::HashMap::new());
+    }
+
+    /// Close the innermost pattern-binding scope.
+    pub(crate) fn pop_bindings(&mut self) {
+        self.bindings.pop();
+    }
+
+    /// Declare a fresh binding in the innermost pattern-binding scope. A name
+    /// already bound in the same scope (for example the two sides of an
+    /// or-pattern) keeps the first binding.
+    pub(crate) fn bind_pattern(&mut self, name: &str, line: usize) -> VarId {
+        if let Some(scope) = self.bindings.last() {
+            if let Some(id) = scope.get(name) {
+                return *id;
+            }
+        }
+        let frame = self.depth();
+        let id = self
+            .table
+            .declare_fresh(name, SymbolKind::Var, line, frame, None);
+        if let Some(scope) = self.bindings.last_mut() {
+            scope.insert(name.to_string(), id);
+        }
+        id
+    }
+
     /// The binding `name` refers to, if a declaration is in scope. A binding
     /// found in an enclosing function is marked captured.
     pub(crate) fn resolve(&mut self, name: &str) -> Option<VarId> {
         let current = self.depth();
+        for scope in self.bindings.iter().rev() {
+            if let Some(id) = scope.get(name) {
+                let frame = self.table.frame_of(*id);
+                if frame != current {
+                    self.table.get_mut(*id).captured = true;
+                    if let Some(owner) = self.stack.last_mut() {
+                        capture::record(&mut owner.captures, *id, frame);
+                    }
+                }
+                return Some(*id);
+            }
+        }
         for position in (0..self.stack.len()).rev() {
             let frame = self.stack[position].id;
             if let Some(id) = self.table.find_in_frame(name, frame) {

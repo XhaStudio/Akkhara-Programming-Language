@@ -1,0 +1,13 @@
+# object_index_error.akk -- indexing an object raises the value model's E051
+# with the statement's line, and a clause for E051 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    print(p[0]);
+E051 ကို ဖမ်းပါ။
+    print("index caught");
+ပြီး။

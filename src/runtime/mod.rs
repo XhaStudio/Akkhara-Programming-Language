@@ -15,6 +15,8 @@ pub(crate) mod app;
 pub(crate) mod app_x11;
 pub(crate) mod case;
 pub(crate) mod collections;
+pub(crate) mod convert;
+pub(crate) mod convert_table;
 pub(crate) mod dynamic;
 pub(crate) mod file;
 pub(crate) mod float;
@@ -142,6 +144,9 @@ pub(crate) fn emit(
     error_prefix: u32,
     error_identity: u32,
     error_payload: u32,
+    stack_count: u32,
+    stack_frames: u32,
+    stacktrace_enabled: u32,
     str_mode: u32,
     heap: heap::Heap,
     uses_app: bool,
@@ -179,6 +184,9 @@ pub(crate) fn emit(
         prefix: error_prefix,
         identity: error_identity,
         payload: error_payload,
+        stack_count,
+        stack_frames,
+        stacktrace_enabled,
     };
     raise::emit(code, data, errors);
     print::emit_int(code, data);
@@ -211,6 +219,7 @@ pub(crate) fn emit(
     request_client::emit(code, data);
     http_url::emit(code, data, target, uses_request);
     object::emit(code, data);
+    convert::emit(code, data);
     server::emit(code, data);
     // The window a compiled `App` program opens, its controls and the loop
     // that runs them: only a program that calls the library carries them.

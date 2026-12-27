@@ -1,0 +1,69 @@
+# method_runtime_errors.akk -- a method called on a run-time receiver whose
+# class has no such method raises E031, and one whose method takes another
+# argument count raises E033. Both are catchable.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ x * 2;
+    ပြီး။
+    အလုပ် set(self, v) သည်
+        အတု x သည် v ဖြစ်၏။
+    ပြီး။
+    အလုပ် plus(self, n = 10) သည်
+        return self ၏ x + n;
+    ပြီး။
+ပြီး။
+ပုံသေ Box(v) သည်
+    အလုပ် Box သည်
+        အတု v သည် v ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ v * 10;
+    ပြီး။
+ပြီး။
+ပုံသေ Other(v) သည်
+    အလုပ် Other သည်
+        အတု v သည် v ဖြစ်၏။
+    ပြီး။
+ပြီး။
+xs = [Point(3), Box(4), Other(5)];
+print(xs[0].twice());
+print(xs[1].twice());
+print(xs[0].plus());
+print(xs[0].plus(2));
+စမ်းရန်
+    print(xs[2].twice());
+E031 ကို ဖမ်းပါ။
+    print("missing caught");
+ပြီး။
+စမ်းရန်
+    print(xs[0].twice(1));
+E033 ကို ဖမ်းပါ။
+    print("arity caught");
+ပြီး။
+# A receiver whose class is known here and lacks the method also raises E031
+# at run time, and a `{အတု <field>}` placeholder outside a class raises E060.
+စမ်းရန်
+    print(Other(5).twice());
+E031 ကို ဖမ်းပါ။
+    print("known missing caught");
+ပြီး။
+စမ်းရန်
+    print("{အတု x}");
+E060 ကို ဖမ်းပါ။
+    print("self placeholder caught");
+ပြီး။
+စမ်းရန်
+    print("{အတု}");
+E058 ကို ဖမ်းပါ။
+    print("self placeholder name caught");
+ပြီး။
+# A field write whose receiver has the settled non-object kind int also raises
+# E083 at run time, and a clause for E083 catches it.
+စမ်းရန်
+    Point.set(5, 1);
+E083 ကို ဖမ်းပါ။
+    print("field write caught");
+ပြီး။

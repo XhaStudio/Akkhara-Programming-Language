@@ -1,0 +1,13 @@
+# object_values_error.akk -- values() of an object raises the value model's
+# E110 with the call line, and a clause for E110 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    print(values(p));
+E110 ကို ဖမ်းပါ။
+    print("values caught");
+ပြီး။

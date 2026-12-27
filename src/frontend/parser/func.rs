@@ -1,6 +1,40 @@
 use super::*;
 use crate::types::Type;
 
+/// Parse an optional generic parameter list `<T, U>`. Returns the names and
+/// the index just after `>`, or an empty list and `start` when there is none.
+pub(crate) fn parse_type_params(
+    tokens: &[Token],
+    start: usize,
+    line: usize,
+) -> Result<(Vec<String>, usize), String> {
+    let is_lt = matches!(tokens.get(start).map(|t| &t.tok), Some(Tok::Cmp(s)) if s == "<");
+    if !is_lt {
+        return Ok((Vec::new(), start));
+    }
+    let mut names = Vec::new();
+    let mut i = start + 1;
+    while i < tokens.len() {
+        match &tokens[i].tok {
+            Tok::Ident(s) => {
+                names.push(s.clone());
+                i += 1;
+            }
+            Tok::Cmp(s) if s == ">" => {
+                if names.is_empty() {
+                    return Err(eng_block_form_err(line));
+                }
+                return Ok((names, i + 1));
+            }
+            Tok::Comma => {
+                i += 1;
+            }
+            _ => return Err(eng_block_form_err(line)),
+        }
+    }
+    Err(eng_block_form_err(line))
+}
+
 /// `fn <name>([<param> [:<type>], ...]) [-> <type> | : <type>] { ... }`
 pub(crate) fn parse_eng_fn(tokens: &[Token], line: usize) -> Result<Stmt, String> {
     if tokens.len() < 3 || !matches!(tokens[1].tok, Tok::Ident(_)) {
@@ -10,11 +44,15 @@ pub(crate) fn parse_eng_fn(tokens: &[Token], line: usize) -> Result<Stmt, String
         Tok::Ident(s) => s.clone(),
         _ => unreachable!(),
     };
-    if !matches!(tokens[2].tok, Tok::LParen) {
+    let (type_params, open) = parse_type_params(tokens, 2, line)
+        .map_err(|_| eng_block_form_err(line))?;
+    let _type_guard = push_type_params(type_params.clone());
+    if !matches!(tokens.get(open).map(|t| &t.tok), Some(Tok::LParen)) {
         return Err(eng_block_form_err(line));
     }
-    let params_close = find_close(tokens, 2, line).map_err(|_| eng_block_form_err(line))?;
-    let (params, param_types, defaults) = parse_eng_fn_sig(&tokens[3..params_close], line)?;
+    let params_close = find_close(tokens, open, line).map_err(|_| eng_block_form_err(line))?;
+    let (params, param_types, defaults) =
+        parse_eng_fn_sig(&tokens[open + 1..params_close], line)?;
 
     let mut cursor = params_close + 1;
     // Optional return-type annotation, spelled `-> <type>` or `:<type>`.
@@ -50,6 +88,7 @@ pub(crate) fn parse_eng_fn(tokens: &[Token], line: usize) -> Result<Stmt, String
     }
     Ok(Stmt::FuncDef {
         name,
+        type_params,
         params,
         param_types,
         return_type,
@@ -169,7 +208,15 @@ pub(crate) fn parse_func_def(inner: &[Token], line: usize) -> Result<Stmt, Strin
         _ => return Err(func_missing_name_err(line)),
     };
 
-    let rest = &inner[1..];
+    let mut rest = &inner[1..];
+    let type_params = if matches!(rest.first().map(|t| &t.tok), Some(Tok::Cmp(s)) if s == "<") {
+        let (tp, next) = parse_type_params(rest, 0, line).map_err(|_| func_bad_param_err(line))?;
+        rest = &rest[next..];
+        tp
+    } else {
+        Vec::new()
+    };
+    let _type_guard = push_type_params(type_params.clone());
 
     // No-argument short form: "<fn name> သည် <body...>"
     if !rest.is_empty() && ident_eq(&rest[0].tok, KW_ASSIGN) {
@@ -177,6 +224,7 @@ pub(crate) fn parse_func_def(inner: &[Token], line: usize) -> Result<Stmt, Strin
         let body = parse_block(body_tokens)?;
         return Ok(Stmt::FuncDef {
             name,
+            type_params,
             params: Vec::new(),
             param_types: Vec::new(),
             return_type: None,
@@ -222,6 +270,7 @@ pub(crate) fn parse_func_def(inner: &[Token], line: usize) -> Result<Stmt, Strin
         let body = parse_block(&rest[term_idx + 1..])?;
         return Ok(Stmt::FuncDef {
             name,
+            type_params,
             params,
             param_types,
             return_type,
@@ -252,6 +301,7 @@ pub(crate) fn parse_func_def(inner: &[Token], line: usize) -> Result<Stmt, Strin
 
     Ok(Stmt::FuncDef {
         name,
+        type_params,
         params,
         param_types,
         return_type,

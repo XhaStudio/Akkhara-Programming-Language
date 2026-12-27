@@ -1,0 +1,85 @@
+# The conversion builtins: str/စာ/စာသား, int/ကိန်းပြည့်, float/ဒဿမ/
+# ဒဿမကိန်း, bool/ဘူလ်/ဘူးလ်/ဘူ and digits/ကိန်း. Every rule follows the
+# value model's `convert_value`, including the catchable `E055` failure.
+နံပါတ် က ၁၉။
+စာသား က စာ(နံပါတ်)။
+print(စာသား);
+print(str(19));
+print(ကိန်းပြည့်("  -7 "));
+print(int("42"));
+print(int(3.9));
+print(int(-3.9));
+print(int(true));
+print(int(false));
+print(int(2.5));
+print(int("-9223372036854775808"));
+print(float(3));
+print(float("2.5"));
+print(float(" 1e3 "));
+print(float(true));
+print(float(false));
+print(ဒဿမ("3.5"));
+print(ဒဿမကိန်း(7));
+print(float("INFINITY"));
+print(float("NaN"));
+print(float("0.30000000000000004"));
+print(float(" 3.141592653589793 "));
+print(bool(0));
+print(bool(2));
+print(bool(0.0));
+print(bool(-0.0));
+print(bool(0.1));
+print(bool("True"));
+print(bool("False"));
+print(bool("မှန်"));
+print(bool("မှား"));
+print(ဘူ(1));
+print(ဘူလ်("True"));
+print(ဘူးလ်("False"));
+print(ကိန်း("42"));
+print(ကိန်း(" 2.5 "));
+print(digits("11"));
+print(ကိန်း(7));
+print(ကိန်း(2.5));
+print(str([1, "x", true]));
+print(စာ((1, 2)));
+
+အကယ်၍ (နံပါတ် သည် ကိန်း) ဖြစ်လျှင်
+    print("number branch");
+ပြီး။
+
+xs မှာ [1, "2.5", true, "42"] ဖြစ်၏။
+print(int(xs[0]));
+print(int(xs[3]));
+print(float(xs[1]));
+print(bool(xs[0]));
+print(bool(xs[2]));
+print(ကိန်း(xs[1]));
+print(ကိန်း(xs[3]));
+print(str(xs[1]));
+
+စမ်းရန်
+    print(int("2.5"));
+E055 ကို ဖမ်းပါ။
+    print("int text caught");
+ပြီး။
+စမ်းရန်
+    print(int("9223372036854775808"));
+E055 ကို ဖမ်းပါ။
+    print("int overflow caught");
+ပြီး။
+စမ်းရန်
+    print(bool(" true "));
+E055 ကို ဖမ်းပါ။
+    print("bool text caught");
+ပြီး။
+စမ်းရန်
+    print(ကိန်း(true));
+E055 ကို ဖမ်းပါ။
+    print("digits bool caught");
+ပြီး။
+စမ်းရန်
+    print(float("abc"));
+E055 ကို ဖမ်းပါ။
+    print("float text caught");
+ပြီး။

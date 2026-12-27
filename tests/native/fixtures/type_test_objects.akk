@@ -1,0 +1,30 @@
+# type_test_objects.akk -- `object`, `null` and `func` type tests.
+ပုံသေ Point(x, y) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+        အတု y သည် y ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1, 2);
+အကယ်၍ (p သည် object) ဖြစ်လျှင်
+    "p is object" ကို ပြပါ။
+မဟုတ်လျှင်
+    "p is not object" ကို ပြပါ။
+ပြီး။
+အကယ်၍ (p သည် null) ဖြစ်လျှင်
+    "p is null" ကို ပြပါ။
+မဟုတ်လျှင်
+    "p is not null" ကို ပြပါ။
+ပြီး။
+n = null;
+အကယ်၍ (n သည် null) ဖြစ်လျှင်
+    "n is null" ကို ပြပါ။
+မဟုတ်လျှင်
+    "n is not null" ကို ပြပါ။
+ပြီး။
+fn double(v) { return v * 2; }
+အကယ်၍ (double သည် func) ဖြစ်လျှင်
+    "double is func" ကို ပြပါ။
+မဟုတ်လျှင်
+    "double is not func" ကို ပြပါ။
+ပြီး။

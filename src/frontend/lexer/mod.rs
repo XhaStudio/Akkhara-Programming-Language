@@ -282,6 +282,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             continue;
         }
 
+        if c == '|' {
+            // Union type separator: `int | str`.
+            tokens.push(Token { tok: Tok::Pipe, line });
+            i += 1;
+            continue;
+        }
+
         if c == '?' {
             // eng library ternary: `<cond> ? <then> : <else>`
             tokens.push(Token {

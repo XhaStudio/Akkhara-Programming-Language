@@ -1,0 +1,5 @@
+# dynamic_sum.akk -- `sum` on a value whose collection kind is only known
+# at run time.
+xs မှာ ("a", 0) ဖြစ်၏။
+xs မှာ [1, 2, 3] ဖြစ်၏။
+print(sum(xs));

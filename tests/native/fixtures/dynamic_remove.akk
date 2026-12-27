@@ -1,0 +1,7 @@
+# dynamic_remove.akk -- `remove` on a value whose collection kind is only
+# known at run time.
+xs = (9, 9);
+xs = [1, 2, 3];
+y = remove(xs, 1);
+print(y);
+print(xs);

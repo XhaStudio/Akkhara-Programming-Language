@@ -331,6 +331,11 @@ fn load_imports(
                     load_imports(&arm.body, loader, units, seen, loading)?;
                 }
             }
+            Stmt::Match { arms, .. } => {
+                for arm in arms {
+                    load_imports(&arm.body, loader, units, seen, loading)?;
+                }
+            }
             Stmt::TryCatch {
                 try_body,
                 catch_body,

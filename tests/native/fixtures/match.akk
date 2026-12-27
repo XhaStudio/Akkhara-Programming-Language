@@ -1,0 +1,115 @@
+# match.akk -- pattern matching: literal, wildcard, binding, enum variant,
+# list/tuple destructuring, or-pattern and guard, as statement and as
+# expression, in the eng and Myanmar spellings. The subject is evaluated once.
+enum Shape {
+    Circle(float),
+    Rect(float, float)
+}
+
+fn classify(n) {
+    return match (n) {
+        case 1 => "one",
+        case 2 | 3 => "small",
+        case 10 if (n > 5) => "ten",
+        case x => "other",
+        default => "unreachable"
+    };
+}
+print(classify(1));
+print(classify(3));
+print(classify(10));
+print(classify(9));
+
+# Match as an expression: every arm is one value.
+for (i = 1; i < 5; i += 1) {
+    label = match (i) {
+        1 => "one",
+        2 | 3 => "few",
+        _ => "many"
+    };
+    print(label);
+}
+
+# Enum variants with payload bindings.
+fn describe(shape) {
+    return match (shape) {
+        case Shape.Circle(r) if (r > 3.0) => "big-circle",
+        case Shape.Circle(r) => "circle",
+        case Shape.Rect(w, h) => "rect",
+        default => "other"
+    };
+}
+print(describe(Shape.Circle(2.0)));
+print(describe(Shape.Circle(4.0)));
+print(describe(Shape.Rect(2.0, 3.0)));
+
+# List and tuple destructuring.
+match ([3, 4]) {
+    case [a, b]: print(a + b);
+    default: print("no-list");
+}
+match ((1, "x")) {
+    case [n, s]: print(n);
+    default: print("no-tuple");
+}
+match ([1, 2, 3]) {
+    case [a, b]: print("too-short");
+    case [a, b, c]: print(a + b + c);
+}
+
+# Option and Result variants.
+match (Option.Some(7)) {
+    case Option.Some(v): print(v);
+    case Option.None: print("none");
+}
+match (Result.Err("bad")) {
+    case Result.Ok(v): print("ok");
+    case Result.Err(e): print(e);
+}
+
+# The subject runs once, and only the arms up to the first match are tried.
+fn probe(n) {
+    print("probe");
+    return n;
+}
+match (probe(2)) {
+    case 1: print("one");
+    case 2: print("two");
+    case 3: print("three");
+}
+
+# A failed nested pattern falls through to the next arm.
+match (Result.Ok(2)) {
+    case Result.Ok(1): print("one");
+    case Result.Ok(v) if (v > 1): print("bigger");
+    case Result.Ok(v): print("other");
+}
+
+# Myanmar `ရွေးရန်` with patterns, or-pattern, guard and wildcard.
+x သည် 2 ဖြစ်၏။
+ရွေးရန် (x)
+    1 ဖြစ်ရင်
+        "one" ကို ပြပါ။
+    2 | 3 ဖြစ်ရင်
+        "few" ကို ပြပါ။
+    မူလ
+        "many" ကို ပြပါ။
+ပြီး။
+
+ရွေးရန် (Shape.Circle(4.0))
+    Shape.Circle(r) (r > 3.0) ဖြစ်ရင်
+        "big" ကို ပြပါ။
+    မူလ
+        "small" ကို ပြပါ။
+ပြီး။
+
+# Myanmar match as an expression.
+y သည် (ရွေးရန် (x) 1 => "one", 2 => "two", မူလ => "other") ဖြစ်၏။
+y ကို ပြပါ။
+
+# Old equality switch still works unchanged.
+switch (x) {
+    case 1: print("switch-one");
+    case 2: print("switch-two");
+    default: print("switch-other");
+}

@@ -58,6 +58,11 @@ struct Text {
     e040: u32,
     e042: u32,
     e110: u32,
+    /// `E043`'s condition sentence, whose kind name is known at run time.
+    e043_prefix: u32,
+    e043_mid: u32,
+    e043_suffix: u32,
+    e043: u32,
     /// `E103`'s sentence pieces: a typed declaration whose value has the
     /// wrong kind. Built at run time because the kind name is only known then.
     e103_prefix: u32,
@@ -120,6 +125,10 @@ impl Text {
             e040: data.intern("E040"),
             e042: data.intern("E042"),
             e110: data.intern("E110"),
+            e043_prefix: data.intern("E043 လိုင်း "),
+            e043_mid: data.intern(" တွင် "),
+            e043_suffix: data.intern(" တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။"),
+            e043: data.intern("E043"),
             e103_prefix: data.intern("E103 လိုင်း "),
             e103_open: data.intern(" ကို \""),
             e103_mid: data.intern("\" သို့ သတ်မှတ်၍မရပါ (:"),
@@ -145,6 +154,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     let text = Text::new(data);
     emit_pair_make(code);
     emit_kind_name(code, &text);
+    emit_condition_err(code, &text);
     emit_zero(code, &text);
     emit_e040(code, &text);
     emit_e042(code, &text);
@@ -251,6 +261,27 @@ fn emit_kind_name(code: &mut Code, text: &Text) {
     }
     code.mov_data_address(RAX, text.kind_unknown);
     code.ret();
+}
+
+/// `rt_dyn_condition_err`: `rdi` the tag of a non-bool condition and `rsi`
+/// the condition's line. Raises the value model's `E043` sentence with the
+/// kind name, so a clause for `E043` catches it.
+fn emit_condition_err(code: &mut Code, text: &Text) {
+    code.label("rt_dyn_condition_err");
+    begin(code, 96);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    init_builder(code);
+    append(code, text.e043_prefix);
+    append_line(code, -16);
+    append(code, text.e043_mid);
+    code.load(RDI, -8);
+    code.call("rt_dyn_kind_name");
+    append_text(code);
+    append(code, text.e043_suffix);
+    code.lea_disp8(RDI, RBP, BUILDER);
+    code.call("rt_sb_finish");
+    raise(code, text.e043);
 }
 
 /// `rt_dyn_zero`: `rdi` picks the code (0 `E036`, 1 `E037`, 2 `E038`,

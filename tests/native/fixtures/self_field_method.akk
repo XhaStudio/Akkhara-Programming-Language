@@ -1,0 +1,31 @@
+# self_field_method.akk -- `{အတု <field>}` inside a class method reads the
+# receiver's field: directly, after a field write, through a class-name call
+# and through a run-time receiver dispatched to the matching class method.
+ပုံသေ Point(x, y) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+        အတု y သည် y ဖြစ်၏။
+    ပြီး။
+    အလုပ် show(self) သည်
+        "({အတု x}, {အတု y})" ကို ဖော်ပြပါ။
+    ပြီး။
+    အလုပ် bump(self, by) သည်
+        အတု x သည် self ၏ x + by ဖြစ်၏။
+        "now {အတု x}" ကို ဖော်ပြပါ။
+    ပြီး။
+ပြီး။
+ပုံသေ Named(s) သည်
+    အလုပ် Named သည်
+        အတု s သည် s ဖြစ်၏။
+    ပြီး။
+    အလုပ် show(self) သည်
+        "name {အတု s}" ကို ဖော်ပြပါ။
+    ပြီး။
+ပြီး။
+p = Point(3, 4);
+p.show();
+p.bump(5);
+Point.show(p);
+for o in [Point(8, 4), Named("မောင်")] {
+    o.show();
+}

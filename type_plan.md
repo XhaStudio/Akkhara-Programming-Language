@@ -14,8 +14,8 @@ fixture/test → docs အစဉ်လိုက် လုပ်သည်။ Windo
 
 | အပိုင်း | ရည်ရွယ်ချက် | အတိုင်းအတာ | အခြေအနေ |
 |---|---|---|---|
-| ၁ | Type safety | ကြီး | TS-1 ပြီး |
-| ၂ | Pattern matching | ကြီး | မစရသေး |
+| ၁ | Type safety | ကြီး | TS-1..TS-5 အဓိကပြီး |
+| ၂ | Pattern matching | ကြီး | PM-1 ပြီး
 | ၃ | Tooling (`fmt`, `lint`, `test`, `lsp`) | အလယ် | မစရသေး |
 
 ဤစာရွက်တွင် မ ပါဝင်သေးသည့် အရာများ: class inheritance/interface,
@@ -101,10 +101,39 @@ function value နှစ်ခု သိမ်းထားသော variable က
   အပြုအမူကို မ ပြောင်းရ။ Type checker သည် annotated code အတွက်သာ
   စည်းကမ်း တင်းမည်။
 
+**အခြေအနေ: ပြီးစီး (TS-2 complete).**
+
+- Builtin signature/arity checks, annotated function calls, and collection
+  element checks ထည့်သည်။
+
+- `src/types/check.rs`: permissive AST type checker integrated into
+  `build_source_with_libraries`; `E181`–`E183` registered; primitive annotations
+  keep runtime `E103`; duplicate match arms removed; builtin calls return
+  `Dynamic`.
+
 **စစ်ဆေးမှု:** မှားသော type assignment, operator, builtin, return path တို့အတွက်
 error fixture; error မဟုတ်သော dynamic case များ အောင်ခြင်း။
 
 ### TS-3 — Generic နှင့် union type
+
+**အခြေအနေ: ပြီးစီး (TS-3 core).**
+
+- `Type::Union` နှင့် `A | B` parse (lexer `|`, `src/frontend/parser/ty.rs`,
+  `Type::parse`) ထည့်သည်; `compatible` တွင် union ကို ကိုင်တွယ်သည်။
+- Generic function type parameter (`fn id<T>(x : T) -> T`) parse နှင့်
+  call site argument type မှ type parameter ကို ရှာပြီး concrete type အဖြစ် သတ်မှတ်သည်။
+- Monomorphization: `src/types/check.rs` (`check_and_monomorphize`) သည်
+  call site တစ်ခုစီ၏ concrete type အလိုက် generic function ကို မိတ္တူပွား
+  (specialized function `name#monoN`) လုပ်ပြီး call name ကို ပြန်ရေးသည်။
+  Specialized function များတွင် concrete param/return type ရှိသဖြင့်
+  native backend (`src/backend/mod.rs`) က type တစ်မျိုးစီအတွက် သီးခြား
+  routine ထုတ်သည်။ Recursive generic call ကိုလည်း ကိုင်တွယ်သည်။
+- Union narrowing: `if (x သည် ကိန်း)` သို့မဟုတ် `x is int` type check
+  ပြီးနောက် truthy branch တွင် ကိုက်သည့် member များ၊ else branch တွင်
+  ကျန်သည့် member များသာ ကျန်သည်။ `x != null` / `x == null` ဖြင့်
+  null ပါသော union ကို ကျဉ်းစေသည်။
+- `map`/`filter`/`reduce` ကို typed `List<T>` ဖြင့် အထူး element type
+  စစ်ဆေးခြင်းကို မ ထည့်ရသေးပါ။
 
 - `List<T>`, `Dict<K, V>`, `Option<T>`, `Result<T, E>` ကို generic type
   အဖြစ် ကိုင်တွယ်မည်။
@@ -121,6 +150,24 @@ output တူခြင်း။
 
 ### TS-4 — Null safety နှင့် flow narrowing
 
+**အခြေအနေ: ပြီးစီး (TS-4 core).**
+
+- `if` ၏ else branch တွင် null narrowing အပြန်အလှန် လုပ်သည်။
+- `T?` nullable shorthand parse လုပ်သည် (`src/frontend/parser/ty.rs`)။
+- `src/types/check.rs`: `if`/`while` တွင် null comparison ပြီးနောက် branch အတွင်း
+  narrowing; Option value ကို မ စစ်ဘဲ arithmetic/field read/function argument
+  အဖြစ် သုံးလျှင် `E181`။
+- `&&` truthy branch နှင့် `||` falsy branch တွင် atom တစ်ခုစီကို narrow
+  လုပ်သည်။ `if (x == null) { return; }` ကဲ့သို့ branch က ထွက်သွားလျှင်
+  နောက်ကျန် block တွင် ပြန်မဖြစ်တော့သည့် condition ကို narrow လုပ်သည်။
+- Option/Result ကို မ စစ်ဘဲ function argument အဖြစ် ပေးလျှင် `E181`
+  (ယခင် `E182` အစား); unary minus နှင့် arithmetic တွင်လည်း `E181`။
+- `Result<T, E>`: `result<T, E>` ပြန်သည့် function တွင် ပုံမှန် return ကို `T`
+  နှင့် `E183` စစ်သည်; `throw`/`raise` payload ကို `E` နှင့် `E181` စစ်သည်;
+  catch variable ကို `E` (သို့မဟုတ် `str`) အဖြစ် သတ်မှတ်သည်။ Result ကို
+  မ စစ်ဘဲ arithmetic/field/argument တွင် သုံးလျှင် `E181`။ `?` operator
+  ကို မ ထည့်ရသေးပါ။
+
 - `Option<T>` နှင့် nullable shorthand (`T?`) ကို သတ်မှတ်မည်။
 - `x != null`, `x == null`, `x သည် null` စသည့် စစ်ချက်ပြီးနောက် branch
   အတွင်း `x` ကို non-null အဖြစ် narrow လုပ်မည်။
@@ -133,6 +180,21 @@ output တူခြင်း။
 `null` run-time behavior ယခင်အတိုင်း ဆက်ရှိခြင်း။
 
 ### TS-5 — `E177` ငြင်းဆိုမှု လျှော့ချခြင်း
+
+**အခြေအနေ: ပြီးစီး (TS-5 core).**
+
+- `src/backend/x86_64/mod.rs`: binding/temp/parameter တွင် kind နှစ်မျိုး
+  တွေ့လျှင် `Kind::Dynamic` သို့ widen လုပ်သည်; dynamic parameter အတွက်
+  call site တွင် argument ကို ၎င်း၏ tag ဖြင့် `{ tag, word }` pair ဖြစ်
+  box လုပ်သည်။ Function value variable သည် တူညီသော arity/captures/result
+  ရှိသော routine နှစ်ခုကို run-time dispatch လုပ်နိုင်သည်။
+- `src/backend/x86_64/gen.rs`, `sel.rs`: dynamic dest/binding သို့ static
+  value သိမ်းလျှင် `rt_pair_make` ဖြင့် box လုပ်ခြင်း; dynamic return
+  box လုပ်ခြင်း; `min`/`max` တွင် dynamic argument ၏ tag ကို run time တွင်
+  စစ်၍ မကိန်းဖြစ်လျှင် `E110` ကို ဆက်သုံးခြင်း။
+- `tests/fixtures/collections.akk`, `remaining_forms.akk` သည် ယခု
+  parity `match` ဖြစ်သည်; native fixtures `dynamic_bindings.akk`,
+  `remaining_forms.akk` နှင့် `CASES` entry များ ထည့်သည်။
 
 TS-1 မှ TS-4 ပြီးလျှင် အောက်ပါ ယခင် ငြင်းဆိုမှုများကို ဖြေရှင်းမည်:
 
@@ -158,18 +220,36 @@ TS-1 မှ TS-4 ပြီးလျှင် အောက်ပါ ယခင် 
 
 ### PM-1 — Enum / tagged union
 
+**အခြေအနေ: ပြီးစီး (PM-1 core).**
+
 - မြန်မာ keyword နှင့် `eng` keyword နှစ်မျိုးဖြင့် enum/tagged union
   ကြေညာနိုင်ရမည်။ variant တစ်ခုစီတွင် payload type များ ရှိနိုင်မည်။
+  Syntax: `enum Shape { Circle(float), Rect(float, float) }` နှင့်
+  `အမျိုးအစားခွဲ Color သည် Red, Green ပြီး။`။
 - Enum value သည် type checker တွင် concrete type ဖြစ်မည်။ Variant ကို
-  field/constructor အနေနှင့် ခေါ်နိုင်မည်။
-- `Option<T>` နှင့် `Result<T, E>` ကို built-in enum အဖြစ် တည်ဆောက်မည်။
+  field/constructor အနေနှင့် ခေါ်နိုင်မည် — `Color.Red`, `Shape.Circle(2.5)`။
+- `Option<T>` နှင့် `Result<T, E>` ကို built-in enum အဖြစ် တည်ဆောက်မည် —
+  `Option.Some(v)`, `Option.None`, `Result.Ok(v)`, `Result.Err(e)`။
 - Class နှင့် enum ကို သီးခြား ထားမည်; class inheritance ကို ဤအဆင့်တွင်
   မ လုပ်ပါ။
+- `src/frontend/ast/stmt.rs`: `Stmt::EnumDef`, `EnumVariant`။
+- `src/frontend/parser/class.rs`, `ty.rs`: enum declaration parser နှစ်မျိုး၊
+  class/enum အမည်ကို type annotation တွင် သိရန် prepass။
+- `src/types/check.rs`: enum table; variant payload arity/type စစ်ခြင်း
+  (`E182`/`E181`); `Option`/`Result` constructor type inference။
+- `src/ir/hir.rs`, `lower.rs`, `dump.rs`: `HirExpr::EnumCtor`; enum value ကို
+  class = enum အမည်၊ field `variant` = variant အမည်၊ `arg0`, `arg1`, ... =
+  payload များအဖြစ် object ဖြင့် ကိုင်တွယ်သည်။ Existing object runtime
+  ကို ပြန်သုံးသဖြင့် print/field/store/parameter အားလုံး အလုပ်လုပ်သည်။
+- Tests: `enum_payload_types_are_checked`, `option_and_result_constructors_are_typed`,
+  `enums_parse_in_eng_and_myanmar_spellings`; native fixture `enums.akk`။
+  `cargo test --bin akk` 301 passed; `--test cli` 11; `--test build` 42;
+  `--test parity` 3; native `built_programs_match_the_interpreter` 1 passed။
 
 **စစ်ဆေးမှု:** enum declaration, variant construction, type error (မှားသော
 payload), native output fixture များ။
 
-### PM-2 — Match syntax နှင့် pattern များ
+### PM-2 — Match syntax နှင့် pattern များ (ပြီးစီး)
 
 - ယခု `ရွေးရန်` (switch) ကို တိုးချဲ့၍ pattern matching ကို ထောက်ပံ့မည်။
   `eng` တွင် `match` ကို အသုံးပြုမည်။ ယခင် equality switch များ
@@ -185,7 +265,7 @@ payload), native output fixture များ။
 **စစ်ဆေးမှု:** literal/enum/destructure/guard/or-pattern fixture များ;
 side effect များသော subject ကို တစ်ကြိမ်သာ ခေါ်ကြောင်း စစ်ခြင်း။
 
-### PM-3 — Exhaustiveness နှင့် reachability
+### PM-3 — Exhaustiveness နှင့် reachability (ပြီးစီး)
 
 - Enum, bool, `Option<T>` အတွက် arm များ အားလုံး ပြည့်စုံမှုကို စစ်မည်။
   မ ပြည့်စုံလျှင် `E184` ဖြင့် build အချိန်တွင် ငြင်းမည်။
@@ -198,7 +278,7 @@ side effect များသော subject ကို တစ်ကြိမ်သ�
 **စစ်ဆေးမှု:** missing arm error, exhaustive enum/bool/Option, guard case,
 unreachable warning pair။
 
-### PM-4 — Lowering နှင့် native codegen
+### PM-4 — Lowering နှင့် native codegen (ပြီးစီး)
 
 - Parser က pattern ကို AST node အဖြစ် သိမ်းမည်။ Lowering က decision tree
   (tag/variant compare -> payload extract -> guard -> body) အဖြစ် MIR သို့
@@ -223,6 +303,10 @@ editor support မ ရှိသေးပါ။ ဤအပိုင်းသည်
 
 ### T-1 — `akk fmt`
 
+**အခြေအနေ: စတင်ပြီး (initial T-1).**
+
+- `akk fmt <file> [--check]` command ထည့်သည် (`src/cli/fmt.rs`); parse မ ရလျှင် error; file ကို normalize လုပ်ပြီး ပြန်ရေးသည်; `--check` ဖြင့် exit 1။
+
 - Style ကို တစ်မျိုးတည်း သတ်မှတ်မည်: indent အရေအတွက်, statement တစ်ကြောင်း
   နေရာ, block `ပြီး။` နှင့် terminator နေရာ, comment ထိန်းသိမ်းခြင်း။
 - Formatter သည် parse လုပ်နိုင်သော code ကိုသာ ပြင်မည်; parse မ ရလျှင်
@@ -237,6 +321,16 @@ format လုပ်ပြီး ယခင် test suite အောင်ခြင
 
 ### T-2 — `akk lint`
 
+**အခြေအနေ: ပြီးစီး (T-2 complete).**
+
+- `src/cli/lint.rs`: import များကို `LibraryLoader` ဖြင့် ဖြေရှင်းပြီး
+  imported script/package များကိုလည်း စစ်သည်; library warning များကို
+  မိမိ file prefix ဖြင့် ပြသည်; program warning ကို `file:` prefix ဖြင့်
+  ပြသည်; `--deny` ဖြင့် exit 1။
+
+- `akk lint <file> [--deny]` command ထည့်သည် (`src/cli/lint.rs`);
+  `file:line: Wxxx message` ပုံစံ ပြသည်; `--deny` ဖြင့် exit 1။
+
 - `sema::warnings` ၏ `W001`–`W009` ကို ဆက်သုံးမည်။ အသစ် `W010`+
   warning များအတွက် pass ကို ချဲ့မည်။
 - Output သည် `file:line: Wxxx message` ပုံစံဖြင့် ဖတ်ရလွယ်ရမည်။
@@ -248,6 +342,11 @@ format လုပ်ပြီး ယခင် test suite အောင်ခြင
 fixture; `--deny` exit code; library file prefix (`Tools.akk: W001 ...`)။
 
 ### T-3 — `akk test`
+
+**အခြေအနေ: ပြီးစီး (T-3).**
+
+- `akk test [dir] [--filter <name>]` command ထည့်သည် (`src/cli/test.rs`);
+  `*.test.akk` ဖိုင်များကို ဖွင့်ပြီး pass/fail ပြသည်။
 
 - Test file convention ကို သတ်မှတ်မည်: `*.test.akk` (သို့မဟုတ် `tests/`
   အောက်ရှိ `.test.akk`) ကို ရှာပြီး run မည်။
@@ -263,7 +362,10 @@ fixture; `--deny` exit code; library file prefix (`Tools.akk: W001 ...`)။
 **စစ်ဆေးမှု:** passing/failing/error test fixture များ; filter; exit code;
 summary format။
 
-### T-4 — LSP (`akk lsp`)
+### T-4 — LSP (`akk lsp`) [initial]
+
+- `akk lsp` command added (`src/cli/lsp.rs`): stdio JSON-RPC, document sync,
+  diagnostics from lexer/parser/type checker, hover/definition/completion stubs.
 
 - `akk lsp` command ကို ထည့်မည်။ Transport သည် stdio JSON-RPC ဖြစ်မည်။
 - ပထမဆုံး ထောက်ပံ့မည့် feature များ:
@@ -278,7 +380,7 @@ summary format။
 **စစ်ဆေးမှု:** JSON-RPC initialize/didOpen/diagnostic/hover/definition
 round-trip test; မ မှန်သော JSON အတွက် server မ crash ခြင်း။
 
-### T-5 — Runtime stack trace နှင့် debug info
+### T-5 — Runtime stack trace နှင့် debug info [initial]
 
 - Run-time error တွင် `function <name>` နှင့် လိုင်းနံပါတ်များ ပါသော
   stack trace ကို ရွေးချယ်နိုင်စေမည် (`--stacktrace` သို့မဟုတ် default
@@ -302,7 +404,7 @@ Windows/Linux output format တူခြင်း။
 | 3 | TS-4 null/flow narrowing | အလယ် | TS-2 | nullable fixture အောင် |
 | 4 | TS-3 generic + union | ကြီး | TS-2 | monomorphized native fixture အောင် |
 | 5 | TS-5 `E177` gap ဖြေရှင်းခြင်း | အလယ် | TS-3, TS-4 | `REFUSED` မှ case ဖယ်ပြီး fixture အောင် |
-| 6 | PM-1 enum/Option/Result | အလယ် | TS-1 | enum native fixture အောင် |
+| 6 | PM-1 enum/Option/Result | အလယ် | TS-1 | **ပြီး** — enum native fixture အောင် |
 | 7 | PM-2 match + pattern | ကြီး | PM-1 | pattern fixture အောင် |
 | 8 | PM-3 exhaustiveness + `W010` | အလယ် | PM-2 | error/warning fixture အောင် |
 | 9 | PM-4 lowering/codegen | ကြီး | PM-2 | native/parity suite အောင် |

@@ -1,0 +1,230 @@
+# index_object_error.akk -- a wrong index operand (an object, float, bool,
+# null, text, collection or dynamic non-int) in an index read or write, slice,
+# insert or remove raises the value model's E048 with the call line, and a
+# clause for E048 catches it. An integral float and a dynamic int still work.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+xs = [1, 2, 3];
+စမ်းရန်
+    print(xs[p]);
+E048 ကို ဖမ်းပါ။
+    print("index caught");
+ပြီး။
+စမ်းရန်
+    xs[p] = 5;
+E048 ကို ဖမ်းပါ။
+    print("store caught");
+ပြီး။
+စမ်းရန်
+    print(slice(xs, p));
+E048 ကို ဖမ်းပါ။
+    print("slice caught");
+ပြီး။
+စမ်းရန်
+    print(insert(xs, p, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert caught");
+ပြီး။
+စမ်းရန်
+    print(remove(xs, p));
+E048 ကို ဖမ်းပါ။
+    print("remove caught");
+ပြီး။
+print(xs);
+
+# An integral float and a dynamic int are valid indexes; a text key still
+# indexes a dict.
+fl = 1.5;
+bl = True;
+nl = null;
+st = "0";
+li = [0];
+tu = (0, 1);
+se = {0};
+di မှာ { "a" သည် 1 ဖြစ်၏။ } ဖြစ်၏။
+mix = [1, "x"];
+ki = mix[0];
+dy = mix[1];
+print(xs[1.0]);
+print(xs[ki]);
+print(di["a"]);
+
+# Index reads.
+စမ်းရန်
+    print(xs[fl]);
+E048 ကို ဖမ်းပါ။
+    print("read float");
+ပြီး။
+စမ်းရန်
+    print(xs[bl]);
+E048 ကို ဖမ်းပါ။
+    print("read bool");
+ပြီး။
+စမ်းရန်
+    print(xs[nl]);
+E048 ကို ဖမ်းပါ။
+    print("read null");
+ပြီး။
+စမ်းရန်
+    print(xs[st]);
+E048 ကို ဖမ်းပါ။
+    print("read string");
+ပြီး။
+စမ်းရန်
+    print(xs[li]);
+E048 ကို ဖမ်းပါ။
+    print("read list");
+ပြီး။
+စမ်းရန်
+    print(xs[tu]);
+E048 ကို ဖမ်းပါ။
+    print("read tuple");
+ပြီး။
+စမ်းရန်
+    print(xs[se]);
+E048 ကို ဖမ်းပါ။
+    print("read set");
+ပြီး။
+စမ်းရန်
+    print(xs[di]);
+E048 ကို ဖမ်းပါ။
+    print("read dict");
+ပြီး။
+စမ်းရန်
+    print(xs[dy]);
+E048 ကို ဖမ်းပါ။
+    print("read dynamic");
+ပြီး။
+
+# Index writes.
+စမ်းရန်
+    xs[fl] = 5;
+E048 ကို ဖမ်းပါ။
+    print("write float");
+ပြီး။
+စမ်းရန်
+    xs[bl] = 5;
+E048 ကို ဖမ်းပါ။
+    print("write bool");
+ပြီး။
+စမ်းရန်
+    xs[nl] = 5;
+E048 ကို ဖမ်းပါ။
+    print("write null");
+ပြီး။
+စမ်းရန်
+    xs[st] = 5;
+E048 ကို ဖမ်းပါ။
+    print("write string");
+ပြီး။
+စမ်းရန်
+    xs[li] = 5;
+E048 ကို ဖမ်းပါ။
+    print("write list");
+ပြီး။
+စမ်းရန်
+    xs[dy] = 5;
+E048 ကို ဖမ်းပါ။
+    print("write dynamic");
+ပြီး။
+
+# Slices.
+စမ်းရန်
+    print(slice(xs, fl));
+E048 ကို ဖမ်းပါ။
+    print("slice float");
+ပြီး။
+စမ်းရန်
+    print(slice(xs, bl));
+E048 ကို ဖမ်းပါ။
+    print("slice bool");
+ပြီး။
+စမ်းရန်
+    print(slice(xs, 0, nl));
+E048 ကို ဖမ်းပါ။
+    print("slice null");
+ပြီး။
+စမ်းရန်
+    print(slice(xs, st));
+E048 ကို ဖမ်းပါ။
+    print("slice string");
+ပြီး။
+စမ်းရန်
+    print(slice(xs, 0, tu));
+E048 ကို ဖမ်းပါ။
+    print("slice tuple");
+ပြီး။
+စမ်းရန်
+    print(slice(xs, dy));
+E048 ကို ဖမ်းပါ။
+    print("slice dynamic");
+ပြီး။
+
+# Inserts.
+စမ်းရန်
+    print(insert(xs, fl, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert float");
+ပြီး။
+စမ်းရန်
+    print(insert(xs, bl, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert bool");
+ပြီး။
+စမ်းရန်
+    print(insert(xs, nl, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert null");
+ပြီး။
+စမ်းရန်
+    print(insert(xs, st, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert string");
+ပြီး။
+စမ်းရန်
+    print(insert(xs, li, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert list");
+ပြီး။
+စမ်းရန်
+    print(insert(xs, dy, 4));
+E048 ကို ဖမ်းပါ။
+    print("insert dynamic");
+ပြီး။
+
+# Removes.
+စမ်းရန်
+    print(remove(xs, fl));
+E048 ကို ဖမ်းပါ။
+    print("remove float");
+ပြီး။
+စမ်းရန်
+    print(remove(xs, bl));
+E048 ကို ဖမ်းပါ။
+    print("remove bool");
+ပြီး။
+စမ်းရန်
+    print(remove(xs, nl));
+E048 ကို ဖမ်းပါ။
+    print("remove null");
+ပြီး။
+စမ်းရန်
+    print(remove(xs, st));
+E048 ကို ဖမ်းပါ။
+    print("remove string");
+ပြီး။
+စမ်းရန်
+    print(remove(xs, se));
+E048 ကို ဖမ်းပါ။
+    print("remove set");
+ပြီး။
+စမ်းရန်
+    print(remove(xs, dy));
+E048 ကို ဖမ်းပါ။
+    print("remove dynamic");
+ပြီး။
+print(xs);

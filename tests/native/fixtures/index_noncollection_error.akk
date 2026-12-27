@@ -1,0 +1,26 @@
+# index_noncollection_error.akk -- indexing or writing through an index on a
+# settled non-collection (an int, a float, null) raises the value model's E051
+# with the call line, and a clause for E051 catches it.
+x = 1;
+စမ်းရန်
+    print(x[0]);
+E051 ကို ဖမ်းပါ။
+    print("index caught");
+ပြီး။
+စမ်းရန်
+    x[0] = 2;
+E051 ကို ဖမ်းပါ။
+    print("store caught");
+ပြီး။
+f = 1.5;
+စမ်းရန်
+    print(f[0]);
+E051 ကို ဖမ်းပါ။
+    print("float index caught");
+ပြီး။
+n = null;
+စမ်းရန်
+    print(n[0]);
+E051 ကို ဖမ်းပါ။
+    print("null index caught");
+ပြီး။

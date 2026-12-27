@@ -223,6 +223,29 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
             }
             let _ = writeln!(out, "{}}}", pad);
         }
+        HirStmt::Match {
+            subject,
+            arms,
+            line,
+        } => {
+            let _ = writeln!(out, "{}match {} {{  (line {})", pad, expr(subject), line);
+            for arm in arms {
+                let guard = match &arm.guard {
+                    Some(guard) => format!(" if {}", expr(guard)),
+                    None => String::new(),
+                };
+                let _ = writeln!(
+                    out,
+                    "{}  case {}{}:  (line {})",
+                    pad,
+                    pattern(&arm.pattern),
+                    guard,
+                    arm.line
+                );
+                body(out, &arm.body, depth + 2);
+            }
+            let _ = writeln!(out, "{}}}", pad);
+        }
         HirStmt::While {
             cond,
             negate,
@@ -383,6 +406,17 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
         HirStmt::PinRedeclare { message, line } => {
             let _ = writeln!(out, "{}pin_redeclare {:?}  (line {})", pad, message, line);
         }
+        HirStmt::Panic {
+            identity,
+            message,
+            line,
+        } => {
+            let _ = writeln!(
+                out,
+                "{}panic [{}] {:?}  (line {})",
+                pad, identity, message, line
+            );
+        }
         HirStmt::Opaque { what, line } => {
             let _ = writeln!(out, "{}todo {}  (line {})", pad, what, line);
         }
@@ -446,6 +480,17 @@ fn expr(value: &HirExpr) -> String {
         }
         HirExpr::Call(name, args) => format!("{}({})", name, join(args)),
         HirExpr::CallValue(var, args) => format!("{}({})", var, join(args)),
+        HirExpr::EnumCtor {
+            enum_name,
+            variant,
+            args,
+        } => {
+            if args.is_empty() {
+                format!("{}.{}", enum_name, variant)
+            } else {
+                format!("{}.{}({})", enum_name, variant, join(args))
+            }
+        }
         HirExpr::LibCall {
             lib, func, args, ..
         } => {
@@ -466,7 +511,49 @@ fn expr(value: &HirExpr) -> String {
         HirExpr::ToStr(value) => format!("str({})", expr(value)),
         HirExpr::LibFnRef { lib, func } => format!("{}.{}", lib, func),
         HirExpr::HttpGet { lib, url } => format!("{} get {}", lib, expr(url)),
+        HirExpr::Match { subject, arms } => {
+            let arms: Vec<String> = arms
+                .iter()
+                .map(|arm| {
+                    let guard = match &arm.guard {
+                        Some(guard) => format!(" if {}", expr(guard)),
+                        None => String::new(),
+                    };
+                    format!("{} => {}{}", pattern(&arm.pattern), expr(&arm.value), guard)
+                })
+                .collect();
+            format!("match {} {{ {} }}", expr(subject), arms.join(", "))
+        }
+        HirExpr::Panic { identity, .. } => format!("panic [{}]", identity),
         HirExpr::Opaque(what) => format!("<todo {}>", what),
+    }
+}
+
+fn pattern(value: &HirPattern) -> String {
+    match value {
+        HirPattern::Wildcard => "_".to_string(),
+        HirPattern::Bind(var) => var.to_string(),
+        HirPattern::Literal(value) => expr(value),
+        HirPattern::Variant {
+            enum_name,
+            variant,
+            args,
+        } => {
+            if args.is_empty() {
+                format!("{}.{}", enum_name, variant)
+            } else {
+                let args: Vec<String> = args.iter().map(pattern).collect();
+                format!("{}.{}({})", enum_name, variant, args.join(", "))
+            }
+        }
+        HirPattern::Seq(items) => {
+            let items: Vec<String> = items.iter().map(pattern).collect();
+            format!("[{}]", items.join(", "))
+        }
+        HirPattern::Or(alts) => {
+            let alts: Vec<String> = alts.iter().map(pattern).collect();
+            alts.join(" | ")
+        }
     }
 }
 
@@ -547,10 +634,10 @@ fn inst_text(inst: &MirInst) -> String {
         MirInst::Not { dest, value } => format!("t{} = !{}", dest, value),
         MirInst::Neg { dest, value } => format!("t{} = -{}", dest, value),
         MirInst::Move { dest, value } => format!("t{} = {}", dest, value),
-        MirInst::Call { dest, name, args } => {
+        MirInst::Call { dest, name, args, .. } => {
             format!("t{} = call {}({})", dest, name, operands(args))
         }
-        MirInst::CallValue { dest, callee, args } => {
+        MirInst::CallValue { dest, callee, args, .. } => {
             format!("t{} = callvalue {}({})", dest, callee, operands(args))
         }
         MirInst::LibCall {
@@ -589,7 +676,7 @@ fn inst_text(inst: &MirInst) -> String {
             format!("t{} = ({} is {})", dest, value, ty.name_en())
         }
         MirInst::IsNumber { dest, value } => format!("t{} = ({} is number)", dest, value),
-        MirInst::Items { dest, value } => format!("t{} = items({})", dest, value),
+        MirInst::Items { dest, value, .. } => format!("t{} = items({})", dest, value),
         MirInst::Len { dest, value } => format!("t{} = len({})", dest, value),
         MirInst::ToStr { dest, value } => format!("t{} = str({})", dest, value),
         MirInst::StoreVar {

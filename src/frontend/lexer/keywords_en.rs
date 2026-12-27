@@ -52,6 +52,13 @@ pub(crate) const ENG_USE: &str = "use";
 pub(crate) const ENG_AS: &str = "as";
 
 pub(crate) const ENG_SWITCH: &str = "switch";
+/// The pattern-matching form: `match (<value>) { ... }` and
+/// `match (<value>) { <pattern> => <expr>, ... }`.
+pub(crate) const ENG_MATCH: &str = "match";
+
+/// The eng spelling of an enum / tagged union declaration:
+/// `enum Name { Variant, Variant(Type, ...) }`.
+pub(crate) const ENG_ENUM: &str = "enum";
 
 pub(crate) const ENG_CASE: &str = "case";
 

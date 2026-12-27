@@ -12,7 +12,8 @@
 //! `CheckError` reads, so a run-time panic sets it, clears the prefix (a panic
 //! is not a named raise) and leaves the message for `rt_report_error`.
 
-use crate::backend::x86_64::{Code, Data, CC_E, R11, R8, RAX, RBP, RCX};
+use crate::backend::x86_64::{Code, Data, CC_E, R10, R11, R8, R9, RAX, RBP, RCX};
+const CC_LE: u8 = 0xE;
 
 /// The three `.data` slots a pending error lives in.
 #[derive(Debug, Clone, Copy)]
@@ -20,6 +21,9 @@ pub(crate) struct ErrorSlots {
     pub(crate) prefix: u32,
     pub(crate) identity: u32,
     pub(crate) payload: u32,
+    pub(crate) stack_count: u32,
+    pub(crate) stack_frames: u32,
+    pub(crate) stacktrace_enabled: u32,
 }
 
 /// Emit `rt_raise_panic` and `rt_report_error`.
@@ -69,6 +73,64 @@ fn emit_report(code: &mut Code, data: &mut Data, slots: ErrorSlots) {
         code.lea_disp8(RAX, RAX, 8);
         code.call("rt_write_err");
         code.label(&skip);
+    }
+    // Print a brief call stack when slots are available.
+    if slots.stack_count != 0 && slots.stack_frames != 0 {
+        let in_str = data.intern("  in ");
+        let loop_label = format!("stack_trace_loop_{}", slots.stack_count);
+        let done_label = format!("stack_trace_done_{}", slots.stack_count);
+        let skip_frame = format!("stack_trace_skip_{}", slots.stack_count);
+        // Only print when --stacktrace was requested at build time.
+        code.mov_data_address(R11, slots.stacktrace_enabled);
+        code.load_ptr(RAX, R11);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, &done_label);
+        code.mov_data_address(R11, slots.stack_count);
+        code.load_ptr(RAX, R11);
+        code.test_rr(RAX, RAX);
+        code.jcc(CC_E, &done_label);
+        code.add_imm32(RAX, -1);
+        code.mov_rr(R10, RAX); // current index
+        code.label(&loop_label);
+        code.cmp_imm32(R10, -1);
+        code.jcc(CC_LE, &done_label);
+        // frame addr = frames + index*16
+        code.mov_data_address(R8, slots.stack_frames);
+        code.mov_rr(R9, R10);
+        code.shl_imm(R9, 4);
+        code.add_rr(R8, R9);
+        code.load_ptr(R9, R8); // name descriptor
+        code.test_rr(R9, R9);
+        code.jcc(CC_E, &skip_frame);
+        // print "  in "
+        code.push(R10);
+        code.mov_data_address(R9, in_str);
+        code.load_ptr(RCX, R9);
+        code.lea_disp8(RAX, R9, 8);
+        code.call("rt_write_err");
+        code.pop(R10);
+        // recompute frame addr
+        code.mov_data_address(R8, slots.stack_frames);
+        code.mov_rr(R9, R10);
+        code.shl_imm(R9, 4);
+        code.add_rr(R8, R9);
+        // print function name
+        code.push(R10);
+        code.load_ptr(R9, R8);
+        code.load_ptr(RCX, R9);
+        code.lea_disp8(RAX, R9, 8);
+        code.call("rt_write_err");
+        code.pop(R10);
+        // newline
+        code.push(R10);
+        code.mov_data_address(RAX, newline + 8);
+        code.mov_imm32(RCX, 1);
+        code.call("rt_write_err");
+        code.pop(R10);
+        code.label(&skip_frame);
+        code.add_imm32(R10, -1);
+        code.jmp(&loop_label);
+        code.label(&done_label);
     }
     code.mov_data_address(RAX, newline + 8);
     code.mov_imm32(RCX, 1);

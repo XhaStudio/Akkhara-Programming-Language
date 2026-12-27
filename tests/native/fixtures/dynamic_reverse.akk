@@ -1,0 +1,17 @@
+# dynamic_reverse.akk -- `reverse` on a value whose kind is only known at run
+# time: list in a variable, tuple copy, text copy, and a mixed list.
+x = (9, 9);
+x = [1, 2, 3];
+reverse(x);
+print(x);
+y = [0];
+y = (1, 2, 3);
+print(reverse(y));
+print(y);
+s = (9, 9);
+s = "မြန်";
+print(reverse(s));
+print(s);
+m = (9, 9);
+m = [1, "two", True];
+print(reverse(m));

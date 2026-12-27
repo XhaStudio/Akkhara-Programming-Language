@@ -1,0 +1,23 @@
+# raise_value_message.akk -- a raise's message may be any value: the value
+# model displays it (an int, a collection, an object), as `str` does.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    42 ကို Low အမည်ဖြင့် ပစ်ပါ။
+Low ကို ဖမ်းပါ။
+    print(Low);
+ပြီး။
+စမ်းရန်
+    [1, 2] ကို Data အမည်ဖြင့် ပစ်ပါ။
+Data ကို ဖမ်းပါ။
+    print(Data);
+ပြီး။
+စမ်းရန်
+    p ကို Obj အမည်ဖြင့် ပစ်ပါ။
+Obj ကို ဖမ်းပါ။
+    print(Obj);
+ပြီး။

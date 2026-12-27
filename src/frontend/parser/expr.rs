@@ -712,20 +712,27 @@ pub(crate) fn parse_term_at(
             };
             let dot_line = tokens[i].line;
             if i + 2 < tokens.len() && matches!(tokens[i + 2].tok, Tok::LParen) {
-                // `<lib>.<fn>(args)`: a library call needs a library name,
-                // so an expression on the left (a field read) is not one.
-                let lib = base.ok_or_else(|| generic_syntax_err(line))?;
+                // `<lib>.<fn>(args)` or `<expr>.<method>(args)`: a plain
+                // name may be a library, class or variable (the lowerer
+                // decides), while any other expression is a method receiver.
                 let close = find_close(tokens, i + 2, tokens[i + 2].line)?;
                 let inner = &tokens[i + 3..close];
                 let parts = split_top_level(inner, |t| matches!(t, Tok::Comma));
                 let mut args = Vec::with_capacity(parts.len());
                 for p in parts {
                     let arg = parse_expr(p, line).map_err(|_| {
-                        eng_call_bad_form_err(line, &format!("{}.{}", lib, fn_name))
+                        let shown = base
+                            .as_ref()
+                            .map(|name| name.to_string())
+                            .unwrap_or_else(|| "<expr>".to_string());
+                        eng_call_bad_form_err(line, &format!("{}.{}", shown, fn_name))
                     })?;
                     args.push(arg);
                 }
-                expr = Expr::LibCall(lib.to_string(), fn_name, args, dot_line);
+                expr = match base {
+                    Some(lib) => Expr::LibCall(lib.to_string(), fn_name, args, dot_line),
+                    None => Expr::MethodCall(Box::new(expr), fn_name, args, dot_line),
+                };
                 i = close + 1;
             } else if let Some(lib) = base {
                 expr = Expr::LibFnRef(lib.to_string(), fn_name, dot_line);
@@ -808,6 +815,9 @@ pub(crate) fn parse_primary_at(
     if pos >= tokens.len() {
         return Err(generic_syntax_err(line));
     }
+    if tokens[pos].tok == Tok::Ident(ENG_MATCH.to_string()) {
+        return parse_eng_match_expr(tokens, pos, line);
+    }
     match &tokens[pos].tok {
         Tok::Op('-') => {
             let op_line = tokens[pos].line;
@@ -889,6 +899,13 @@ pub(crate) fn parse_primary_at(
         Tok::LParen => {
             let close = find_close(tokens, pos, tokens[pos].line)?;
             let inner = &tokens[pos + 1..close];
+            if inner
+                .first()
+                .map(|t| ident_eq(&t.tok, KW_SWITCH))
+                == Some(true)
+            {
+                return parse_my_match_expr(inner, close + 1, line);
+            }
             // Myanmar conditional expression, the value form of an if/else:
             //   (n % 2 == 0 ဖြစ်ရင် "even" မဟုတ်ရင် "odd")
             // The same node and evaluation rules as the eng

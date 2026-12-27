@@ -1,0 +1,13 @@
+# object_join_separator_error.akk -- join() with an object separator raises
+# the value model's E110 with the call line, and a clause for E110 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    print(join([1], p));
+E110 ကို ဖမ်းပါ။
+    print("join separator caught");
+ပြီး။

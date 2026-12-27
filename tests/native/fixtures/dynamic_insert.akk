@@ -1,0 +1,7 @@
+# dynamic_insert.akk -- `insert` on a value whose collection kind is only
+# known at run time.
+xs = (9, 9);
+xs = [1, 2, 3];
+n = insert(xs, 1, 99);
+print(n);
+print(xs);

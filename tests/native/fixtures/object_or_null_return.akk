@@ -1,0 +1,27 @@
+# object_or_null_return.akk -- a function that returns an object on one path
+# and null on another has a dynamic result; each return path carries its tag.
+# Printing it, comparing it with null and calling a method on the object all
+# work, and a call on the null result raises E031.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ x * 2;
+    ပြီး။
+ပြီး။
+fn pick(flag) {
+    if (flag) { return Point(4); }
+    return null;
+}
+p = pick(true);
+print(p);
+print(p.twice());
+n = pick(false);
+print(n);
+print(n == null);
+စမ်းရန်
+    n.twice();
+E031 ကို ဖမ်းပါ။
+    print("null E031");
+ပြီး။

@@ -92,6 +92,35 @@ impl SymbolTable {
         id
     }
 
+    /// Declare a fresh binding even when the frame already has one of the
+    /// same name. Pattern variables use this so an arm's `x` shadows an
+    /// outer `x` instead of writing the outer binding.
+    pub(crate) fn declare_fresh(
+        &mut self,
+        name: &str,
+        kind: SymbolKind,
+        line: usize,
+        frame: usize,
+        ty: Option<Type>,
+    ) -> VarId {
+        let id = VarId(self.symbols.len() as u32);
+        self.symbols.push(Symbol {
+            id,
+            name: name.to_string(),
+            kind,
+            line,
+            frame,
+            ty,
+            captured: false,
+        });
+        id
+    }
+
+    /// The frame a binding belongs to.
+    pub(crate) fn frame_of(&self, id: VarId) -> usize {
+        self.symbols[id.0 as usize].frame
+    }
+
     /// The binding `name` names in `frame`, if that frame declared it.
     pub(crate) fn find_in_frame(&self, name: &str, frame: usize) -> Option<VarId> {
         self.symbols

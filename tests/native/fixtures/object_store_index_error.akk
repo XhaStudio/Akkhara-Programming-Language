@@ -1,0 +1,13 @@
+# object_store_index_error.akk -- storing through an object index raises the
+# value model's E051 with the statement's line, and a clause for E051 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    p[0] = 2;
+E051 ကို ဖမ်းပါ။
+    print("caught");
+ပြီး။

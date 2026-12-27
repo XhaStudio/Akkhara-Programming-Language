@@ -1,0 +1,19 @@
+# object_len_dynamic_error.akk -- len() of a run-time value that holds an
+# object raises the value model's E110 with the call line, and a clause for
+# E110 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+fn size(v) {
+    return len(v);
+}
+print(size([1]));
+print(size("ab"));
+စမ်းရန်
+    print(size(p));
+E110 ကို ဖမ်းပါ။
+    print("dynamic len caught");
+ပြီး။

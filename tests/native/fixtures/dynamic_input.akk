@@ -1,0 +1,6 @@
+# dynamic_input.akk -- `input` with a prompt whose kind is only known at run
+# time. Standard input is empty, so the answer is an empty line.
+p မှာ 0 ဖြစ်၏။
+p မှာ "Name: " ဖြစ်၏။
+r မှာ input(p) ဖြစ်၏။
+print("ok");

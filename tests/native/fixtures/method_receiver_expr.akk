@@ -1,0 +1,39 @@
+# method_receiver_expr.akk -- method calls on receivers that are not plain
+# names: a list element, a call result and a field read. The mixed list picks
+# the class at run time.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ x * 2;
+    ပြီး။
+    အလုပ် plus(self, n) သည်
+        return self ၏ x + n;
+    ပြီး။
+ပြီး။
+ပုံသေ Box(v) သည်
+    အလုပ် Box သည်
+        အတု v သည် v ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ v * 10;
+    ပြီး။
+ပြီး။
+xs = [Point(3), Box(4)];
+print(xs[0].twice());
+print(xs[1].twice());
+print(xs[0].plus(2));
+fn make() {
+    print("making");
+    return Point(5);
+}
+print(make().twice());
+ပုံသေ Holder(point) သည်
+    အလုပ် Holder သည်
+        အတု point သည် point ဖြစ်၏။
+    ပြီး။
+ပြီး။
+h = Holder(Point(7));
+print(h.point.twice());
+print(Holder(Point(8)).point.twice());

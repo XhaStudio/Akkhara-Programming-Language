@@ -70,6 +70,8 @@ pub enum Stmt {
     },
     FuncDef {
         name: String,
+        /// Generic type parameters (`fn id<T>(x: T) -> T`).
+        type_params: Vec<String>,
         params: Vec<String>,
         /// Optional type annotations parallel to `params`; `None` for a
         /// parameter written without one.
@@ -143,6 +145,14 @@ pub enum Stmt {
         /// Optional type annotations parallel to `params`.
         param_types: Option<Vec<Option<Type>>>,
         body: Vec<Stmt>,
+        line: usize,
+    },
+    /// An enum / tagged union declaration. Each variant carries zero or more
+    /// payload types; a value is built as `EnumName.Variant` or
+    /// `EnumName.Variant(arg, ...)`.
+    EnumDef {
+        name: String,
+        variants: Vec<EnumVariant>,
         line: usize,
     },
     SelfFieldSet {
@@ -289,6 +299,14 @@ pub enum Stmt {
         arms: Vec<SwitchArm>,
         line: usize,
     },
+    /// `match (<value>) { case <pattern> [if <cond>]: ... default: ... }`,
+    /// and the Myanmar `ရွေးရန်` form. Arms are tried top to bottom and the
+    /// first matching arm runs. The subject is evaluated once.
+    Match {
+        subject: Expr,
+        arms: Vec<MatchArm>,
+        line: usize,
+    },
     /// eng infinite loop statement: `loop { ... }` -- runs until a `break`
     /// (or a `return` unwinds out of the enclosing function).
     EngLoop {
@@ -320,10 +338,54 @@ pub enum Stmt {
 }
 
 #[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub payload: Vec<Type>,
+}
+
+#[derive(Debug, Clone)]
 pub struct SwitchArm {
     /// The `case` value this arm matches, or `None` for `default:`.
     pub case: Option<Expr>,
     pub body: Vec<Stmt>,
+    pub line: usize,
+}
+
+/// One match pattern.
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    /// `_` (also a `default` arm).
+    Wildcard,
+    /// A variable binding: matches any value and stores it in the name.
+    Ident(Sym),
+    /// A literal value: `1`, `"a"`, `true`, `null`, `-2.5`.
+    Literal(Expr),
+    /// An enum variant: `Color.Red`, `Option.Some(v)`, `Result.Ok(v)`.
+    Variant {
+        enum_name: String,
+        variant: String,
+        args: Vec<Pattern>,
+    },
+    /// A list or tuple destructuring pattern: `[a, b]` or `(a, b)`.
+    Seq(Vec<Pattern>),
+    /// An or-pattern: `a | b`.
+    Or(Vec<Pattern>),
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Vec<Stmt>,
+    pub line: usize,
+}
+
+/// One arm of a match used as an expression.
+#[derive(Debug, Clone)]
+pub struct ExprMatchArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub value: Expr,
     pub line: usize,
 }
 

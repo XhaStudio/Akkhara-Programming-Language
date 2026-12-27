@@ -23,6 +23,11 @@ impl RegAlloc {
         RegAlloc
     }
 
+    /// How many arguments travel in registers. The rest travel on the stack.
+    pub(crate) fn argument_count(&self) -> usize {
+        MAX_ARGS
+    }
+
     /// The register that carries argument `position` into a function.
     pub(crate) fn argument(&self, position: usize) -> u8 {
         ARGS[position]

@@ -89,7 +89,7 @@ the image's entry point. Inside a call, the caller and the callee agree on:
 
 | | |
 | --- | --- |
-| Arguments | The first six travel in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, in order. A function with more than six parameters, or a call with more than six arguments, is refused with `E177`. |
+| Arguments | The first six travel in `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, in order. Additional arguments travel on the stack, one word each, in order, and the callee reads them from `[rbp+16...]`. |
 | Order of evaluation | Arguments are evaluated left to right, the order the language defines. Each result is stored in a scratch area the caller reserves (rounded to 16 bytes) and only then loaded into the argument registers, so a call nested inside an argument cannot disturb the registers still to be filled. |
 | Result | `rax`. A function that returns nothing leaves whatever `return` last stored there; callers only read `rax` when the callee returns a value, which the analysis checks. |
 | Callee-saved | `rbp` only: the prologue pushes it and the epilogue is `leave; ret`. Every other register is caller-saved, so the generated code keeps every live value in a frame slot and never relies on a register across a call. |

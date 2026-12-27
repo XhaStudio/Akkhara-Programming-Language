@@ -1,0 +1,11 @@
+# dynamic_numeric_builtins.akk -- `abs`, `floor`, `ceil` and `round` on a
+# value whose kind is only known at run time.
+n မှာ "x" ဖြစ်၏။
+n မှာ 5 ဖြစ်၏။
+print(abs(n));
+n မှာ -5 ဖြစ်၏။
+print(abs(n));
+n မှာ 2.7 ဖြစ်၏။
+print(floor(n));
+print(ceil(n));
+print(round(n));

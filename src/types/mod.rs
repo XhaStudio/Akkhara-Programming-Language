@@ -11,6 +11,7 @@
 //! program wrote before these exist as their element type `dynamic`.
 
 pub(crate) mod bool;
+pub(crate) mod check;
 pub(crate) mod dict;
 pub(crate) mod float;
 pub(crate) mod func;
@@ -54,6 +55,8 @@ pub(crate) enum Type {
     Option(Box<Type>),
     /// A success value or an error value.
     Result(Box<Type>, Box<Type>),
+    /// A value of one of several types.
+    Union(Vec<Type>),
     /// A value whose type is not known until run time.
     Dynamic,
     /// A user-defined type, named by the program (for example a class).
@@ -82,8 +85,8 @@ impl Type {
             "table" | "ဇယား" => Type::Table,
             "object" | "အရာဝတ္ထု" => Type::Object,
             "func" | "အလုပ်" => Type::Func(Vec::new(), Box::new(Type::Dynamic)),
-            "option" => Type::Option(Box::new(Type::Dynamic)),
-            "result" => Type::Result(Box::new(Type::Dynamic), Box::new(Type::Dynamic)),
+            "option" | "Option" => Type::Option(Box::new(Type::Dynamic)),
+            "result" | "Result" => Type::Result(Box::new(Type::Dynamic), Box::new(Type::Dynamic)),
             "dynamic" => Type::Dynamic,
             _ => return None,
         })
@@ -99,6 +102,14 @@ impl Type {
         let s = text.trim();
         if s.is_empty() {
             return Err("empty type name".to_string());
+        }
+        // Union type: `int | str`.
+        if s.contains('|') {
+            let mut types = Vec::new();
+            for part in s.split('|') {
+                types.push(Type::parse(part.trim())?);
+            }
+            return Ok(Type::Union(types));
         }
         // Function type: `fn(<params>) -> <return>`, `func(...)`, or the
         // Myanmar spelling `အလုပ်(...)`.
@@ -173,8 +184,8 @@ impl Type {
                 Ok(Type::Dict(Box::new(key), Box::new(value)))
             }
             "အစု" | "tuple" => Ok(Type::Tuple(args)),
-            "option" => Ok(Type::Option(Box::new(one(args)?))),
-            "result" => {
+            "option" | "Option" => Ok(Type::Option(Box::new(one(args)?))),
+            "result" | "Result" => {
                 let (ok, err) = two(args)?;
                 Ok(Type::Result(Box::new(ok), Box::new(err)))
             }
@@ -204,6 +215,7 @@ impl Type {
             }
             Type::Option(inner) => format!("option<{}>", inner.name_mm()),
             Type::Result(ok, err) => format!("result<{}, {}>", ok.name_mm(), err.name_mm()),
+            Type::Union(items) => items.iter().map(|t| t.name_mm()).collect::<Vec<_>>().join(" | "),
             Type::Dynamic => "dynamic".to_string(),
             Type::Named(name) => name.clone(),
         }
@@ -227,6 +239,7 @@ impl Type {
             Type::Func(params, ret) => format!("fn({}) -> {}", join_types_en(params), ret.name_en()),
             Type::Option(inner) => format!("option<{}>", inner.name_en()),
             Type::Result(ok, err) => format!("result<{}, {}>", ok.name_en(), err.name_en()),
+            Type::Union(items) => items.iter().map(|t| t.name_en()).collect::<Vec<_>>().join(" | "),
             Type::Dynamic => "dynamic".to_string(),
             Type::Named(name) => name.clone(),
         }

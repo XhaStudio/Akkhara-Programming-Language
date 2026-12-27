@@ -80,7 +80,7 @@ fn rewrite(
 ) -> usize {
     match &instruction {
         // `len(s)` is a builtin call, not a `Len` instruction.
-        MirInst::Call { dest, name, args }
+        MirInst::Call { dest, name, args, .. }
             if name == "len" && args.len() == 1 && !functions.contains(name) =>
         {
             if let Some(Const::Str(text)) = resolve(&args[0], known) {
@@ -103,7 +103,7 @@ fn rewrite(
                 return 1;
             }
         }
-        MirInst::Items { dest, value } => {
+        MirInst::Items { dest, value, .. } => {
             if let Some(Const::Str(text)) = resolve(value, known) {
                 out.push(MirInst::List {
                     dest: *dest,

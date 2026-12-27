@@ -151,6 +151,10 @@ pub(crate) const KW_CALL_WITH: &str = "လုပ်ရန်";
 
 pub(crate) const KW_CLASS_DEF: &str = "ပုံသေ";
 
+/// `အမျိုးအစားခွဲ` -- the Myanmar spelling of an enum / tagged union
+/// declaration: `အမျိုးအစားခွဲ Name သည် Variant, Variant(Type) ပြီး။`.
+pub(crate) const KW_ENUM_DEF: &str = "အမျိုးအစားခွဲ";
+
 /// `အတု` -- the self keyword inside a class method:
 /// `အတု <field> သည် <value> ဖြစ်၏။` (the old `တန်ဖိုး` spelling is gone).
 pub(crate) const KW_SELF: &str = "အတု";
@@ -200,6 +204,9 @@ pub(crate) const TYPE_WORDS: &[&str] = &[
     "အုပ်စု",
     "အဘိဓာန်",
     "ဇယား",
+    "object",
+    "အရာဝတ္ထု",
+    "func",
 ];
 
 pub(crate) const KW_AS: &str = "အဖြစ်";

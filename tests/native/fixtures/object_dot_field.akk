@@ -1,0 +1,20 @@
+# object_dot_field.akk -- the dot spelling of an object field read (`p.x`),
+# including a field read through another object field and a method parameter.
+ပုံသေ Point(x, y) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+        အတု y သည် y ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(3, 4);
+print(p.x);
+print(p.y);
+ပုံသေ Holder(point) သည်
+    အလုပ် Holder သည်
+        အတု point သည် point ဖြစ်၏။
+    ပြီး။
+ပြီး။
+h = Holder(p);
+print(h.point.x);
+fn getx(v) { return v.x; }
+print(getx(p));

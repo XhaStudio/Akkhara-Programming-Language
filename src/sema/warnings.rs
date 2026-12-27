@@ -30,6 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::frontend::ast::Pattern;
 use crate::frontend::parser::{empty_branch_warn, CondChain, Expr, ForSource, IfBranch, Stmt};
 
 /// A script or package library an import resolves to: the file to name in a
@@ -259,6 +260,23 @@ impl Collector {
                         self.expr(case);
                     }
                     self.block(&arm.body);
+                }
+            }
+            Stmt::Match { subject, arms, .. } => {
+                self.expr(subject);
+                let mut covered: Vec<Pattern> = Vec::new();
+                for arm in arms {
+                    if arm.guard.is_none() && pattern_subsumed(&arm.pattern, &covered) {
+                        self.warn(arm.line, 10, w010(arm.line));
+                    }
+                    pattern_exprs(self, &arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    self.block(&arm.body);
+                    if arm.guard.is_none() {
+                        covered.push(arm.pattern.clone());
+                    }
                 }
             }
             Stmt::RandomDecl {
@@ -516,6 +534,7 @@ impl Collector {
                 self.write(name, *line);
                 self.block(body);
             }
+            Stmt::EnumDef { .. } => {}
         }
     }
 
@@ -698,6 +717,11 @@ impl Collector {
                 }
                 self.args(args);
             }
+            Expr::MethodCall(receiver, fn_name, args, _) => {
+                self.expr(receiver);
+                self.called.insert(fn_name.clone());
+                self.args(args);
+            }
             Expr::LibFnRef(lib, fn_name, _) => {
                 // `<lib>.<fn>` is also how a dot field access is written
                 // (`p.name`): the parser cannot tell them apart, so the name
@@ -713,6 +737,23 @@ impl Collector {
             Expr::HttpGet(lib, url, _) => {
                 self.lib_uses.insert(lib.clone());
                 self.expr(url);
+            }
+            Expr::Match { subject, arms, .. } => {
+                self.expr(subject);
+                let mut covered: Vec<Pattern> = Vec::new();
+                for arm in arms {
+                    if arm.guard.is_none() && pattern_subsumed(&arm.pattern, &covered) {
+                        self.warn(arm.line, 10, w010(arm.line));
+                    }
+                    pattern_exprs(self, &arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&arm.value);
+                    if arm.guard.is_none() {
+                        covered.push(arm.pattern.clone());
+                    }
+                }
             }
         }
     }
@@ -810,6 +851,12 @@ fn has_effect(e: &Expr) -> bool {
         Expr::DictLit(pairs) => pairs.iter().any(|(k, v)| has_effect(k) || has_effect(v)),
         Expr::Index(base, indices) => has_effect(base) || indices.iter().any(has_effect),
         Expr::FieldAccess(base, _, _) => has_effect(base),
+        Expr::Match { subject, arms, .. } => {
+            has_effect(subject)
+                || arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(has_effect) || has_effect(&arm.value)
+                })
+        }
         _ => false,
     }
 }
@@ -859,9 +906,11 @@ fn stmt_line(s: &Stmt) -> Option<usize> {
         | Stmt::Continue { line }
         | Stmt::Destructure { line, .. }
         | Stmt::Switch { line, .. }
+        | Stmt::Match { line, .. }
         | Stmt::EngFor { line, .. }
         | Stmt::EngLoopAssign { line, .. }
         | Stmt::ClassDef { line, .. }
+        | Stmt::EnumDef { line, .. }
         | Stmt::Raise { line, .. } => Some(*line),
         Stmt::If { branches } => branches
             .iter()
@@ -919,6 +968,72 @@ fn w006(line: usize) -> String {
 
 fn w007(line: usize) -> String {
     format!("W007 လိုင်း {} ၏ နှိုင်းယှဉ်ချက် ရလဒ်ကို အသုံးမပြုထားပါ။", line)
+}
+
+fn w010(line: usize) -> String {
+    format!("W010 လိုင်း {} ၏ match arm သည် မရောက်နိုင်ပါ။", line)
+}
+
+fn pattern_exprs(collector: &mut Collector, pattern: &Pattern) {
+    match pattern {
+        Pattern::Literal(expr) => collector.expr(expr),
+        Pattern::Variant { args, .. } => {
+            for arg in args {
+                pattern_exprs(collector, arg);
+            }
+        }
+        Pattern::Seq(items) => {
+            for item in items {
+                pattern_exprs(collector, item);
+            }
+        }
+        Pattern::Or(alts) => {
+            for alt in alts {
+                pattern_exprs(collector, alt);
+            }
+        }
+        Pattern::Wildcard | Pattern::Ident(_) => {}
+    }
+}
+
+// Need call as method? We'll make free function taking collector.
+
+fn pattern_subsumed(pattern: &Pattern, covered: &[Pattern]) -> bool {
+    match pattern {
+        Pattern::Or(alts) => alts.iter().all(|alt| pattern_subsumed(alt, covered)),
+        _ => covered.iter().any(|cover| pattern_subsumes(cover, pattern)),
+    }
+}
+
+fn pattern_subsumes(cover: &Pattern, pattern: &Pattern) -> bool {
+    match cover {
+        Pattern::Wildcard | Pattern::Ident(_) => true,
+        Pattern::Literal(a) => match pattern {
+            Pattern::Literal(b) => format!("{:?}", a) == format!("{:?}", b),
+            _ => false,
+        },
+        Pattern::Variant {
+            enum_name: ce,
+            variant: cv,
+            args: ca,
+        } => match pattern {
+            Pattern::Variant {
+                enum_name: pe,
+                variant: pv,
+                args: pa,
+            } if ce == pe && cv == pv && ca.len() == pa.len() => {
+                ca.iter().zip(pa).all(|(a, b)| pattern_subsumes(a, b))
+            }
+            _ => false,
+        },
+        Pattern::Seq(ca) => match pattern {
+            Pattern::Seq(pa) if ca.len() == pa.len() => {
+                ca.iter().zip(pa).all(|(a, b)| pattern_subsumes(a, b))
+            }
+            _ => false,
+        },
+        Pattern::Or(alts) => alts.iter().any(|alt| pattern_subsumes(alt, pattern)),
+    }
 }
 
 #[cfg(test)]

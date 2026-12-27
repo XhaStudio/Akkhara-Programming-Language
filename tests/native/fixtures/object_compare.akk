@@ -1,0 +1,27 @@
+# object_compare.akk -- objects compare by their printed form: two objects of
+# the same class with the same fields are equal, collections holding objects
+# use that equality, an object against another kind is unequal, and ordering
+# an object raises the value model's E042 at run time, catchable by E042.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+q = Point(1);
+r = Point(2);
+print(p == q);
+print(p != q);
+print(p == r);
+print(Point(1) == Point(1));
+print(p == 5);
+print(p != 5);
+print([p] == [Point(1)]);
+print(contains([Point(1)], Point(1)));
+print(p == null);
+print(p != null);
+စမ်းရန်
+    p < r;
+E042 ကို ဖမ်းပါ။
+    print("caught " + E042);
+ပြီး။

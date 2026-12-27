@@ -1,0 +1,15 @@
+# object_iter_error.akk -- iterating an object raises the value model's E045
+# with the loop line, and a clause for E045 catches it.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(1);
+စမ်းရန်
+    for x in p {
+        print(x);
+    }
+E045 ကို ဖမ်းပါ။
+    print("iter caught");
+ပြီး။

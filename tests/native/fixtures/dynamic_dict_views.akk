@@ -1,0 +1,7 @@
+# dynamic_dict_views.akk -- `keys`, `values` and `entries` on a value whose
+# collection kind is only known at run time.
+d မှာ (0, 0) ဖြစ်၏။
+d မှာ { "a" သည် 1 ဖြစ်၏။ "b" သည် 2 ဖြစ်၏။ } ဖြစ်၏။
+print(keys(d));
+print(values(d));
+print(entries(d));

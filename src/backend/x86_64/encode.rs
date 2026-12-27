@@ -25,6 +25,8 @@ pub(crate) fn encode(insts: Vec<Inst>) -> Result<(Vec<u8>, Vec<(usize, u32)>), S
             Inst::Store { disp, src } => enc.store(disp, src),
             Inst::LoadRsp { dst, disp } => enc.load_rsp(dst, disp),
             Inst::StoreRsp { disp, src } => enc.store_rsp(disp, src),
+            Inst::LoadRsp32 { dst, disp } => enc.load_rsp32(dst, disp),
+            Inst::StoreRsp32 { disp, src } => enc.store_rsp32(disp, src),
             Inst::RepMovsb => enc.rep_movsb(),
             Inst::RepStosb => enc.rep_stosb(),
             Inst::LeaDisp8 { dst, base, disp } => enc.lea_disp8(dst, base, disp),
@@ -76,6 +78,13 @@ pub(crate) fn encode(insts: Vec<Inst>) -> Result<(Vec<u8>, Vec<(usize, u32)>), S
             Inst::FldRsp { disp } => enc.fld_rsp(disp),
             Inst::FstpRsp { disp } => enc.fstp_rsp(disp),
             Inst::FstpSt0 => enc.fstp_st0(),
+            Inst::FildRsp { disp } => enc.fild_rsp(disp),
+            Inst::FaddpSt1 => enc.faddp_st1(),
+            Inst::FmulpSt1 => enc.fmulp_st1(),
+            Inst::FxchSt1 => enc.fxch_st1(),
+            Inst::Fscale => enc.fscale(),
+            Inst::FnstcwRsp { disp } => enc.fnstcw_rsp(disp),
+            Inst::FldcwRsp { disp } => enc.fldcw_rsp(disp),
             Inst::Fprem => enc.fprem(),
             Inst::FnstswAx => enc.fnstsw_ax(),
             Inst::TestAhImm8 { value } => enc.test_ah_imm8(value),
@@ -225,6 +234,24 @@ impl Encoder {
         self.modrm(1, src, 4);
         self.byte(0x24);
         self.byte(disp);
+    }
+
+    /// `mov dst, [rsp + disp32]`
+    pub(crate) fn load_rsp32(&mut self, dst: u8, disp: i32) {
+        self.rex(true, dst, 4);
+        self.byte(0x8B);
+        self.modrm(2, dst, 4);
+        self.byte(0x24);
+        self.imm32(disp);
+    }
+
+    /// `mov [rsp + disp32], src`
+    pub(crate) fn store_rsp32(&mut self, disp: i32, src: u8) {
+        self.rex(true, src, 4);
+        self.byte(0x89);
+        self.modrm(2, src, 4);
+        self.byte(0x24);
+        self.imm32(disp);
     }
 
     /// `rep movsb`: copy `rcx` bytes from `[rsi]` to `[rdi]`, advancing both
@@ -635,6 +662,41 @@ impl Encoder {
     pub(crate) fn fstp_st0(&mut self) {
         self.byte(0xDD);
         self.byte(0xD8);
+    }
+
+    /// `fild qword [rsp + disp8]` -- push a signed 64-bit integer.
+    pub(crate) fn fild_rsp(&mut self, disp: u8) {
+        self.bytes.extend_from_slice(&[0xDF, 0x6C, 0x24, disp]);
+    }
+
+    /// `faddp st(1), st(0)` -- ST(1) += ST(0), then pop.
+    pub(crate) fn faddp_st1(&mut self) {
+        self.bytes.extend_from_slice(&[0xDE, 0xC1]);
+    }
+
+    /// `fmulp st(1), st(0)` -- ST(1) *= ST(0), then pop.
+    pub(crate) fn fmulp_st1(&mut self) {
+        self.bytes.extend_from_slice(&[0xDE, 0xC9]);
+    }
+
+    /// `fxch st(1)` -- swap ST(0) and ST(1).
+    pub(crate) fn fxch_st1(&mut self) {
+        self.bytes.extend_from_slice(&[0xD9, 0xC9]);
+    }
+
+    /// `fscale` -- ST(0) *= 2^trunc(ST(1)).
+    pub(crate) fn fscale(&mut self) {
+        self.bytes.extend_from_slice(&[0xD9, 0xFD]);
+    }
+
+    /// `fnstcw word [rsp + disp8]` -- store the x87 control word.
+    pub(crate) fn fnstcw_rsp(&mut self, disp: u8) {
+        self.bytes.extend_from_slice(&[0xD9, 0x7C, 0x24, disp]);
+    }
+
+    /// `fldcw word [rsp + disp8]` -- load the x87 control word.
+    pub(crate) fn fldcw_rsp(&mut self, disp: u8) {
+        self.bytes.extend_from_slice(&[0xD9, 0x6C, 0x24, disp]);
     }
 
     /// `fprem` -- ST(0) becomes the truncated remainder of ST(0) by ST(1),

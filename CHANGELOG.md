@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.1.16
+
+### Added
+
+- Native backend: wrong-kind operations on settled values now compile and raise
+  the value model's canonical runtime error at the statement or call line,
+  catchable by a clause: wrong index operands in index reads/writes, `slice`,
+  `insert` and `remove` raise `E048`; `len()` of an int, float, bool or function
+  value raises `E110`; iterating a bool, null or function value raises `E045`;
+  ordering a bool (or a bool against another kind) raises `E042`.
+- Native fixtures `index_object_error`, `index_noncollection_error`,
+  `len_noncollection_error`, `iter_noncollection_error` and `order_bool_error`,
+  with matching `tests/native/main.rs` cases and `unsupported.md` bullets.
+- Project knowledge file `knowledge.md`.
+
+### Changed
+
+- `akk --version` reports `3.1.16`.
+
 ## 3.1.15
 
 ### Added

@@ -86,6 +86,7 @@ fn ci_letter(code: &mut Code, ptr: u8, pos: u8, lower: u8, ok: &str, fail: &str)
     code.jcc(CC_E, ok);
     code.cmp_imm32(RDX, (lower - 32) as i32);
     code.jcc(CC_NE, fail);
+    code.jmp(ok);
 }
 
 /// `rt_is_num_text`: `rax` a text descriptor; `rax` is 1 when the trimmed

@@ -9,6 +9,7 @@ mod cond;
 mod error;
 mod expr;
 mod func;
+mod pattern;
 mod stmt;
 mod ty;
 
@@ -17,6 +18,7 @@ pub(crate) use cond::*;
 pub(crate) use error::*;
 pub(crate) use expr::*;
 pub(crate) use func::*;
+pub(crate) use pattern::*;
 pub(crate) use stmt::*;
 pub(crate) use ty::*;
 
@@ -350,14 +352,17 @@ pub(crate) fn advance_block_depth(
     depth: &mut i32,
     pending_header: &mut i32,
     neutral_terminators: bool,
+    in_brackets: bool,
 ) {
     if is_open(tok) {
         *depth += 1;
     } else if is_close(tok) {
         *depth -= 1;
-    } else if ident_eq(tok, KW_SWITCH) {
+    } else if ident_eq(tok, KW_SWITCH) && !in_brackets {
         // A switch opens its own level, closed by its trailing `ပြီး`;
-        // its arms' `ဖြစ်ရင်` terminators are neutral (see below).
+        // its arms' `ဖြစ်ရင်` terminators are neutral (see below). An
+        // expression match `(ရွေးရန် (x) ...)` sits inside brackets and
+        // does not open a statement level.
         *depth += 1;
     } else if neutral_terminators && is_cond_terminator(tok) {
         // The `ဖြစ်ရင်` of a parenthesized conditional expression
@@ -367,6 +372,7 @@ pub(crate) fn advance_block_depth(
     } else if ident_eq(tok, KW_LOOP_EACH)
         || is_func_def_kw(tok)
         || ident_eq(tok, KW_CLASS_DEF)
+        || ident_eq(tok, KW_ENUM_DEF)
         || ident_eq(tok, KW_TRY)
     {
         // for / function / class / try: their headers have no terminator, so
@@ -433,7 +439,13 @@ pub(crate) fn split_statements(tokens: &[Token]) -> Vec<(Vec<Token>, usize)> {
             guard_levels.push(depth + 1);
             guard_headers.push(false);
         }
-        advance_block_depth(&t.tok, &mut depth, &mut pending_header, neutral_terminators);
+        advance_block_depth(
+            &t.tok,
+            &mut depth,
+            &mut pending_header,
+            neutral_terminators,
+            bracket_depth > 0,
+        );
         if ident_eq(&t.tok, KW_SWITCH) && bracket_depth == 0 {
             switch_levels.push(depth);
         }
@@ -556,7 +568,7 @@ pub(crate) fn find_first_at_block_level(tokens: &[Token], kws: &[&str]) -> Optio
                 }
             }
         }
-        advance_block_depth(&t.tok, &mut depth, &mut pending_header, false);
+        advance_block_depth(&t.tok, &mut depth, &mut pending_header, false, false);
     }
     None
 }
@@ -725,6 +737,7 @@ pub(crate) fn normalize_bare_elif(tokens: &mut Vec<Token>) {
         } else if ident_eq(&tok, KW_LOOP_EACH)
             || is_func_def_kw(&tok)
             || ident_eq(&tok, KW_CLASS_DEF)
+            || ident_eq(&tok, KW_ENUM_DEF)
             || ident_eq(&tok, KW_TRY)
         {
             block_depth += 1;
@@ -1163,6 +1176,7 @@ fn check_if_statements(tokens: &[Token]) -> Vec<IfIssue> {
         if ident_eq(&tok, KW_LOOP_EACH)
             || is_func_def_kw(&tok)
             || ident_eq(&tok, KW_CLASS_DEF)
+            || ident_eq(&tok, KW_ENUM_DEF)
             || ident_eq(&tok, KW_TRY)
         {
             mark_branch_command(&mut chains, block_depth);
@@ -1225,6 +1239,7 @@ pub fn parse(tokens: &[Token]) -> Result<Vec<Stmt>, String> {
     normalize_bare_else(&mut tokens);
     normalize_bare_elif(&mut tokens);
     let tokens = &tokens[..];
+    set_known_types(collect_declared_type_names(tokens));
     let issues = check_if_statements(tokens);
     if issues.iter().any(|issue| issue.is_error) {
         return Err(issues
@@ -1670,6 +1685,80 @@ mod tests {
             }
             other => panic!("expected ClassDef, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn enums_parse_in_eng_and_myanmar_spellings() {
+        let src = "enum Shape { Circle(float), Rect(float, float) }\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        match &stmts[0] {
+            Stmt::EnumDef { name, variants, .. } => {
+                assert_eq!(name, "Shape");
+                assert_eq!(variants.len(), 2);
+                assert_eq!(variants[0].name, "Circle");
+                assert_eq!(variants[0].payload, vec![crate::types::Type::Float]);
+                assert_eq!(variants[1].name, "Rect");
+                assert_eq!(
+                    variants[1].payload,
+                    vec![crate::types::Type::Float, crate::types::Type::Float]
+                );
+            }
+            other => panic!("expected EnumDef, got {other:?}"),
+        }
+        let src = "အမျိုးအစားခွဲ Color သည် Red, Green ပြီး။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        match &stmts[0] {
+            Stmt::EnumDef { name, variants, .. } => {
+                assert_eq!(name, "Color");
+                assert_eq!(variants.len(), 2);
+                assert_eq!(variants[0].name, "Red");
+                assert!(variants[0].payload.is_empty());
+                assert_eq!(variants[1].name, "Green");
+            }
+            other => panic!("expected EnumDef, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn match_patterns_parse_in_eng_and_myanmar_spellings() {
+        let src = "enum Shape { Circle(float), Rect(float, float) }\n          x = 2;\n          match (x) {\n              case 1 | 2: print(\"few\");\n              case [a, b] if (a > 0): print(a);\n              case Shape.Circle(r): print(r);\n              default: print(\"other\");\n          }\n          y = match (x) { 1 => \"one\", _ => \"other\" };\n";
+        let stmts = parse(&crate::frontend::lexer::lex(src).expect("lexes")).expect("parses");
+        let match_stmt = stmts
+            .iter()
+            .find(|stmt| matches!(stmt, Stmt::Match { .. }))
+            .expect("a match statement");
+        let Stmt::Match { arms, .. } = match_stmt else {
+            unreachable!()
+        };
+        assert_eq!(arms.len(), 4);
+        assert!(matches!(arms[0].pattern, Pattern::Or(ref alts) if alts.len() == 2));
+        assert!(matches!(arms[1].pattern, Pattern::Seq(ref items) if items.len() == 2));
+        assert!(arms[1].guard.is_some());
+        assert!(matches!(arms[2].pattern, Pattern::Variant { .. }));
+        assert!(matches!(arms[3].pattern, Pattern::Wildcard));
+        let expr_match = stmts.iter().find_map(|stmt| match stmt {
+            Stmt::EngAssign { value: Expr::Match { arms, .. }, .. } => Some(arms),
+            _ => None,
+        });
+        let expr_match = expr_match.expect("match expression");
+        assert_eq!(expr_match.len(), 2);
+
+        let my = "x သည် 2 ဖြစ်၏။\n             ရွေးရန် (x)\n                 1 | 2 ဖြစ်ရင် \"few\" ကို ပြပါ။\n                 Shape.Circle(r) (r > 3.0) ဖြစ်ရင် \"big\" ကို ပြပါ။\n                 မူလ \"other\" ကို ပြပါ။\n             ပြီး။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(my).expect("lexes")).expect("parses");
+        let Some(Stmt::Match { arms, .. }) = stmts.last() else {
+            panic!("expected a Myanmar match: {:?}", stmts);
+        };
+        assert_eq!(arms.len(), 3);
+        assert!(matches!(arms[0].pattern, Pattern::Or(_)));
+        assert!(matches!(arms[1].pattern, Pattern::Variant { .. }) && arms[1].guard.is_some());
+        assert!(matches!(arms[2].pattern, Pattern::Wildcard));
+
+        let my_expr = "y သည် (ရွေးရန် (x) 1 => \"one\", မူလ => \"other\") ဖြစ်၏။\n";
+        let stmts = parse(&crate::frontend::lexer::lex(my_expr).expect("lexes")).expect("parses");
+        assert!(matches!(
+            &stmts[0],
+            Stmt::VarDecl { value: Expr::Match { arms, .. }, .. } if arms.len() == 2
+        ));
     }
 
     #[test]

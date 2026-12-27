@@ -21,7 +21,7 @@ use crate::backend::x86_64::Image;
 pub(crate) const BASE: u64 = 0x1_0000_0000;
 
 const PAGE: usize = 0x1000;
-const HEADER_AND_COMMANDS: usize = 32 + 528;
+const HEADER_AND_COMMANDS: usize = 32 + 448;
 
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_LOAD_DYLINKER: u32 = 0x0e;
@@ -62,7 +62,7 @@ fn build(image: &mut Image) -> Vec<u8> {
     file.extend_from_slice(&CPU_SUBTYPE_X86_64_ALL.to_le_bytes());
     file.extend_from_slice(&MH_EXECUTE.to_le_bytes());
     file.extend_from_slice(&6u32.to_le_bytes()); // ncmds
-    file.extend_from_slice(&528u32.to_le_bytes()); // sizeofcmds
+    file.extend_from_slice(&448u32.to_le_bytes()); // sizeofcmds
     file.extend_from_slice(&MH_FLAGS.to_le_bytes());
     file.extend_from_slice(&0u32.to_le_bytes()); // reserved
 
@@ -87,14 +87,6 @@ fn build(image: &mut Image) -> Vec<u8> {
                 offset: text_start as u32,
                 align: 4,
                 flags: 0x8000_0400, // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
-            },
-            Section {
-                name: b"__data",
-                addr: BASE + data_start as u64,
-                size: data_len as u64,
-                offset: data_start as u32,
-                align: 3,
-                flags: 0,
             },
         ],
     );
@@ -129,7 +121,7 @@ fn build(image: &mut Image) -> Vec<u8> {
     file.extend_from_slice(&(padded as u32).to_le_bytes());
     file.extend_from_slice(&12u32.to_le_bytes()); // name offset
     file.extend_from_slice(dylinker);
-    while file.len() < 32 + 72 + 232 + 152 + padded {
+    while file.len() < 32 + 72 + 152 + 152 + padded {
         file.push(0);
     }
 
@@ -233,7 +225,7 @@ mod tests {
         assert_eq!(u32::from_le_bytes(file[4..8].try_into().unwrap()), CPU_TYPE_X86_64);
         assert_eq!(u32::from_le_bytes(file[12..16].try_into().unwrap()), MH_EXECUTE);
         assert_eq!(u32::from_le_bytes(file[16..20].try_into().unwrap()), 6, "ncmds");
-        assert_eq!(u32::from_le_bytes(file[20..24].try_into().unwrap()), 528, "sizeofcmds");
+        assert_eq!(u32::from_le_bytes(file[20..24].try_into().unwrap()), 448, "sizeofcmds");
     }
 
     #[test]

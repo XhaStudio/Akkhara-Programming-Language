@@ -44,7 +44,7 @@
 //! * `rt_obj_class` (`rdi` object) -> `rax` its class name descriptor.
 
 use crate::backend::x86_64::{
-    Code, Data, CC_E, CC_NE, R10, R11, R8, RAX, RBP, RCX, RDI, RDX, RSI,
+    Code, Data, CC_E, CC_NE, R10, R11, R8, R9, RAX, RBP, RCX, RDI, RDX, RSI,
 };
 use crate::runtime::value::{
     TAG_BOOL, TAG_DICT, TAG_FALSE, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT, TAG_SET,
@@ -130,8 +130,11 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     emit_new(code, data);
     emit_class(code);
     emit_get(code, &words);
+    emit_not_object(code, &words);
     emit_set(code);
+    emit_set_dyn(code);
     emit_print(code, &words);
+    emit_eq(code);
 }
 
 /// `rt_obj_new`: `rdi` is the class name's descriptor, the answer in `rax` a
@@ -263,22 +266,41 @@ fn emit_get(code: &mut Code, words: &Words) {
 
     // `E083 လိုင်း N တွင် <kind> အပေါ် "၏" / "." ဖြင့် အကွက် ဖတ်၍မရပါ ...`
     code.label("obj_get_not_object");
+    code.load(RAX, -16);
+    code.load(RDX, -32);
+    code.call("rt_obj_not_object");
+    code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_obj_not_object`: `rax` a value's tag and `rdx` the source line. It
+/// raises `E083` naming the tag's kind and returns with the error pending.
+/// A field read and a field write share this sentence for a non-object.
+fn emit_not_object(code: &mut Code, words: &Words) {
+    code.label("rt_obj_not_object");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 tag, -16 line, -64 kind name, and the message builder at -96.
+    code.sub_rsp(128);
+    code.store(-8, RAX);
+    code.store(-16, RDX);
     code.mov_data_address(RCX, words.type_names[0]);
     for (index, tag) in TYPE_TAGS.iter().enumerate() {
-        let next = format!("obj_get_type_{index}_next");
-        code.load(RAX, -16);
+        let next = format!("obj_type_{index}_next");
+        code.load(RAX, -8);
         code.cmp_imm32(RAX, *tag as i32);
         code.jcc(CC_NE, &next);
         code.mov_data_address(RCX, words.type_names[index]);
-        code.jmp("obj_get_type_done");
+        code.jmp("obj_type_done");
         code.label(&next);
     }
-    code.label("obj_get_type_done");
+    code.label("obj_type_done");
     code.store(-64, RCX);
     code.lea_disp8(RDI, RBP, -96);
     code.call("rt_sb_init");
     append(code, -96, words.e083_prefix);
-    code.load(RAX, -32);
+    code.load(RAX, -16);
     code.call("rt_str_int");
     append_reg(code, -96, RAX);
     append(code, -96, words.e083_mid);
@@ -356,6 +378,37 @@ fn emit_set(code: &mut Code) {
     code.label("obj_set_linked");
     code.store_ptr_disp32(RDI, OBJ_TAIL, RAX);
     code.mov_rr(RAX, RDI);
+    code.leave();
+    code.ret();
+}
+
+/// `rt_obj_set_dyn`: a field write on a value whose tag is known only at run
+/// time. `rdi` the base tag, `rsi` the base word, `rdx` the field name's
+/// descriptor, `rcx` the value's tag, `r8` the value's word and `r9` the
+/// source line. A tag other than `TAG_OBJECT` raises `E083` and leaves the
+/// value alone; otherwise the write goes through `rt_obj_set`.
+fn emit_set_dyn(code: &mut Code) {
+    code.label("rt_obj_set_dyn");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 value tag, -16 value word.
+    code.sub_rsp(16);
+    code.store(-8, RCX);
+    code.store(-16, R8);
+    code.cmp_imm32(RDI, TAG_OBJECT as i32);
+    code.jcc(CC_E, "obj_set_dyn_object");
+    code.mov_rr(RAX, RDI);
+    code.mov_rr(RDX, R9);
+    code.call("rt_obj_not_object");
+    code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
+    code.label("obj_set_dyn_object");
+    code.mov_rr(RDI, RSI);
+    code.mov_rr(RSI, RDX);
+    code.load(RDX, -8);
+    code.load(RCX, -16);
+    code.call("rt_obj_set");
     code.leave();
     code.ret();
 }
@@ -448,6 +501,37 @@ fn emit_print(code: &mut Code, words: &Words) {
     code.mov_rbp_rsp();
     code.call("rt_obj_print_repr");
     code.call("rt_write_newline");
+    code.leave();
+    code.ret();
+}
+
+/// `rt_obj_eq`: `rdi` and `rsi` are two objects; the answer in `rax` is 1
+/// when their printed forms match, which is the interpreter's structural
+/// equality for objects: same class name, same fields in the same order and
+/// equal values. Equality across kinds is handled by the caller.
+fn emit_eq(code: &mut Code) {
+    code.label("rt_obj_eq");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    // -8 left object, -16 right object, -24 left text descriptor.
+    code.sub_rsp(32);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.load(RDI, -8);
+    code.call("rt_obj_to_str");
+    code.store(-24, RAX);
+    code.load(RDI, -16);
+    code.call("rt_obj_to_str");
+    code.mov_rr(RCX, RAX);
+    code.load(RAX, -24);
+    code.call("rt_cmp_str");
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "obj_eq_yes");
+    code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
+    code.label("obj_eq_yes");
+    code.mov_imm32_zero(RAX, 1);
     code.leave();
     code.ret();
 }

@@ -1,0 +1,27 @@
+enum Color {
+    Red,
+    Green,
+}
+
+enum Shape {
+    Circle(float),
+    Rect(float, float),
+}
+
+အမျိုးအစားခွဲ Direction သည် North, South ပြီး။
+
+c : Color = Color.Green;
+s : Shape = Shape.Circle(2.5);
+d : Direction = Direction.North;
+o : Option<int> = Option.Some(7);
+n : Option<int> = Option.None;
+r : Result<int, str> = Result.Ok(5);
+e : Result<int, str> = Result.Err("bad");
+
+print(c);
+print(s);
+print(d);
+print(o);
+print(n);
+print(r);
+print(e);

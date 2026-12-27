@@ -280,6 +280,8 @@ pub(crate) fn is_eng_block_keyword(tok: &Tok) -> bool {
                 || s == ENG_LOOP
                 || s == ENG_FOR
                 || s == ENG_SWITCH
+                || s == ENG_MATCH
+                || s == ENG_ENUM
     )
 }
 
@@ -356,6 +358,12 @@ pub(crate) fn parse_eng_block_statement(tokens: &[Token], line: usize) -> Result
     }
     if ident_eq(&tokens[0].tok, ENG_SWITCH) {
         return parse_eng_switch(tokens, line);
+    }
+    if ident_eq(&tokens[0].tok, ENG_MATCH) {
+        return parse_eng_match(tokens, line);
+    }
+    if ident_eq(&tokens[0].tok, ENG_ENUM) {
+        return parse_eng_enum(tokens, line);
     }
     Err(eng_block_form_err(line))
 }
@@ -519,7 +527,7 @@ pub(crate) fn parse_switch_statement(inner: &[Token], line: usize) -> Result<Stm
     let close = find_close(inner, 0, line).map_err(|_| myanmar_switch_form_err(line))?;
     let subject = parse_expr(&inner[1..close], line).map_err(|_| myanmar_switch_form_err(line))?;
 
-    let mut arms: Vec<SwitchArm> = Vec::new();
+    let mut arms: Vec<MatchArm> = Vec::new();
     let mut seen_default = false;
     for (chunk, chunk_line) in split_switch_arms(&inner[close + 1..]) {
         if chunk.is_empty() {
@@ -538,8 +546,9 @@ pub(crate) fn parse_switch_statement(inner: &[Token], line: usize) -> Result<Stm
             if !tail.is_empty() {
                 body.push(parse_stmt(tail, chunk_line)?);
             }
-            arms.push(SwitchArm {
-                case: None,
+            arms.push(MatchArm {
+                pattern: Pattern::Wildcard,
+                guard: None,
                 body,
                 line: chunk_line,
             });
@@ -551,15 +560,15 @@ pub(crate) fn parse_switch_statement(inner: &[Token], line: usize) -> Result<Stm
             if then_idx == 0 {
                 return Err(myanmar_switch_form_err(chunk_line));
             }
-            let case = parse_expr(&chunk[..then_idx], chunk_line)
-                .map_err(|_| myanmar_switch_form_err(chunk_line))?;
+            let (pattern, guard) = parse_my_pattern_header(&chunk[..then_idx], chunk_line)?;
             let tail = &chunk[then_idx + 1..];
             let mut body = Vec::new();
             if !tail.is_empty() {
                 body.push(parse_stmt(tail, chunk_line)?);
             }
-            arms.push(SwitchArm {
-                case: Some(case),
+            arms.push(MatchArm {
+                pattern,
+                guard,
                 body,
                 line: chunk_line,
             });
@@ -574,7 +583,7 @@ pub(crate) fn parse_switch_statement(inner: &[Token], line: usize) -> Result<Stm
     if arms.is_empty() {
         return Err(myanmar_switch_form_err(line));
     }
-    Ok(Stmt::Switch {
+    Ok(Stmt::Match {
         subject,
         arms,
         line,
@@ -1114,6 +1123,10 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
                 if !body.is_empty() && ident_eq(&body[0].tok, KW_CLASS_DEF) {
                     let inner = body[1..].to_vec();
                     return parse_class_def(&inner, line);
+                }
+                if !body.is_empty() && ident_eq(&body[0].tok, KW_ENUM_DEF) {
+                    let inner = body[1..].to_vec();
+                    return parse_my_enum_def(&inner, line);
                 }
                 if !body.is_empty() && ident_eq(&body[0].tok, KW_TRY) {
                     let inner = body[1..].to_vec();

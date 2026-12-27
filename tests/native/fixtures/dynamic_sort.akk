@@ -1,0 +1,6 @@
+# dynamic_sort.akk -- `sort` on a value whose collection kind is only known
+# at run time.
+xs = (9, 9);
+xs = [3, 1, 2];
+sort(xs);
+print(xs);

@@ -354,6 +354,7 @@ mod tests {
                 dest,
                 name: "now".to_string(),
                 args: Vec::new(),
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });

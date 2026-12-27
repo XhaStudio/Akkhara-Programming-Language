@@ -189,6 +189,14 @@ pub(crate) enum Builtin {
     Sort,
     /// `str`/`စာ`/`စာသား`: an int, float, bool or string as its display text.
     Str,
+    /// `int`/`ကိန်းပြည့်`: convert to an integer.
+    Int,
+    /// `float`/`ဒဿမ`/`ဒဿမကိန်း`: convert to a float.
+    Float,
+    /// `bool`/`ဘူလ်`/`ဘူးလ်`/`ဘူ`: convert to a boolean.
+    Bool,
+    /// `ကိန်း`/`digits`: a numeric value as int or float.
+    Num,
     /// `keys`: a dict's keys, in insertion order, as a list.
     Keys,
     /// `values`: a dict's values, in insertion order, as a list.
@@ -251,6 +259,10 @@ pub(crate) fn builtin(name: &str) -> Option<Builtin> {
         "remove" => Some(Builtin::Remove),
         "sort" => Some(Builtin::Sort),
         "str" | "စာ" | "စာသား" => Some(Builtin::Str),
+        "int" | "ကိန်းပြည့်" => Some(Builtin::Int),
+        "float" | "ဒဿမ" | "ဒဿမကိန်း" => Some(Builtin::Float),
+        "bool" | "ဘူလ်" | "ဘူးလ်" | "ဘူ" => Some(Builtin::Bool),
+        "ကိန်း" | "digits" => Some(Builtin::Num),
         "keys" => Some(Builtin::Keys),
         "values" => Some(Builtin::Values),
         "entries" => Some(Builtin::Entries),
@@ -434,8 +446,8 @@ fn name_instruction(instruction: &MirInst) -> &'static str {
     }
 }
 
-/// How many arguments one call may pass. Each one travels in a register, so
-/// this is the number of registers the calling convention reserves for them.
+/// How many arguments travel in registers. Additional arguments travel on the
+/// stack, one word each, in order.
 pub(crate) const MAX_ARGS: usize = 6;
 
 /// Work out the kind of every value in every function, or refuse the program.
@@ -504,14 +516,6 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         if index == 0 && !function.params.is_empty() {
             return Err(unsupported("a `<main>` with parameters"));
         }
-        if function.params.len() > MAX_ARGS {
-            return Err(unsupported(&format!(
-                "the function `{}` with {} parameters (at most {} are supported)",
-                function.name,
-                function.params.len(),
-                MAX_ARGS
-            )));
-        }
         for block in &function.blocks {
             if index == 0 {
                 // The interpreter reports `E108` when the top-level program
@@ -536,6 +540,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                 // would mean a bug, not a program that needs more rounds.
                 return Err(unsupported("this program's value kinds do not settle"));
             }
+
             // A captured binding's kind is the kind the binding has in the
             // frame that declares it: `VarId` is program-wide, so the enclosing
             // function's entry is the one to read. This runs every round, so a
@@ -638,6 +643,10 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                             // A `null` condition compiles and is the value
                             // model's `E043` at run time (step 8H).
                             Some(Kind::Null) => {}
+                            // An object or a run-time value carries its own
+                            // kind, so the check happens where the program
+                            // runs (the value model's `E043`).
+                            Some(Kind::Object) | Some(Kind::Dynamic) => {}
                             Some(other) => {
                                 return Err(unsupported(&format!(
                                     "a condition that is a {}",
@@ -671,10 +680,24 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             for instruction in &block.insts {
                 if let MirInst::CallValue { callee, .. } = instruction {
                     if let Some(set) = fn_set(callee, &typed.functions[index]) {
-                        if fn_shape(&typed, &set)?.result.is_none() {
-                            return Err(unsupported(
-                                "a call through a value whose body yields nothing",
-                            ));
+                        if fn_shape(&typed, &set)?.result.is_none() && set.len() == 1 {
+                            // The runtime `E114` names the routine. A lambda
+                            // answers the interpreter's `fn()`; a named
+                            // function answers its own name.
+                            let callee_index = *set.iter().next().expect("one routine");
+                            let name = match typed.names.get(callee_index) {
+                                Some(name) if name != "<lambda>" => name.clone(),
+                                _ => "fn()".to_string(),
+                            };
+                            match callee {
+                                Operand::Temp(temp) => {
+                                    typed.functions[index].fn_labels.insert(*temp, name);
+                                }
+                                Operand::Var(var) => {
+                                    typed.functions[index].var_fn_labels.insert(*var, name);
+                                }
+                                _ => {}
+                            }
                         }
                     }
                 }
@@ -731,13 +754,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
             let from_callers = typed_fn.learned.get(position).copied().flatten();
             let kind = match (from_body, from_callers) {
                 (Some(body), Some(callers)) if body != callers => {
-                    return Err(unsupported(&format!(
-                        "parameter #{} of `{}` being a {} in its body and a {} at its call sites",
-                        position + 1,
-                        function.name,
-                        body.name(),
-                        callers.name()
-                    )))
+                    widen_kind(body, callers).unwrap_or(Kind::Dynamic)
                 }
                 (Some(kind), _) | (_, Some(kind)) => kind,
                 (None, None) if is_read(function, *param) => {
@@ -882,13 +899,18 @@ fn set_callee_param(
         &mut program.functions[callee].learned[position]
     };
     match *slot {
-        Some(existing) if existing != kind => Err(unsupported(&format!(
-            "calling `{}` with a {} where its parameter #{} is a {}",
-            name,
-            kind.name(),
-            position + 1,
-            existing.name()
-        ))),
+        Some(existing) if existing != kind => {
+            // One parameter used at two kinds is a dynamic parameter: every
+            // caller's value is boxed with its own tag, and the body reads
+            // that tag where the kind matters.
+            let merged = widen_kind(existing, kind).unwrap_or(Kind::Dynamic);
+            if merged != existing {
+                *slot = Some(merged);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
         Some(_) => Ok(false),
         None => {
             *slot = Some(kind);
@@ -1084,9 +1106,17 @@ fn default_numbers(program: &MirProgram, typed: &mut TypedProgram) -> bool {
                 .copied()
                 .flatten();
             if let Some(kind) = from_callers {
-                if !typed.functions[index].vars.contains_key(param) {
-                    typed.functions[index].vars.insert(*param, kind);
-                    changed = true;
+                match typed.functions[index].vars.get(param).copied() {
+                    Some(existing) if existing != kind => {
+                        let merged = widen_kind(existing, kind).unwrap_or(Kind::Dynamic);
+                        typed.functions[index].vars.insert(*param, merged);
+                        changed = true;
+                    }
+                    Some(_) => {}
+                    None => {
+                        typed.functions[index].vars.insert(*param, kind);
+                        changed = true;
+                    }
                 }
             }
             if let Some(set) = typed.functions[index]
@@ -1258,6 +1288,11 @@ fn learn_instruction(
             if let Some(kind) = kind_of(value, typed) {
                 changed |= learn_temp(&mut typed.temps, *dest, kind)?;
             }
+            // A moved collection keeps its element shape, so a tuple or list
+            // held in a subject temporary still types its indexed elements.
+            if let Some(shape) = elems_of(value, typed) {
+                changed |= learn_shape(&Operand::Temp(*dest), shape, typed)?;
+            }
             if let Some(set) = fn_set(value, typed) {
                 changed |= learn_fn(&Operand::Temp(*dest), &set, typed)?;
             }
@@ -1333,15 +1368,10 @@ fn learn_instruction(
                 None => changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?,
             }
         }
-        MirInst::StoreField { base, .. } => {
-            if let Some(kind) = kind_of(base, typed) {
-                if kind != Kind::Object {
-                    return Err(unsupported(&format!(
-                        "a store into a field of {}",
-                        kind.mm_name()
-                    )));
-                }
-            }
+        MirInst::StoreField { .. } => {
+            // A non-object receiver is the value model's run-time `E083`: the
+            // generated code checks a dynamic tag, or passes a settled non-object
+            // tag to `rt_obj_not_object` with the statement line.
         }
         MirInst::Binary {
             dest, op, lhs, rhs, ..
@@ -1359,10 +1389,15 @@ fn learn_instruction(
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
                 return Ok(changed);
             }
-            // Arithmetic has no meaning for a `null`: the interpreter's `E040`
-            // is written at run time, with the line, and the emitted code
-            // jumps to the handler, so the result kind is never read.
-            if left == Some(Kind::Null) || right == Some(Kind::Null) {
+            // Arithmetic has no meaning for a `null` or an object: the
+            // interpreter's `E040` is written at run time, with the line, and
+            // the emitted code jumps to the handler, so the result kind is
+            // never read.
+            if left == Some(Kind::Null)
+                || right == Some(Kind::Null)
+                || left == Some(Kind::Object)
+                || right == Some(Kind::Object)
+            {
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
                 return Ok(changed);
             }
@@ -1452,6 +1487,20 @@ fn learn_instruction(
                 // structurally over the descriptors. Ordering a collection is
                 // the interpreter's `E042`; both operands are evaluated first
                 // and the runtime prints that line, so it compiles here.
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+                return Ok(changed);
+            }
+            // An object equals another object with the same printed form and
+            // equals no other kind; ordering it is the interpreter's `E042`
+            // at run time, with both operands evaluated first.
+            if left == Some(Kind::Object) || right == Some(Kind::Object) {
+                changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
+                return Ok(changed);
+            }
+            // Ordering a bool, or ordering a bool against any other kind, is
+            // the value model's `E042` at run time with both operands
+            // evaluated first.
+            if ordered && (left == Some(Kind::Bool) || right == Some(Kind::Bool)) {
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
                 return Ok(changed);
             }
@@ -1587,7 +1636,7 @@ fn learn_instruction(
                 changed |= learn_fn(&Operand::Var(*var), &set, typed)?;
             }
         }
-        MirInst::Call { dest, name, args } => {
+        MirInst::Call { dest, name, args, .. } => {
             let Some(callee) = program.index_of(name) else {
                 // No user function of that name, so the interpreter would fall
                 // back to a builtin.
@@ -1599,14 +1648,6 @@ fn learn_instruction(
                     name
                 )));
             };
-            if args.len() > MAX_ARGS {
-                return Err(unsupported(&format!(
-                    "a call to `{}` with {} arguments (at most {} are supported)",
-                    name,
-                    args.len(),
-                    MAX_ARGS
-                )));
-            }
             // A routine takes exactly its parameter list: a constructor's
             // header, or a function's parameters. A call with another count
             // would read arguments the caller never passed, so it is a broken
@@ -1694,21 +1735,9 @@ fn learn_instruction(
             }
         }
         // A raise's message is what a catch clause binds and what an uncaught
-        // raise prints, so it is a string; anything else is refused by name
-        // rather than turned into a different message.
-        MirInst::SetError { value, .. } => {
-            match kind_of(value, typed) {
-                Some(Kind::Str) => {}
-                Some(other) => {
-                    return Err(unsupported(&format!(
-                        "a raise whose message is a {}",
-                        other.name()
-                    )))
-                }
-                None => {}
-            }
-            changed |= learn_operand(value, Kind::Str, typed)?;
-        }
+        // raise prints: the value model displays any value there, so the
+        // code generator formats it the way `str` does.
+        MirInst::SetError { .. } => {}
         MirInst::ErrorMatches { dest, .. } => {
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
         }
@@ -2414,7 +2443,7 @@ fn learn_instruction(
             let index = &indices[0];
             match kind_of(base, typed) {
                 Some(Kind::List | Kind::Tuple | Kind::Set) => {
-                    changed |= learn_operand(index, Kind::Int, typed)?;
+                    changed |= learn_index_operand(index, typed)?;
                     changed |= learn_indexed(*dest, base, index, typed)?;
                 }
                 Some(Kind::Dict) => {
@@ -2425,7 +2454,7 @@ fn learn_instruction(
                 // `မြန်မာ` is `မြ`, `န်` and `မာ` rather than six scalars. The
                 // runtime builds the cluster list and reads it like any list.
                 Some(Kind::Str) => {
-                    changed |= learn_operand(index, Kind::Int, typed)?;
+                    changed |= learn_index_operand(index, typed)?;
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
                 }
                 // A value whose tag is only known at run time (a parsed JSON
@@ -2435,8 +2464,12 @@ fn learn_instruction(
                 Some(Kind::Dynamic) => {
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
                 }
-                Some(other) => {
-                    return Err(unsupported(&format!("an index into a {}", other.name())))
+                // A settled value that cannot be indexed (an object, a
+                // number, a bool, null) is the value model's E051 at run time,
+                // with the statement's line; the index is still typed.
+                Some(_) => {
+                    changed |= learn_index_operand(index, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
                 }
                 None => {}
             }
@@ -2451,7 +2484,16 @@ fn learn_instruction(
                 // An object's display text is its `repr`, which the object
                 // layer renders into a builder, so it is `str`-able too.
                 Some(
-                    Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null | Kind::Object,
+                    Kind::Int
+                    | Kind::Float
+                    | Kind::Bool
+                    | Kind::Str
+                    | Kind::Null
+                    | Kind::Object
+                    | Kind::List
+                    | Kind::Tuple
+                    | Kind::Set
+                    | Kind::Dict,
                 ) => {}
                 // A dynamic value carries its tag: the runtime spells whatever
                 // kind it names, as `display` does. `{အတု <field>}` relies on
@@ -2506,17 +2548,22 @@ fn learn_instruction(
                 }
                 // An empty literal says nothing yet, so its names wait too.
                 Shape::Unsettled => return Ok(changed),
-                // A value that only carries its tag at run time cannot be
-                // promised to be a list or a tuple.
-                Shape::Mixed => return Err(unsupported(
-                    "a destructuring assignment of a value that only carries its tag at run time",
-                )),
+                // A value that only carries its tag at run time: the code
+                // checks the tag and the count at run time, and every name
+                // holds a tagged pair.
+                Shape::Mixed => {
+                    for var in names {
+                        changed |= learn_var(&mut typed.vars, *var, Kind::Dynamic)?;
+                    }
+                    return Ok(changed);
+                }
                 other => {
                     let kind = other.kind();
                     if kind == Kind::Dynamic {
-                        return Err(unsupported(
-                            "a destructuring assignment of a value that only carries its tag at run time",
-                        ));
+                        for var in names {
+                            changed |= learn_var(&mut typed.vars, *var, Kind::Dynamic)?;
+                        }
+                        return Ok(changed);
                     }
                     return Err(crate::shared::errors::destructure_not_collection_err(
                         *line,
@@ -2529,9 +2576,6 @@ fn learn_instruction(
                 // read of that name is refused where it happens -- the same
                 // rule every other heterogeneous read follows.
                 let kind = position.kind();
-                if kind == Kind::Dynamic {
-                    continue;
-                }
                 changed |= learn_var(&mut typed.vars, *var, kind)?;
             }
         }
@@ -2554,7 +2598,7 @@ fn learn_instruction(
             let index = &indices[0];
             match kind_of(base, typed) {
                 Some(Kind::List | Kind::Tuple | Kind::Set) => {
-                    changed |= learn_operand(index, Kind::Int, typed)?;
+                    changed |= learn_index_operand(index, typed)?;
                     changed |= learn_stored(base, value, const_position(index), typed)?;
                 }
                 Some(Kind::Dict) => {
@@ -2566,15 +2610,21 @@ fn learn_instruction(
                 // the runtime raises that sentence with the statement's line
                 // (catchable, like any other panic); the index is still typed.
                 Some(Kind::Str) => {
-                    changed |= learn_operand(index, Kind::Int, typed)?;
+                    changed |= learn_index_operand(index, typed)?;
                 }
-                Some(other) => {
-                    return Err(unsupported(&format!("a store into a {}", other.name())))
+                // A value whose tag is only known at run time: the runtime
+                // dispatch chooses the sequence, set or dict write.
+                Some(Kind::Dynamic) => {}
+                // A settled value that cannot be written through an index (an
+                // object, a number, a bool, null) raises the value model's E051
+                // at run time, with the statement's line.
+                Some(_) => {
+                    changed |= learn_index_operand(index, typed)?;
                 }
                 None => {}
             }
         }
-        MirInst::Items { dest, value } => match kind_of(value, typed) {
+        MirInst::Items { dest, value, .. } => match kind_of(value, typed) {
             // A list, tuple or set is already the sequence the loop's
             // `Len`/`Index` read, so the loop walks the collection itself and
             // its element kind travels with it.
@@ -2610,14 +2660,33 @@ fn learn_instruction(
             Some(Kind::Int | Kind::Float) => {
                 changed |= learn_collection(*dest, Shape::list(Shape::Scalar(Kind::Int)), typed)?;
             }
-            Some(other) => return Err(unsupported(&format!("iteration over a {}", other.name()))),
+            // A value whose tag is only known at run time: the code dispatches
+            // on that tag and every loop binding carries a tagged pair.
+            Some(Kind::Dynamic) => {
+                changed |= learn_collection(
+                    *dest,
+                    Shape::Seq(Kind::List, Box::new(Shape::Mixed)),
+                    typed,
+                )?;
+            }
+            // A settled non-iterable value (object, bool, null, function)
+            // cannot be iterated: the runtime raises E045. The loop body is
+            // never reached, but the collection slot still needs a shape so
+            // the rest of the analysis can finish.
+            Some(Kind::Object | Kind::Bool | Kind::Null | Kind::Fn) => {
+                changed |= learn_collection(
+                    *dest,
+                    Shape::Seq(Kind::List, Box::new(Shape::Mixed)),
+                    typed,
+                )?;
+            }
             None => {}
         },
         // `callee(args)` where the callee is a value. Its set of possible
         // routines settles the arity the call must match and the kind it
         // produces; every candidate has to agree, because one site has one
         // calling convention.
-        MirInst::CallValue { dest, callee, args } => {
+        MirInst::CallValue { dest, callee, args, .. } => {
             if kind_of(callee, typed).is_none() {
                 changed |= learn_operand(callee, Kind::Fn, typed)?;
             }
@@ -2631,13 +2700,6 @@ fn learn_instruction(
                     "a call through a value with {} argument(s) where the function takes {}",
                     args.len(),
                     shape.arity
-                )));
-            }
-            if args.len() > MAX_ARGS {
-                return Err(unsupported(&format!(
-                    "a call with {} arguments (at most {} are supported)",
-                    args.len(),
-                    MAX_ARGS
                 )));
             }
             if let Some(kind) = shape.result {
@@ -2692,6 +2754,14 @@ fn learn_builtin(
             if kind == Kind::Null {
                 return learn_temp(&mut typed.temps, dest, Kind::Int);
             }
+            if kind == Kind::Object {
+                return learn_temp(&mut typed.temps, dest, Kind::Int);
+            }
+            // A value whose kind is only known at run time: the code checks
+            // the tag (int or float) and answers a tagged pair.
+            if kind == Kind::Dynamic {
+                return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
+            }
             if !kind.is_number() {
                 return Err(number_error(name, kind));
             }
@@ -2705,8 +2775,9 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             if let Some(kind) = kind_of(&args[0], typed) {
-                // `null` raises the value model's `E110` at run time (8H).
-                if !kind.is_number() && kind != Kind::Null {
+                // `null` raises the value model's `E110` at run time (8H), and
+                // a dynamic value checks its tag where the program runs.
+                if !kind.is_number() && kind != Kind::Null && kind != Kind::Dynamic && kind != Kind::Object {
                     return Err(number_error(name, kind));
                 }
             }
@@ -2721,7 +2792,9 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             match kind_of(&args[0], typed) {
-                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                Some(Kind::Str | Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Str)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("စာသား လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -2730,13 +2803,18 @@ fn learn_builtin(
             }
         }
         // `input(prompt)` writes the prompt and answers one line of text, so
-        // its argument is text and the result is always text.
+        // its argument is text and the result is always text. A value whose
+        // kind is only known at run time checks its tag where the program runs.
         Builtin::Input => {
             if args.len() != 1 {
                 return Err(one_arg_error(name, args.len()));
             }
             match kind_of(&args[0], typed) {
-                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                // A settled object raises the value model's `E110` with the
+                // call line at run time, catchable by a clause.
+                Some(Kind::Str | Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Str)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("စာသား လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -2757,7 +2835,9 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             match kind_of(&args[0], typed) {
-                Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                Some(Kind::Str | Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Str)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("စာသား လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -2773,7 +2853,7 @@ fn learn_builtin(
                 return Err(one_arg_error(name, args.len()));
             }
             if let Some(kind) = kind_of(&args[0], typed) {
-                if !kind.is_number() && kind != Kind::Null {
+                if !kind.is_number() && kind != Kind::Null && kind != Kind::Dynamic && kind != Kind::Object {
                     return Err(number_error(name, kind));
                 }
             }
@@ -2790,7 +2870,16 @@ fn learn_builtin(
                 // `str(null)` is the text `null`, and `str(obj)` an object's
                 // `repr`; both are the interpreter's `display` form.
                 Some(
-                    Kind::Int | Kind::Float | Kind::Bool | Kind::Str | Kind::Null | Kind::Object,
+                    Kind::Int
+                    | Kind::Float
+                    | Kind::Bool
+                    | Kind::Str
+                    | Kind::Null
+                    | Kind::Object
+                    | Kind::List
+                    | Kind::Tuple
+                    | Kind::Set
+                    | Kind::Dict,
                 ) => {}
                 // A value read out of a mixed collection carries its tag at
                 // run time, and `to_str` spells whatever kind it names.
@@ -2805,6 +2894,21 @@ fn learn_builtin(
             }
             learn_temp(&mut typed.temps, dest, Kind::Str)
         }
+        // The conversion builtins take one value. `int`, `float` and `bool`
+        // have a single result kind; `ကိန်း` answers either int or float, so
+        // its destination is dynamic and carries the tag the runtime chose.
+        Builtin::Int | Builtin::Float | Builtin::Bool | Builtin::Num => {
+            if args.len() != 1 {
+                return Err(one_arg_error(name, args.len()));
+            }
+            let kind = match builtin {
+                Builtin::Int => Kind::Int,
+                Builtin::Float => Kind::Float,
+                Builtin::Bool => Kind::Bool,
+                _ => Kind::Dynamic,
+            };
+            learn_temp(&mut typed.temps, dest, kind)
+        }
         // `len` over a collection is the descriptor's length word. A string's
         // length is counted in grapheme clusters, which needs the text helper
         // the native runtime does not carry yet, so it is refused.
@@ -2818,7 +2922,9 @@ fn learn_builtin(
                 Some(Kind::Dynamic) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 // The interpreter's no-line `E110` is written at run time.
                 Some(Kind::Null) => learn_temp(&mut typed.temps, dest, Kind::Int),
-                Some(other) => Err(unsupported(&format!("len() of a {}", other.name()))),
+                // Any other settled kind is the value model's `E110` at run
+                // time with the call's line (a `null` keeps its no-line form).
+                Some(_) => learn_temp(&mut typed.temps, dest, Kind::Int),
                 None => Ok(false),
             }
         }
@@ -2831,6 +2937,12 @@ fn learn_builtin(
             match kind_of(&args[0], typed) {
                 Some(Kind::Dict) => {
                     learn_collection(dest, Shape::list(Shape::Scalar(Kind::Str)), typed)
+                }
+                // A collection whose kind is only known at run time: dispatch
+                // on its tag (dict); other tags raise `E110`. A settled object
+                // raises the value model's `E110` with the call line at run time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Dynamic)
                 }
                 // The interpreter reports `E110` for anything else; the build
                 // refuses with the same code and wording (no line).
@@ -2856,6 +2968,11 @@ fn learn_builtin(
                         .unwrap_or(Shape::Unsettled);
                     learn_collection(dest, Shape::list(values), typed)
                 }
+                // A settled object raises the value model's `E110` with the
+                // call line at run time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Dynamic)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("အဘိဓာန် လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -2877,6 +2994,11 @@ fn learn_builtin(
                         .unwrap_or(Shape::Unsettled);
                     let pair = Shape::Tuple(vec![Shape::Scalar(Kind::Str), values]);
                     learn_collection(dest, Shape::list(pair), typed)
+                }
+                // A settled object raises the value model's `E110` with the
+                // call line at run time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Dynamic)
                 }
                 Some(other) => Err(builtin_error(
                     name,
@@ -2916,6 +3038,14 @@ fn learn_builtin(
                         _ => learn_temp(&mut typed.temps, dest, Kind::Int),
                     }
                 }
+                // A value whose collection kind is only known at run time:
+                // the code dispatches on its tag (list, tuple or set), and
+                // the answer keeps its own int/float tag in a pair. A settled
+                // object raises the value model's `E110` with the call line at
+                // run time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Dynamic)
+                }
                 // A `null` is the value model's no-line `E110` at run time
                 // (step 8H); the sentence is the one below.
                 Some(Kind::Null) => learn_temp(&mut typed.temps, dest, Kind::Int),
@@ -2943,7 +3073,7 @@ fn learn_builtin(
                 Some(Kind::List | Kind::Tuple | Kind::Set) => {
                     let mut changed = false;
                     for arg in &args[1..] {
-                        changed |= learn_operand(arg, Kind::Int, typed)?;
+                        changed |= learn_index_operand(arg, typed)?;
                     }
                     let elements = elems_of(&args[0], typed)
                         .map(|shape| shape.element())
@@ -2956,11 +3086,25 @@ fn learn_builtin(
                 Some(Kind::Str) => {
                     let mut changed = false;
                     for arg in &args[1..] {
-                        changed |= learn_operand(arg, Kind::Int, typed)?;
+                        changed |= learn_index_operand(arg, typed)?;
                     }
                     changed |= learn_temp(&mut typed.temps, dest, Kind::Str)?;
                     Ok(changed)
                 }
+                // A value whose collection kind is only known at run time:
+                // the code dispatches on its tag (text, list, tuple, set,
+                // dict); the answer keeps its own tag in a pair.
+                Some(Kind::Dynamic) => {
+                    let mut changed = false;
+                    for arg in &args[1..] {
+                        changed |= learn_index_operand(arg, typed)?;
+                    }
+                    changed |= learn_temp(&mut typed.temps, dest, Kind::Dynamic)?;
+                    Ok(changed)
+                }
+                // A settled object raises the value model's `E110` with the
+                // call's line at run time, catchable by a clause.
+                Some(Kind::Object) => learn_temp(&mut typed.temps, dest, Kind::Dynamic),
                 Some(other) => Err(builtin_error(
                     name,
                     &format!("စာသား သို့မဟုတ် စုစည်းမှု လိုအပ်ပါသည်၊ {} ရပါသည်", other.mm_name()),
@@ -3008,6 +3152,9 @@ fn learn_builtin(
                 Some(Kind::Dynamic) => {
                     learn_temp(&mut typed.temps, dest, Kind::Bool)
                 }
+                // A settled object raises the value model's `E110` with the
+                // call's line at run time, catchable by a clause.
+                Some(Kind::Object) => learn_temp(&mut typed.temps, dest, Kind::Bool),
                 Some(other) => Err(builtin_error(
                     name,
                     &crate::shared::errors::contains_haystack_needed_detail(other.mm_name()),
@@ -3031,8 +3178,10 @@ fn learn_builtin(
             }
             match kind_of(&args[1], typed) {
                 Some(Kind::Str) => {}
-                // A run-time read's tag is checked where the program runs.
-                Some(Kind::Dynamic) => {}
+                // A run-time read's tag is checked where the program runs, and
+                // a settled object raises the value model's `E110` with the
+                // call line there.
+                Some(Kind::Dynamic | Kind::Object) => {}
                 Some(other) => {
                     return Err(builtin_error(
                         name,
@@ -3046,8 +3195,11 @@ fn learn_builtin(
                     learn_temp(&mut typed.temps, dest, Kind::Str)
                 }
                 // The runtime tag decides what the value is, checked where
-                // the program runs.
-                Some(Kind::Dynamic) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                // the program runs, and a settled object is the value model's
+                // run-time `E110` with the call line.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    learn_temp(&mut typed.temps, dest, Kind::Str)
+                }
                 Some(other) => Err(builtin_error(
                     name,
                     &crate::shared::errors::join_collection_needed_detail(other.mm_name()),
@@ -3070,7 +3222,9 @@ fn learn_builtin(
                 ));
             }
             match (kind_of(&args[0], typed), kind_of(&args[1], typed)) {
-                (Some(Kind::Str), Some(Kind::Str)) => {
+                // A settled object raises the value model's `E110` with the
+                // call line at run time, catchable by a clause.
+                (Some(Kind::Str | Kind::Object), Some(Kind::Str | Kind::Object)) => {
                     learn_collection(dest, Shape::list(Shape::Scalar(Kind::Str)), typed)
                 }
                 // A run-time tag is checked where the program runs; a
@@ -3099,7 +3253,9 @@ fn learn_builtin(
                 ));
             }
             match (kind_of(&args[0], typed), kind_of(&args[1], typed)) {
-                (Some(Kind::Str), Some(Kind::Str)) => {
+                // A settled object raises the value model's `E110` with the
+                // call line at run time, catchable by a clause.
+                (Some(Kind::Str | Kind::Object), Some(Kind::Str | Kind::Object)) => {
                     learn_temp(&mut typed.temps, dest, Kind::Bool)
                 }
                 // A run-time tag is checked where the program runs; any other
@@ -3128,10 +3284,15 @@ fn learn_builtin(
                 ));
             }
             let kinds: Vec<Option<Kind>> = args.iter().map(|arg| kind_of(arg, typed)).collect();
-            let dynamic = kinds.iter().any(|kind| *kind == Some(Kind::Dynamic));
-            let settled_text = kinds
+            let dynamic = kinds
                 .iter()
-                .all(|kind| matches!(kind, None | Some(Kind::Str) | Some(Kind::Dynamic)));
+                .any(|kind| matches!(kind, Some(Kind::Dynamic) | Some(Kind::Object)));
+            let settled_text = kinds.iter().all(|kind| {
+                matches!(
+                    kind,
+                    None | Some(Kind::Str) | Some(Kind::Dynamic) | Some(Kind::Object)
+                )
+            });
             if dynamic && settled_text {
                 // A run-time tag is checked where the program runs.
                 learn_temp(&mut typed.temps, dest, Kind::Str)
@@ -3177,7 +3338,9 @@ fn learn_builtin(
                 }
                 // A run-time tag decides between a collection and text; the
                 // pair's value keeps no settled shape, since it may be either.
-                Some(Kind::Dynamic) => {
+                // A settled object raises the value model's `E110` with the
+                // call line at run time.
+                Some(Kind::Dynamic | Kind::Object) => {
                     let pair = Shape::Tuple(vec![Shape::Scalar(Kind::Int), Shape::Unsettled]);
                     learn_collection(dest, Shape::list(pair), typed)
                 }
@@ -3215,6 +3378,19 @@ fn learn_builtin(
                     changed |= learn_temp(&mut typed.temps, dest, Kind::Int)?;
                     Ok(changed)
                 }
+                // A collection whose kind is only known at run time: the code
+                // dispatches on its tag (a list is pushed to; other tags raise
+                // `E110`).
+                Some(Kind::Dynamic) => {
+                    let changed = learn_temp(&mut typed.temps, dest, Kind::Int)?;
+                    Ok(changed)
+                }
+                // A settled object raises the value model's `E110` with the
+                // call's line at run time, catchable by a clause.
+                Some(Kind::Object) => {
+                    let changed = learn_temp(&mut typed.temps, dest, Kind::Int)?;
+                    Ok(changed)
+                }
                 Some(other) => Err(builtin_error(name, &list_needed_detail(other.mm_name()))),
                 None => Ok(false),
             }
@@ -3234,6 +3410,17 @@ fn learn_builtin(
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
+                // A collection whose kind is only known at run time: the code
+                // dispatches on its tag (a list is popped; other tags raise
+                // `E110`) and the dropped element keeps its own tag.
+                // A settled object raises the value model's `E110` with the
+                // call's line at run time, catchable by a clause.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    if args.len() != 1 {
+                        return Err(builtin_error(name, LIST_ONLY_NEEDED));
+                    }
+                    return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
+                }
                 Some(other) => {
                     return Err(builtin_error(name, &list_needed_detail(other.mm_name())))
                 }
@@ -3270,6 +3457,22 @@ fn learn_builtin(
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
+                // A collection whose kind is only known at run time: the code
+                // dispatches on its tag (a list is inserted into; other tags
+                // raise `E110`) and answers the new length. A settled object
+                // raises the value model's `E110` with the call line at run
+                // time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    if args.len() != 3 {
+                        return Err(builtin_error(
+                            name,
+                            &insert_args_needed_detail(args.len() - 1),
+                        ));
+                    }
+                    let mut changed = learn_index_operand(&args[1], typed)?;
+                    changed |= learn_temp(&mut typed.temps, dest, Kind::Int)?;
+                    return Ok(changed);
+                }
                 Some(other) => {
                     return Err(builtin_error(name, &list_needed_detail(other.mm_name())))
                 }
@@ -3281,7 +3484,7 @@ fn learn_builtin(
                     &insert_args_needed_detail(args.len() - 1),
                 ));
             }
-            let mut changed = learn_operand(&args[1], Kind::Int, typed)?;
+            let mut changed = learn_index_operand(&args[1], typed)?;
             changed |= learn_stored(base, &args[2], None, typed)?;
             changed |= learn_temp(&mut typed.temps, dest, Kind::Int)?;
             Ok(changed)
@@ -3296,6 +3499,22 @@ fn learn_builtin(
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
+                // A collection whose kind is only known at run time: the code
+                // dispatches on its tag (a list is removed from; other tags
+                // raise `E110`) and the removed element keeps its own tag. A
+                // settled object raises the value model's `E110` with the call
+                // line at run time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    if args.len() != 2 {
+                        return Err(builtin_error(
+                            name,
+                            &remove_index_needed_detail(args.len() - 1),
+                        ));
+                    }
+                    let mut changed = learn_index_operand(&args[1], typed)?;
+                    changed |= learn_temp(&mut typed.temps, dest, Kind::Dynamic)?;
+                    return Ok(changed);
+                }
                 Some(other) => {
                     return Err(builtin_error(name, &list_needed_detail(other.mm_name())))
                 }
@@ -3307,7 +3526,7 @@ fn learn_builtin(
                     &remove_index_needed_detail(args.len() - 1),
                 ));
             }
-            let mut changed = learn_operand(&args[1], Kind::Int, typed)?;
+            let mut changed = learn_index_operand(&args[1], typed)?;
             if let Some(element) = elems_of(base, typed).map(|shape| shape.element()) {
                 if element.is_mixed() {
                     changed |= learn_temp(&mut typed.temps, dest, Kind::Dynamic)?;
@@ -3330,6 +3549,16 @@ fn learn_builtin(
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
+                // A collection whose kind is only known at run time: the code
+                // dispatches on its tag (a list is sorted; other tags raise
+                // `E110`) and answers a tagged value. A settled object raises
+                // the value model's `E110` with the call line at run time.
+                Some(Kind::Dynamic | Kind::Object) => {
+                    if args.len() != 1 {
+                        return Err(builtin_error(name, LIST_ONLY_NEEDED));
+                    }
+                    return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
+                }
                 Some(other) => {
                     return Err(builtin_error(name, &list_needed_detail(other.mm_name())))
                 }
@@ -3386,6 +3615,13 @@ fn learn_builtin(
                 // A text reverses by cluster: `မာ` becomes `မာ` itself, not
                 // `ာမ` with the vowel sign in front.
                 Some(Kind::Str) => learn_temp(&mut typed.temps, dest, Kind::Str),
+                // A value whose tag is only known at run time: the code
+                // dispatches on that tag (list, tuple or text) and keeps the
+                // answer's tag in a pair.
+                Some(Kind::Dynamic) => learn_temp(&mut typed.temps, dest, Kind::Dynamic),
+                // A settled object raises the value model's `E110` with the
+                // call's line at run time, catchable by a clause.
+                Some(Kind::Object) => learn_temp(&mut typed.temps, dest, Kind::Dynamic),
                 Some(other) => Err(builtin_error(
                     name,
                     &reverse_value_needed_detail(other.mm_name()),
@@ -3406,7 +3642,9 @@ fn learn_builtin(
             }
             for arg in args {
                 match kind_of(arg, typed) {
-                    Some(Kind::Str) => {}
+                    // A settled object raises the value model's `E110` with the
+                    // call line at run time, catchable by a clause.
+                    Some(Kind::Str | Kind::Dynamic | Kind::Object) => {}
                     Some(_) => {
                         return Err(builtin_error(
                             name,
@@ -3426,14 +3664,6 @@ fn learn_builtin(
                     crate::shared::errors::MIN_MAX_NEEDS_VALUE,
                 ));
             }
-            if args.len() > MAX_ARGS {
-                return Err(unsupported(&format!(
-                    "`{}` with {} arguments (at most {} are supported)",
-                    name,
-                    args.len(),
-                    MAX_ARGS
-                )));
-            }
             // The candidates are numbers. An int and a float may be mixed:
             // the interpreter compares them as doubles and answers whichever
             // argument won, so the result keeps that argument's own kind. The
@@ -3445,12 +3675,17 @@ fn learn_builtin(
             let mut kind: Option<Kind> = None;
             let mut mixed = false;
             let mut saw_null = false;
+            let mut dynamic_arg = false;
             for arg in args {
                 let Some(known) = kind_of(arg, typed) else {
                     continue;
                 };
                 if known == Kind::Null {
                     saw_null = true;
+                    continue;
+                }
+                if known == Kind::Dynamic {
+                    dynamic_arg = true;
                     continue;
                 }
                 match kind {
@@ -3469,7 +3704,7 @@ fn learn_builtin(
                     _ => kind = Some(known),
                 }
             }
-            if kind.is_none() && !saw_null {
+            if kind.is_none() && !saw_null && !dynamic_arg {
                 return Ok(false);
             }
             if let Some(kind) = kind {
@@ -3483,7 +3718,7 @@ fn learn_builtin(
             }
             let mut changed = false;
             for arg in args {
-                let settled = if mixed || saw_null {
+                let settled = if mixed || saw_null || dynamic_arg {
                     match kind_of(arg, typed) {
                         Some(known) => known,
                         None => continue,
@@ -3493,7 +3728,7 @@ fn learn_builtin(
                 };
                 changed |= learn_operand(arg, settled, typed)?;
             }
-            let dest_kind = if mixed || saw_null {
+            let dest_kind = if mixed || saw_null || dynamic_arg {
                 Kind::Dynamic
             } else {
                 kind.expect("a numeric candidate was seen")
@@ -4082,13 +4317,14 @@ fn learn_collection(dest: Temp, shape: Shape, typed: &mut Typed) -> Result<bool,
         }
         Some(existing) if existing.refines(&shape) => {}
         Some(existing) => {
-            return Err(unsupported(&format!(
-                "the {} in t{} holding {} and {} elements",
-                kind.name(),
-                dest,
-                shape_name(existing),
-                shape_name(&shape)
-            )))
+            // Elements that settle to different kinds only say the collection
+            // is heterogeneous: widen the element shape to `Mixed` instead of
+            // refusing a literal whose items became known on a later round.
+            let widened = widen_shape(existing, &shape);
+            if widened != *existing {
+                typed.elems.insert(dest, widened);
+                changed = true;
+            }
         }
         None => {
             typed.elems.insert(dest, shape);
@@ -4113,8 +4349,19 @@ fn kind_of(operand: &Operand, typed: &Typed) -> Option<Kind> {
 }
 
 /// Record that `operand` holds `kind`, refusing a contradiction.
+/// Learn an index operand: its kind comes from its own definition, never from
+/// the index position. Forcing int here would widen an object (or another
+/// settled kind) to dynamic; leaving it lets the code generator raise the
+/// value model's `E048` at run time instead.
+fn learn_index_operand(_operand: &Operand, _typed: &mut Typed) -> Result<bool, String> {
+    Ok(false)
+}
+
 fn learn_operand(operand: &Operand, kind: Kind, typed: &mut Typed) -> Result<bool, String> {
     match operand {
+        // A dynamic destination accepts a value of any kind: the store boxes
+        // the value with its own tag instead of narrowing it here.
+        _ if kind == Kind::Dynamic => Ok(false),
         Operand::Const(constant) => {
             let actual = match constant {
                 Const::Int(_) => Kind::Int,
@@ -4162,61 +4409,40 @@ fn learn_app_number(operand: &Operand, typed: &mut Typed) -> Result<bool, String
 }
 
 fn learn_temp(map: &mut HashMap<Temp, Kind>, temp: Temp, kind: Kind) -> Result<bool, String> {
-    if let Some(existing) = map.get(&temp).copied() {
-        // A value read out of a collection whose element shapes disagree has
-        // no static kind; where it lands keeps the run-time tag instead.
-        if let Some(merged) = widen_kind(existing, kind) {
-            if merged != existing {
-                map.insert(temp, merged);
-                return Ok(true);
-            }
-            return Ok(false);
-        }
-    }
-    learn(map, temp, kind, |existing, kind| {
-        format!(
-            "the value in t{} being used as a {} and as a {}",
-            existing.0,
-            existing.1.name(),
-            kind.name()
-        )
-    })
+    learn_kind(map, temp, kind)
 }
 
 fn learn_var(map: &mut HashMap<VarId, Kind>, var: VarId, kind: Kind) -> Result<bool, String> {
-    learn(map, var, kind, |existing, kind| {
-        format!(
-            "the binding {} being used as a {} and as a {}",
-            existing.0,
-            existing.1.name(),
-            kind.name()
-        )
-    })
+    learn_kind(map, var, kind)
 }
 
-/// Two kinds that disagree widen to `Dynamic` when one of them is already
-/// dynamic: `Dynamic` says "the run-time tag decides", so it covers any other
-/// kind, and every use of a dynamic value is checked on its own.
+/// Two kinds that disagree widen to `Dynamic`: the value carries its own tag,
+/// so a binding or parameter that holds more than one kind stays usable and
+/// every read is checked by that tag where it matters.
 fn widen_kind(existing: Kind, kind: Kind) -> Option<Kind> {
     if existing == kind {
         Some(existing)
-    } else if existing == Kind::Dynamic || kind == Kind::Dynamic {
-        Some(Kind::Dynamic)
     } else {
-        None
+        Some(Kind::Dynamic)
     }
 }
 
-/// Shared "learn or confirm" step: a second, different kind is a refusal.
-fn learn<K: std::hash::Hash + Eq + Copy>(
+/// Shared "learn or confirm" step: a second, different kind widens the entry.
+fn learn_kind<K: std::hash::Hash + Eq + Copy>(
     map: &mut HashMap<K, Kind>,
     key: K,
     kind: Kind,
-    contradiction: impl Fn((K, Kind), Kind) -> String,
 ) -> Result<bool, String> {
-    match map.get(&key) {
-        Some(existing) if *existing == kind => Ok(false),
-        Some(existing) => Err(unsupported(&contradiction((key, *existing), kind))),
+    match map.get(&key).copied() {
+        Some(existing) => {
+            let merged = widen_kind(existing, kind).unwrap_or(Kind::Dynamic);
+            if merged != existing {
+                map.insert(key, merged);
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
         None => {
             map.insert(key, kind);
             Ok(true)
@@ -4430,6 +4656,7 @@ mod tests {
                 dest,
                 name: "f".to_string(),
                 args: Vec::new(),
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4536,11 +4763,13 @@ mod tests {
                 dest: int,
                 name: "abs".to_string(),
                 args: vec![Operand::Const(Const::Int(-3))],
+                line: 0,
             });
             builder.emit(MirInst::Call {
                 dest: float,
                 name: "abs".to_string(),
                 args: vec![Operand::Const(Const::Float(-1.5))],
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4563,6 +4792,7 @@ mod tests {
                     Operand::Const(Const::Int(1)),
                     Operand::Const(Const::Int(2)),
                 ],
+                line: 0,
             });
             builder.emit(MirInst::Call {
                 dest: high,
@@ -4571,6 +4801,7 @@ mod tests {
                     Operand::Const(Const::Float(1.5)),
                     Operand::Const(Const::Float(2.5)),
                 ],
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4595,6 +4826,7 @@ mod tests {
                     Operand::Const(Const::Null),
                     Operand::Const(Const::Int(1)),
                 ],
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4617,6 +4849,7 @@ mod tests {
                     Operand::Const(Const::Int(1)),
                     Operand::Const(Const::Float(2.5)),
                 ],
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4633,11 +4866,13 @@ mod tests {
                 dest: from_float,
                 name: "floor".to_string(),
                 args: vec![Operand::Const(Const::Float(2.5))],
+                line: 0,
             });
             builder.emit(MirInst::Call {
                 dest: from_int,
                 name: "ceil".to_string(),
                 args: vec![Operand::Const(Const::Int(3))],
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4657,6 +4892,7 @@ mod tests {
                 dest,
                 name: "round".to_string(),
                 args: vec![Operand::Const(Const::Str("a".to_string()))],
+                line: 0,
             });
             builder.terminate(Terminator::Exit);
         });
@@ -4694,6 +4930,7 @@ mod tests {
             dest,
             name: "callee".to_string(),
             args: vec![Operand::Const(Const::Int(2))],
+            line: 0,
         });
         main.terminate(Terminator::Exit);
         let main = main.finish("<main>".to_string(), Vec::new(), Vec::new());
@@ -4716,6 +4953,7 @@ mod tests {
                 dest,
                 name: "f".to_string(),
                 args: Vec::new(),
+                line: 0,
             });
             let sum = builder.temp();
             builder.emit(MirInst::Binary {
@@ -4854,6 +5092,7 @@ mod tests {
             builder.emit(MirInst::Items {
                 dest: items,
                 value: Operand::Temp(dict),
+                line: 1,
             });
             let key = builder.temp();
             builder.emit(MirInst::Index {
@@ -4938,7 +5177,7 @@ mod tests {
             let function = function(|builder| {
                 let items = builder.temp();
                 items_id = Some(items);
-                builder.emit(MirInst::Items { dest: items, value });
+                builder.emit(MirInst::Items { dest: items, value, line: 1 });
                 let item = builder.temp();
                 builder.emit(MirInst::Index {
                     dest: item,
@@ -5295,6 +5534,7 @@ mod tests {
             dest,
             name: "first".to_string(),
             args: vec![Operand::Temp(list)],
+            line: 0,
         });
         main.emit(MirInst::Print(Operand::Temp(dest)));
         main.terminate(Terminator::Exit);

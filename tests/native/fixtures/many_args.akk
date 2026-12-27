@@ -1,0 +1,18 @@
+# many_args.akk -- more than six arguments: extra arguments travel on the stack.
+fn total(a, b, c, d, e, f, g, h) {
+    return a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000;
+}
+fn sum9(a, b, c, d, e, f, g, h, i) {
+    return a + b + c + d + e + f + g + h + i;
+}
+fn nine(a, b, c, d, e, f, g, h, i) {
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9;
+}
+fn apply9(f, x) {
+    return f(x, 2, 3, 4, 5, 6, 7, 8, 9);
+}
+print(total(1, 2, 3, 4, 5, 6, 7, 8));
+print(sum9(1, sum9(1, 1, 1, 1, 1, 1, 1, 1, 1), 3, 4, 5, 6, 7, 8, 9));
+print(apply9(nine, 1));
+print(min(9, 2, 7, 4, 1, 8, 3, 6));
+print(max(9, 2, 7, 4, 1, 8, 3, 6));

@@ -127,8 +127,9 @@ Three things are **not** inside a built file:
   build time with `E177` rather than compiled into behaviour that differs from
   `akk run`.
 
-Platforms: **Windows and Linux**. macOS and anything else are refused with
-`E165`: the backend writes PE and ELF images only.
+Platforms: **Windows, Linux and macOS (x86-64)**. The backend writes PE, ELF
+and Mach-O images. macOS x86-64 is checked by `.github/workflows/macos.yml` on
+`macos-15-intel`. macOS arm64 and other platforms are refused with `E165`.
 
 Where the output goes: `[build] out_dir` (default `build`) under the project
 root, named `[build] output` (default the package name) plus `.exe` on
@@ -145,7 +146,7 @@ Errors `akk build` can report:
 | `E160` | an older built file's format version or kind is not understood |
 | `E163` | a `use` script was found but could not be read |
 | `E164` | a build option is not implemented (`[build.bundle] include`) |
-| `E165` | this platform is not supported (Windows and Linux only) |
+| `E165` | this platform is not supported (Windows, Linux and macOS x86-64 only) |
 | `E168` | writing the output failed (creating `out_dir`, writing, renaming) |
 | `E177` | the program uses a construct the native backend cannot compile |
 | `E179` | the file was built by a version with an interpreter: build it again |
@@ -370,17 +371,21 @@ error.
   arm stops the switch rather than the loop it sits in, while a `continue`
   still reaches that loop. Equality is the language's `==`, so a float subject
   never equals an `int` case.
-- `akk build` supports `str(x)` (also spelled `စာ` and `စာသား`) for an int, a
-  float, a bool and a string, and `{name}` interpolation inside a string
-  literal. The conversion is the interpreter's display form exactly -- `3.0`
-  for a whole float, `2.5`, `True`/`False`, a string unchanged -- and
+- `akk build` supports the conversion builtins: `str(x)` (also `စာ`/`စာသား`),
+  `int(x)` (`ကိန်းပြည့်`), `float(x)` (`ဒဿမ`/`ဒဿမကိန်း`), `bool(x)`
+  (`ဘူလ်`/`ဘူးလ်`) and `ကိန်း(x)`/`digits(x)` (numeric text to int or float),
+  with the interpreter's `convert_value` rules and a catchable `E055` on a
+  failed conversion. `str(x)` is the display form exactly -- `3.0`
+  for a whole float, `2.5`, `True`/`False`, a string unchanged, collections
+  in their bracketed form -- and
   interpolation is that conversion joined left to right with `+`, so
   `"v = {x}"` and `"v = " + str(x)` print the same text. `\{` and `\}` are
   literal braces, and a placeholder is resolved where the literal is written.
   `{အတု <field>}` inside a class constructor reads that field off the object
-  being built and spells it the same way, whatever kind it holds. A field
-  that is not set yet raises the interpreter's `E059` on the literal's line,
-  so a clause for `E059` catches it. Outside a constructor, an empty field
+  being built, and inside a class method it reads the receiver's field; it
+  spells the value the same way, whatever kind it holds. A field that is not
+  set yet raises the interpreter's `E059` on the literal's line, so a clause
+  for `E059` catches it. Outside a class constructor or method, an empty field
   name and a name that is not in scope are refused with `E177` rather than
   printed differently.
 - `akk build` supports list/tuple/set/dict literals, indexing, `len`,

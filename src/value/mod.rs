@@ -2860,6 +2860,15 @@ pub(crate) fn interpolate_missing_var_err(name: &str, line: usize) -> String {
     )
 }
 
+/// The `E060` sentence a `{အတု <field>}` placeholder raises when no class
+/// constructor or method is running.
+pub(crate) fn self_field_outside_class_err(whole: &str, line: usize) -> String {
+    format!(
+        "E060 လိုင်း {} တွင် \"{{{}}}\" ကို ပုံသေ လုပ်ဆောင်ချက် အတွင်းမှာသာ သုံးနိုင်ပါသည်။",
+        line, whole
+    )
+}
+
 /// The `{အတု <field>}` half of interpolation, shared by both backends: reads a
 /// field off the object currently under construction. `fields` is `None` when
 /// there is no constructor running, which is `E060`.
@@ -2869,17 +2878,21 @@ pub(crate) fn self_field_lookup(
     whole: &str,
     line: usize,
 ) -> Result<Value, String> {
-    let fields = fields.ok_or_else(|| {
-        format!(
-            "E060 လိုင်း {} တွင် \"{{{}}}\" ကို ပုံသေ လုပ်ဆောင်ချက် အတွင်းမှာသာ သုံးနိုင်ပါသည်။",
-            line, whole
-        )
-    })?;
+    let fields = fields.ok_or_else(|| self_field_outside_class_err(whole, line))?;
         fields
         .iter()
         .find(|(k, _)| k == field_name)
         .map(|(_, v)| v.clone())
         .ok_or_else(|| self_field_missing_err(field_name, whole, line))
+}
+
+/// The `E059` sentence a `{အတု}` placeholder raises when its field name is
+/// missing. `whole` is the placeholder's text without its braces.
+pub(crate) fn self_field_no_name_err(whole: &str, line: usize) -> String {
+    format!(
+        "E059 လိုင်း {} တွင် စာသား ထည့်သွင်းရေးသားမှု \"{{{}}}\" ထဲမှာ အကွက် အမည် လိုအပ်ပါသည်။",
+        line, whole
+    )
 }
 
 /// The `E059` sentence a `{အတု <field>}` placeholder raises when the object
@@ -2948,10 +2961,7 @@ pub(crate) fn interpolate_text(
             if let Some(field_name) = field_name {
                 let field_name = field_name.trim();
                 if field_name.is_empty() {
-                    return Err(format!(
-                        "E059 လိုင်း {} တွင် စာသား ထည့်သွင်းရေးသားမှု \"{{{}}}\" ထဲမှာ အကွက် အမည် လိုအပ်ပါသည်။",
-                        line, trimmed
-                    ));
+                    return Err(self_field_no_name_err(trimmed, line));
                 }
                 let val = self_field(field_name, trimmed)?;
                 out.push_str(&display(&val));

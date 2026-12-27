@@ -1,0 +1,9 @@
+# dynamic_find.akk -- `find` and `index_of` on values whose kinds are only
+# known at run time.
+s မှာ 0 ဖြစ်၏။
+s မှာ "မြန်မာ" ဖြစ်၏။
+t မှာ 0 ဖြစ်၏။
+t မှာ "န်" ဖြစ်၏။
+print(find(s, "န်"));
+print(index_of(s, t));
+print(find(s, "မာ"));

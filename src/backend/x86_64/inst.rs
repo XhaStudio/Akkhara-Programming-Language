@@ -49,6 +49,8 @@ pub(crate) enum Inst {
     Store { disp: i32, src: u8 },
     LoadRsp { dst: u8, disp: u8 },
     StoreRsp { disp: u8, src: u8 },
+    LoadRsp32 { dst: u8, disp: i32 },
+    StoreRsp32 { disp: i32, src: u8 },
     RepMovsb,
     RepStosb,
     LeaDisp8 { dst: u8, base: u8, disp: i8 },
@@ -100,6 +102,13 @@ pub(crate) enum Inst {
     FldRsp { disp: u8 },
     FstpRsp { disp: u8 },
     FstpSt0,
+    FildRsp { disp: u8 },
+    FaddpSt1,
+    FmulpSt1,
+    FxchSt1,
+    Fscale,
+    FnstcwRsp { disp: u8 },
+    FldcwRsp { disp: u8 },
     Fprem,
     FnstswAx,
     TestAhImm8 { value: u8 },
@@ -167,6 +176,14 @@ impl Code {
 
     pub(crate) fn store_rsp(&mut self, disp: u8, src: u8) {
         self.insts.push(Inst::StoreRsp { disp, src });
+    }
+
+    pub(crate) fn load_rsp32(&mut self, dst: u8, disp: i32) {
+        self.insts.push(Inst::LoadRsp32 { dst, disp });
+    }
+
+    pub(crate) fn store_rsp32(&mut self, disp: i32, src: u8) {
+        self.insts.push(Inst::StoreRsp32 { disp, src });
     }
 
     pub(crate) fn rep_movsb(&mut self) {
@@ -367,6 +384,34 @@ impl Code {
 
     pub(crate) fn fstp_rsp(&mut self, disp: u8) {
         self.insts.push(Inst::FstpRsp { disp });
+    }
+
+    pub(crate) fn fild_rsp(&mut self, disp: u8) {
+        self.insts.push(Inst::FildRsp { disp });
+    }
+
+    pub(crate) fn faddp_st1(&mut self) {
+        self.insts.push(Inst::FaddpSt1);
+    }
+
+    pub(crate) fn fmulp_st1(&mut self) {
+        self.insts.push(Inst::FmulpSt1);
+    }
+
+    pub(crate) fn fxch_st1(&mut self) {
+        self.insts.push(Inst::FxchSt1);
+    }
+
+    pub(crate) fn fscale(&mut self) {
+        self.insts.push(Inst::Fscale);
+    }
+
+    pub(crate) fn fnstcw_rsp(&mut self, disp: u8) {
+        self.insts.push(Inst::FnstcwRsp { disp });
+    }
+
+    pub(crate) fn fldcw_rsp(&mut self, disp: u8) {
+        self.insts.push(Inst::FldcwRsp { disp });
     }
 
     pub(crate) fn fstp_st0(&mut self) {

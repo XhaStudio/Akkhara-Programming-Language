@@ -1,0 +1,22 @@
+# object_condition.akk -- a class object used as a condition raises the value
+# model's E043 with the kind name, and a clause for E043 catches it. The same
+# applies when the object is read out of a mixed collection at run time.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+p = Point(3);
+print("before");
+စမ်းရန်
+    if (p) { print("yes"); }
+E043 ကို ဖမ်းပါ။
+    print("caught if");
+ပြီး။
+xs = [Point(4), Point(5)];
+စမ်းရန်
+    while (xs[0]) { print("loop"); }
+E043 ကို ဖမ်းပါ။
+    print("caught while");
+ပြီး။
+print("after");

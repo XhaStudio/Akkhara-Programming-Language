@@ -643,6 +643,8 @@ fn emit_value_eq(code: &mut Code) {
     code.jcc(CC_E, "veq_str");
     code.cmp_imm32(RDI, TAG_FLOAT as i32);
     code.jcc(CC_E, "veq_float");
+    code.cmp_imm32(RDI, TAG_OBJECT as i32);
+    code.jcc(CC_E, "veq_object");
     code.load(RAX, -16);
     code.load(RCX, -24);
     code.cmp_rr(RAX, RCX);
@@ -688,6 +690,15 @@ fn emit_value_eq(code: &mut Code) {
     code.ret();
     code.label("veq_no");
     code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
+
+    // Two objects: the interpreter compares their printed forms, so same
+    // class and fields are equal even when the objects are distinct.
+    code.label("veq_object");
+    code.load(RDI, -16);
+    code.load(RSI, -24);
+    code.call("rt_obj_eq");
     code.leave();
     code.ret();
 }
@@ -2975,7 +2986,7 @@ fn emit_print_value(code: &mut Code, null: u32, question: u32) {
 /// written raw, not quoted as inside a collection -- and it ends with the
 /// statement newline, like the other `rt_print_*` routines. A collection value
 /// goes through `rt_print_collection`, whose `repr` carries no newline.
-fn emit_print_dynamic(code: &mut Code) {
+fn emit_print_dynamic(code: &mut Code, null: u32) {
     code.label("rt_print_dynamic");
     code.push(RBP);
     code.mov_rbp_rsp();
@@ -2986,11 +2997,14 @@ fn emit_print_dynamic(code: &mut Code) {
         (TAG_INT, "pd_int"),
         (TAG_FLOAT, "pd_float"),
         (TAG_BOOL, "pd_bool"),
+        (TAG_TRUE, "pd_bool"),
+        (TAG_FALSE, "pd_bool"),
         (TAG_STR, "pd_str"),
         (TAG_LIST, "pd_list"),
         (TAG_TUPLE, "pd_tuple"),
         (TAG_SET, "pd_set"),
         (TAG_DICT, "pd_dict"),
+        (TAG_NULL, "pd_null"),
         (TAG_OBJECT, "pd_object"),
     ] {
         code.load(RDI, -16);
@@ -3022,6 +3036,13 @@ fn emit_print_dynamic(code: &mut Code) {
         code.leave();
         code.ret();
     }
+    // A null read out of a dynamic value prints `null` and the statement
+    // newline, like the static `print(null)` path.
+    code.label("pd_null");
+    write(code, null, 4, false);
+    code.call("rt_write_newline");
+    code.leave();
+    code.ret();
     // An object read out of a heterogeneous collection prints its `repr`, the
     // form the interpreter gives a top-level object too.
     code.label("pd_object");
@@ -3051,7 +3072,7 @@ fn emit_print(
     question: u32,
 ) {
     emit_print_value(code, null, question);
-    emit_print_dynamic(code);
+    emit_print_dynamic(code, null);
 
     // `rt_print_collection`: `rdi` is the collection tag, `rax` its address.
     code.label("rt_print_collection");

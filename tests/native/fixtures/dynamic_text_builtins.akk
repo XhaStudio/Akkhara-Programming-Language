@@ -1,0 +1,9 @@
+# dynamic_text_builtins.akk -- `trim`, `upper` and `lower` on a value whose
+# kind is only known at run time.
+s မှာ 0 ဖြစ်၏။
+s မှာ "  hello  " ဖြစ်၏။
+print(trim(s));
+s မှာ "abc" ဖြစ်၏။
+print(upper(s));
+s မှာ "ABC" ဖြစ်၏။
+print(lower(s));

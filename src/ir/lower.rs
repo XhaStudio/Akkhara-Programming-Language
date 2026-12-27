@@ -12,7 +12,7 @@
 use super::builder::Builder;
 use super::hir::*;
 use super::mir::*;
-use crate::frontend::ast::{CondAtom, CondChain, Expr, ForSource, LogicalOp, Stmt, WaitUnit};
+use crate::frontend::ast::{CondAtom, CondChain, Expr, ForSource, LogicalOp, Pattern, Stmt, WaitUnit};
 use crate::scope::resolver::Resolver;
 use crate::scope::symbol::{SymbolKind, VarId};
 use crate::types::Type;
@@ -225,8 +225,23 @@ impl<'a> ClassScan<'a> {
                     self.expr(arg);
                 }
             }
+            Expr::MethodCall(receiver, _, args, _) => {
+                self.expr(receiver);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
             Expr::FieldAccess(object, _, _) => self.expr(object),
             Expr::HttpGet(_, url, _) => self.expr(url),
+            Expr::Match { subject, arms, .. } => {
+                self.expr(subject);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&arm.value);
+                }
+            }
             Expr::Ident(name) => {
                 if !self.locals.contains_key(name.as_str()) {
                     self.escaped.insert(name.to_string());
@@ -371,6 +386,15 @@ impl<'a> ClassScan<'a> {
                         self.stmts(&arm.body);
                     }
                 }
+                Stmt::Match { subject, arms, .. } => {
+                    self.expr(subject);
+                    for arm in arms {
+                        if let Some(guard) = &arm.guard {
+                            self.expr(guard);
+                        }
+                        self.stmts(&arm.body);
+                    }
+                }
                 Stmt::TryCatch {
                     try_body,
                     catch_body,
@@ -457,6 +481,7 @@ impl<'a> ClassScan<'a> {
                 // A class's methods are lowered only when called, and their
                 // `return` answers the object the constructor built.
                 Stmt::ClassDef { .. }
+                | Stmt::EnumDef { .. }
                 | Stmt::FuncCall { .. }
                 | Stmt::FuncAlias { .. }
                 | Stmt::UseLibrary { .. }
@@ -521,6 +546,43 @@ impl<'a> ClassScan<'a> {
     }
 }
 
+/// Whether any statement in `stmts` contains a `return` with a value on at
+/// least one path.
+fn stmt_returns_value(stmts: &[Stmt]) -> bool {
+    for stmt in stmts {
+        if stmt_returns_value_one(stmt) {
+            return true;
+        }
+    }
+    false
+}
+
+fn stmt_returns_value_one(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::EngReturn { value: Some(_), .. } => true,
+        Stmt::If { branches } => branches.iter().any(|b| stmt_returns_value(&b.body)),
+        Stmt::While { body, .. }
+        | Stmt::EngLoop { body }
+        | Stmt::EngLoopAssign { body, .. } => stmt_returns_value(body),
+        Stmt::ForLoop { body, .. } => stmt_returns_value(body),
+        Stmt::EngFor { body, .. } => stmt_returns_value(body),
+        Stmt::Switch { arms, .. } => arms.iter().any(|a| stmt_returns_value(&a.body)),
+        Stmt::Match { arms, .. } => arms.iter().any(|a| stmt_returns_value(&a.body)),
+        Stmt::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            stmt_returns_value(try_body)
+                || catch_body.as_ref().map_or(false, |b| stmt_returns_value(b))
+                || finally_body.as_ref().map_or(false, |b| stmt_returns_value(b))
+        }
+        Stmt::FuncDef { body, .. } => stmt_returns_value(body),
+        _ => false,
+    }
+}
+
 /// Work out the classes a call answers and a parameter receives, with a few
 /// rounds so a class that travels through two calls settles.
 fn class_flow(units: &[(&str, &[Stmt])], main: &[Stmt]) -> ClassFlow {
@@ -552,10 +614,16 @@ fn class_flow(units: &[(&str, &[Stmt])], main: &[Stmt]) -> ClassFlow {
 struct Lower {
     resolver: Resolver,
     functions: Vec<HirFn>,
-    /// The object a class's constructor is filling, while its body is lowered.
+    /// The receiver an object's field write, constructor `return` and
+    /// `{အတု <field>}` read use: the object a constructor is filling or a
+    /// method's `self` parameter.
     /// `အတု` is a keyword, so this hidden binding cannot collide with a name a
     /// program writes.
     class_self: Option<VarId>,
+    /// The object a class's constructor is filling, while its body is lowered.
+    /// Only a constructor's `return` answers this object; a method's `return`
+    /// answers the value it is given.
+    constructor_self: Option<VarId>,
     /// The script libraries compiled into this program (see
     /// `hir_with_units`). An `Import` naming one of them is accepted.
     script_libraries: std::collections::HashSet<String>,
@@ -564,6 +632,8 @@ struct Lower {
     compiled_methods: std::collections::HashSet<(String, String)>,
     classes: std::collections::HashMap<String, Stmt>,
     compiled_classes: std::collections::HashSet<String>,
+    /// Declared enum names and their variants (`enum -> variant -> arity`).
+    enums: std::collections::HashMap<String, Vec<(String, usize)>>,
     /// `<fn> အဖြစ် <alias>`: every alias a program registers, so a call to an
     /// alias reaches the function it names. Registered before bodies are
     /// lowered, so an alias written later still applies to an earlier call.
@@ -603,11 +673,13 @@ impl Lower {
             resolver: Resolver::new(),
             functions: Vec::new(),
             class_self: None,
+            constructor_self: None,
             script_libraries: std::collections::HashSet::new(),
             class_methods: std::collections::HashMap::new(),
             compiled_methods: std::collections::HashSet::new(),
             classes: std::collections::HashMap::new(),
             compiled_classes: std::collections::HashSet::new(),
+            enums: std::collections::HashMap::new(),
             aliases: std::collections::HashMap::new(),
             accepted_aliases: std::collections::HashSet::new(),
             user_fns: std::collections::HashSet::new(),
@@ -635,6 +707,15 @@ impl Lower {
         // Register names before lowering bodies, including calls to a method
         // defined later in the class or later in this statement list.
         for stmt in list {
+            if let Stmt::EnumDef { name, variants, .. } = stmt {
+                self.enums.insert(
+                    name.clone(),
+                    variants
+                        .iter()
+                        .map(|variant| (variant.name.clone(), variant.payload.len()))
+                        .collect(),
+                );
+            }
             if let Stmt::ClassDef { name, body, .. } = stmt {
                 self.classes.insert(name.clone(), stmt.clone());
                 for method in body {
@@ -980,6 +1061,7 @@ impl Lower {
                 defaults,
                 body,
                 line,
+                ..
             } => {
                 self.function(
                     name,
@@ -1082,7 +1164,7 @@ impl Lower {
             }
             // Constructors are lowered only when referenced. A class used as
             // a method namespace need not have a callable constructor.
-            Stmt::ClassDef { .. } => {}
+            Stmt::ClassDef { .. } | Stmt::EnumDef { .. } => {}
             Stmt::SelfFieldSet { field, value, line } => {
                 // Inside a constructor this is a store into the object being
                 // built; anywhere else the name stays dynamic, which is the
@@ -1195,7 +1277,7 @@ impl Lower {
                     line: *line,
                 });
             }
-            Stmt::EngReturn { value, line } => match self.class_self {
+            Stmt::EngReturn { value, line } => match self.constructor_self {
                 // A `return` inside a constructor ends construction; the object
                 // is still the answer, exactly as the interpreter has it.
                 Some(var) => {
@@ -1292,26 +1374,52 @@ impl Lower {
                     line: *line,
                 });
             }
-            Stmt::Switch {
-                subject,
-                arms,
-                line,
-            } => {
-                let subject = self.expr(subject);
-                let arms = arms
-                    .iter()
-                    .map(|arm| HirArm {
-                        case: arm.case.as_ref().map(|case| self.expr(case)),
-                        body: self.stmts(&arm.body),
-                        line: arm.line,
-                    })
-                    .collect();
-                out.push(HirStmt::Switch {
+                            Stmt::Switch {
                     subject,
                     arms,
-                    line: *line,
-                });
-            }
+                    line,
+                } => {
+                    let subject = self.expr(subject);
+                    let arms = arms
+                        .iter()
+                        .map(|arm| HirArm {
+                            case: arm.case.as_ref().map(|case| self.expr(case)),
+                            body: self.stmts(&arm.body),
+                            line: arm.line,
+                        })
+                        .collect();
+                    out.push(HirStmt::Switch {
+                        subject,
+                        arms,
+                        line: *line,
+                    });
+                }
+                Stmt::Match {
+                    subject,
+                    arms,
+                    line,
+                } => {
+                    let subject = self.expr(subject);
+                    let mut lowered = Vec::with_capacity(arms.len());
+                    for arm in arms {
+                        self.resolver.push_bindings();
+                        let pattern = self.lower_pattern(&arm.pattern, arm.line);
+                        let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
+                        let body = self.stmts(&arm.body);
+                        self.resolver.pop_bindings();
+                        lowered.push(HirMatchArm {
+                            pattern,
+                            guard,
+                            body,
+                            line: arm.line,
+                        });
+                    }
+                    out.push(HirStmt::Match {
+                        subject,
+                        arms: lowered,
+                        line: *line,
+                    });
+                }
             Stmt::EngFor {
                 init,
                 cond,
@@ -1386,6 +1494,40 @@ impl Lower {
 
     fn declare(&mut self, name: &str, kind: SymbolKind, line: usize, ty: Option<Type>) -> VarId {
         self.resolver.declare(name, kind, line, ty)
+    }
+
+    fn lower_pattern(&mut self, pattern: &Pattern, line: usize) -> HirPattern {
+        match pattern {
+            Pattern::Wildcard => HirPattern::Wildcard,
+            Pattern::Ident(name) => {
+                let var = self.resolver.bind_pattern(name.as_str(), line);
+                HirPattern::Bind(var)
+            }
+            Pattern::Literal(expr) => HirPattern::Literal(self.expr(expr)),
+            Pattern::Variant {
+                enum_name,
+                variant,
+                args,
+            } => HirPattern::Variant {
+                enum_name: enum_name.clone(),
+                variant: variant.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| self.lower_pattern(arg, line))
+                    .collect(),
+            },
+            Pattern::Seq(items) => HirPattern::Seq(
+                items
+                    .iter()
+                    .map(|item| self.lower_pattern(item, line))
+                    .collect(),
+            ),
+            Pattern::Or(alts) => HirPattern::Or(
+                alts.iter()
+                    .map(|alt| self.lower_pattern(alt, line))
+                    .collect(),
+            ),
+        }
     }
 
     /// The index of the function called `name`, once its definition has been
@@ -1493,11 +1635,42 @@ impl Lower {
                 None,
                 *line,
             )),
-            Expr::LibCall(lib, func, args, line) => self.member_call(lib, func, args, *line),
-            Expr::LibFnRef(lib, func, _) => HirExpr::LibFnRef {
-                lib: lib.clone(),
-                func: func.clone(),
-            },
+            Expr::LibCall(lib, func, args, line) => {
+                if self.is_enum_constructor(lib, func) {
+                    HirExpr::EnumCtor {
+                        enum_name: lib.clone(),
+                        variant: func.clone(),
+                        args: self.exprs(args),
+                    }
+                } else {
+                    self.member_call(lib, func, args, *line)
+                }
+            }
+            Expr::MethodCall(receiver, func, args, line) => {
+                let class = self.expr_class(receiver);
+                let receiver = self.expr(receiver);
+                let args = self.exprs(args);
+                self.method_on_receiver(receiver, "<expression>", class, func, args, *line)
+            }
+            Expr::LibFnRef(lib, func, line) => {
+                if self.is_enum_constructor(lib, func) {
+                    HirExpr::EnumCtor {
+                        enum_name: lib.clone(),
+                        variant: func.clone(),
+                        args: Vec::new(),
+                    }
+                } else if let Some(var) = self.resolver.resolve(lib) {
+                    // The parser cannot tell `<lib>.<fn>` from a dot field
+                    // read (`p.name`), so a name that is a variable is read
+                    // as that object's field.
+                    HirExpr::Field(Box::new(HirExpr::Var(var)), func.clone(), *line)
+                } else {
+                    HirExpr::LibFnRef {
+                        lib: lib.clone(),
+                        func: func.clone(),
+                    }
+                }
+            }
             Expr::FieldAccess(object, field, line) => {
                 HirExpr::Field(Box::new(self.expr(object)), field.clone(), *line)
             }
@@ -1505,6 +1678,27 @@ impl Lower {
                 lib: lib.clone(),
                 url: Box::new(self.expr(url)),
             },
+            Expr::Match { subject, arms, .. } => {
+                let subject = self.expr(subject);
+                let mut lowered = Vec::with_capacity(arms.len());
+                for arm in arms {
+                    self.resolver.push_bindings();
+                    let pattern = self.lower_pattern(&arm.pattern, arm.line);
+                    let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
+                    let value = self.expr(&arm.value);
+                    self.resolver.pop_bindings();
+                    lowered.push(HirMatchExprArm {
+                        pattern,
+                        guard,
+                        value,
+                        line: arm.line,
+                    });
+                }
+                HirExpr::Match {
+                    subject: Box::new(subject),
+                    arms: lowered,
+                }
+            }
         }
     }
 
@@ -1554,23 +1748,31 @@ impl Lower {
                 return HirExpr::Opaque("a string with an empty \"{}\"".to_string());
             }
             // The self word alone would otherwise resolve to the constructor's
-            // hidden binding; the value model has no variable by that name.
+            // hidden binding; the value model has no variable by that name, so
+            // it raises `E058` at run time like any missing placeholder name.
             if trimmed == crate::shared::SELF_PREFIX.trim_end() {
-                return HirExpr::Opaque("a `{အတု}` placeholder with no field name".to_string());
+                return HirExpr::Panic {
+                    identity: "E058".to_string(),
+                    message: crate::value::interpolate_missing_var_err(trimmed, line),
+                };
             }
             if let Some(field) = trimmed.strip_prefix(crate::shared::SELF_PREFIX) {
                 let field_name = field.trim();
                 if field_name.is_empty() {
-                    return HirExpr::Opaque("a `{အတု}` placeholder with no field name".to_string());
+                    return HirExpr::Panic {
+                        identity: "E059".to_string(),
+                        message: crate::value::self_field_no_name_err(trimmed, line),
+                    };
                 }
-                // The object under construction, or the value model's `E060`.
+                // The object under construction or the method receiver, or the
+                // value model's `E060` when no class body is running.
                 let base = match self.class_self {
                     Some(var) => HirExpr::Var(var),
                     None => {
-                        return HirExpr::Opaque(
-                            "a `{အတု …}` self-field placeholder outside a constructor"
-                                .to_string(),
-                        )
+                        return HirExpr::Panic {
+                            identity: "E060".to_string(),
+                            message: crate::value::self_field_outside_class_err(trimmed, line),
+                        }
                     }
                 };
                 if !literal.is_empty() {
@@ -1670,25 +1872,7 @@ impl Lower {
         // wrong one is refused with both counts.
         if let Some(var) = self.resolver.resolve(lib) {
             let class = self.var_class.get(&var).cloned();
-            if let Some(class) = class {
-                if self.compile_class_method(&class, func) {
-                    let mut call_args = args;
-                    if self.method_takes_receiver(&class, func) {
-                        call_args.insert(0, HirExpr::Var(var));
-                    }
-                    return call(&format!("{class}.{func}"), call_args);
-                }
-                return HirExpr::Opaque(format!(
-                    "a method call `{lib}.{func}` with {} argument(s) (the class `{class}` has no method `{func}`)",
-                    args.len()
-                ));
-            }
-            // The object may hold any class: the build cannot name the method
-            // it will run, nor the count that method takes.
-            return HirExpr::Opaque(format!(
-                "a method call `{lib}.{func}` with {} argument(s) (the class of `{lib}` is not known at build time; call the method through its class name)",
-                args.len()
-            ));
+            return self.method_on_receiver(HirExpr::Var(var), lib, class, func, args, line);
         }
         if self.script_libraries.contains(lib)
             && !self.functions.iter().any(|function| function.name == func)
@@ -1701,6 +1885,52 @@ impl Lower {
             args,
             line,
         }
+    }
+
+    /// Call `func` on `receiver`, whose class is known here or dispatched at
+    /// run time from the classes that declare the method.
+    fn method_on_receiver(
+        &mut self,
+        receiver: HirExpr,
+        _label: &str,
+        class: Option<String>,
+        func: &str,
+        args: Vec<HirExpr>,
+        line: usize,
+    ) -> HirExpr {
+        let arity = args.len();
+        if let Some(class) = class {
+            if self.compile_class_method(&class, func) {
+                let mut call_args = args;
+                if self.method_takes_receiver(&class, func) {
+                    call_args.insert(0, receiver);
+                }
+                return call(&format!("{class}.{func}"), call_args);
+            }
+            // The class is known and has no such method. Fall through to the
+            // run-time dispatcher so the value model's `E031` is raised with
+            // the call line and can be caught, exactly like a dynamic receiver.
+        }
+        // The object may hold any class: the dispatcher tests every declared
+        // class at run time. A class without the method raises `E031`, and one
+        // whose method takes another count raises `E033`.
+        let dispatcher = self.ensure_dyn_method_dispatcher(func, arity, line);
+        let mut dispatcher_args = vec![receiver];
+        dispatcher_args.extend(args);
+        HirExpr::Call(dispatcher, dispatcher_args)
+    }
+
+    /// Whether `lib.func` names a declared enum variant or one of the
+    /// built-in `Option` / `Result` variants.
+    fn is_enum_constructor(&self, lib: &str, func: &str) -> bool {
+        if self.enums.contains_key(lib) {
+            return true;
+        }
+        matches!(
+            (lib, func),
+            ("Option" | "option", "Some" | "None")
+                | ("Result" | "result", "Ok" | "Err")
+        )
     }
 
     /// Remember the routine a binding holds, so a call through it can fill the
@@ -1770,6 +2000,7 @@ impl Lower {
         };
         if self.compiled_methods.insert(key) {
             let outer = self.class_self.take();
+            let outer_ctor = self.constructor_self.take();
             self.function(
                 &format!("{class}.{func}"),
                 &params,
@@ -1780,8 +2011,196 @@ impl Lower {
                 line,
             );
             self.class_self = outer;
+            self.constructor_self = outer_ctor;
         }
         true
+    }
+
+    /// Whether the method `class.func` contains a `return` with a value on at
+    /// least one path. Used by the dynamic dispatcher to decide whether a
+    /// branch returns a value or `null`.
+    fn method_returns_value(&self, class: &str, func: &str) -> bool {
+        let key = (class.to_string(), func.to_string());
+        let Some(Stmt::FuncDef { body, .. }) = self.class_methods.get(&key) else {
+            return false;
+        };
+        stmt_returns_value(body)
+    }
+
+    /// Build (once) a dispatcher for a method whose receiver's class is only
+    /// known at run time. It tests every declared class: a class whose method
+    /// takes this count calls it, a class whose method takes another count
+    /// raises `E033`, and a class without the method raises `E031`.
+    fn ensure_dyn_method_dispatcher(
+        &mut self,
+        func: &str,
+        arity: usize,
+        line: usize,
+    ) -> String {
+        let name = format!("__dyn_{func}_{arity}_{line}");
+        if self.functions.iter().any(|function| function.name == name) {
+            return name;
+        }
+        let mut classes: Vec<String> = self.classes.keys().cloned().collect();
+        classes.sort();
+        // For each class that declares this instance method: (name, required,
+        // total) and whether the call's count fits it.
+        let mut methods: std::collections::BTreeMap<String, (usize, usize, bool)> =
+            std::collections::BTreeMap::new();
+        let mut any_returns_value = false;
+        for class in &classes {
+            let key = (class.clone(), func.to_string());
+            let Some(Stmt::FuncDef {
+                params, defaults, ..
+            }) = self.class_methods.get(&key)
+            else {
+                continue;
+            };
+            if !matches!(
+                params.first().map(String::as_str),
+                Some("self") | Some(SELF_NAME)
+            ) {
+                continue;
+            }
+            let total = params.len();
+            let required = total.saturating_sub(defaults.iter().filter(|d| d.is_some()).count());
+            let fits = required <= arity + 1 && arity + 1 <= total;
+            if fits {
+                self.compile_class_method(class, func);
+                if self.method_returns_value(class, func) {
+                    any_returns_value = true;
+                }
+            }
+            methods.insert(class.clone(), (required, total, fits));
+        }
+        let params: Vec<String> =
+            std::iter::once("self".to_string())
+                .chain((0..arity).map(|index| format!("a{}", index)))
+                .collect();
+        self.resolver.enter(&params, 0);
+        let self_var = self.resolver.resolve("self").unwrap();
+        let arg_vars: Vec<VarId> = (0..arity)
+            .map(|index| self.resolver.resolve(&format!("a{}", index)).unwrap())
+            .collect();
+        let mut body = Vec::new();
+        for class in &classes {
+            let cond = HirExpr::IsType {
+                value: Box::new(HirExpr::Var(self_var)),
+                ty: Type::Named(class.clone()),
+            };
+            let then_body = match methods.get(class) {
+                Some((_required, _total, true)) => {
+                    let mut call_args = vec![HirExpr::Var(self_var)];
+                    call_args.extend(arg_vars.iter().map(|var| HirExpr::Var(*var)));
+                    let call = HirExpr::Call(format!("{}.{}", class, func), call_args);
+                    if any_returns_value {
+                        vec![HirStmt::Return {
+                            value: Some(if self.method_returns_value(class, func) {
+                                call
+                            } else {
+                                HirExpr::Null
+                            }),
+                            line: 0,
+                        }]
+                    } else {
+                        vec![
+                            HirStmt::Eval {
+                                value: call,
+                                line: 0,
+                            },
+                            HirStmt::Return {
+                                value: None,
+                                line: 0,
+                            },
+                        ]
+                    }
+                }
+                Some((required, total, false)) => {
+                    let message = crate::value::eng_arity_err(
+                        &format!("{class}.{func}"),
+                        arity + 1,
+                        *required,
+                        *total,
+                        line,
+                    );
+                    vec![HirStmt::Panic {
+                        identity: "E033".to_string(),
+                        message,
+                        line,
+                    }]
+                }
+                None => {
+                    let message = crate::value::eng_missing_function_err(
+                        line,
+                        &format!("{class}.{func}"),
+                    );
+                    vec![HirStmt::Panic {
+                        identity: "E031".to_string(),
+                        message,
+                        line,
+                    }]
+                }
+            };
+            body.push(HirStmt::If {
+                branches: vec![HirBranch {
+                    cond: Some(cond),
+                    negate: false,
+                    body: then_body,
+                    line: 0,
+                }],
+            });
+        }
+        if !methods.values().any(|(_, _, fits)| *fits) {
+            // Every branch raises. Keep a reachable return of a dynamic kind
+            // through a class name no program can declare, so a caller's use
+            // of the call still has a result kind to compile.
+            let impossible = HirExpr::IsType {
+                value: Box::new(HirExpr::Var(self_var)),
+                ty: Type::Named("<no method>".to_string()),
+            };
+            body.push(HirStmt::If {
+                branches: vec![HirBranch {
+                    cond: Some(impossible),
+                    negate: false,
+                    body: vec![HirStmt::Return {
+                        value: Some(HirExpr::Field(
+                            Box::new(HirExpr::Var(self_var)),
+                            "__unreachable".to_string(),
+                            0,
+                        )),
+                        line: 0,
+                    }],
+                    line: 0,
+                }],
+            });
+        }
+        body.push(HirStmt::Panic {
+            identity: "E031".to_string(),
+            message: crate::value::eng_missing_function_err(line, func),
+            line,
+        });
+        let frame = self.resolver.leave();
+        let hir_params = frame
+            .params
+            .iter()
+            .zip(params.iter())
+            .map(|(var, param_name)| HirParam {
+                var: *var,
+                name: param_name.clone(),
+                default: None,
+                ty: None,
+            })
+            .collect();
+        self.functions.push(HirFn {
+            name: name.clone(),
+            params: hir_params,
+            body,
+            line: 0,
+            return_type: None,
+            captures: frame.captures,
+            constructor: false,
+        });
+        name
     }
 
     /// Whether the method's first parameter is the receiver, which an object
@@ -1851,6 +2270,17 @@ impl Lower {
         line: usize,
     ) -> usize {
         self.resolver.enter(params, line);
+        // A method's receiver parameter is the object `အတု <field> သည် ...`
+        // and `{အတု <field>}` name. Point the self binding at that parameter
+        // while the body is lowered, then restore the outer frame's binding.
+        let outer_self = match params.first().map(String::as_str) {
+            Some("self") | Some(SELF_NAME) => self
+                .resolver
+                .resolve(&params[0])
+                .map(|var| self.class_self.replace(var))
+                .unwrap_or_else(|| self.class_self),
+            _ => self.class_self,
+        };
         // A parameter whose every call site passes one class names that class,
         // so `p.method(...)` inside the body compiles (step 8G-2).
         for (position, param) in params.iter().enumerate() {
@@ -1873,6 +2303,7 @@ impl Lower {
             .map(|default| default.as_ref().map(|value| self.expr(value)))
             .collect();
         let body = self.stmts(body);
+        self.class_self = outer_self;
         let frame = self.resolver.leave();
         let params = frame
             .params
@@ -1933,6 +2364,7 @@ impl Lower {
         self.resolver.enter(&params, line);
         let self_var = self.declare(SELF_NAME, SymbolKind::Var, line, None);
         let outer = self.class_self.replace(self_var);
+        let outer_ctor = self.constructor_self.replace(self_var);
         let mut stmts = Vec::with_capacity(method_body.len() + 2);
         stmts.push(HirStmt::NewObject {
             var: self_var,
@@ -1945,6 +2377,7 @@ impl Lower {
             line,
         });
         self.class_self = outer;
+        self.constructor_self = outer_ctor;
         let frame = self.resolver.leave();
         let params = frame
             .params
@@ -1988,6 +2421,12 @@ fn builtin_fn_source(name: &str) -> Option<String> {
         "reduce" | "စုစည်း" => (
             "xs, f, init",
             "    acc = init;\n    for x in xs {\n        acc = f(acc, x);\n    }\n    return acc;\n",
+        ),
+        "expect_eq" => ("a, b", "    if (a != b) {\n        throw \"expect_eq failed\" as E178;\n    }\n"),
+        "expect_true" => ("cond", "    if (!cond) {\n        throw \"expect_true failed\" as E178;\n    }\n"),
+        "expect_error" => (
+            "f, expected",
+            "    စမ်းရန်\n        f();\n        throw \"expected error\" as E178;\n    E ကို ဖမ်းပါ။\n        if (expected == \"E178\") {\n            return;\n        }\n        if (starts_with(E, expected)) {\n            return;\n        }\n        throw \"unexpected error\" as E178;\n    ပြီး။\n",
         ),
         _ => return None,
     };
@@ -2234,6 +2673,7 @@ fn fill_defaults(builder: &mut Builder, ctx: &mut Ctx, args: &mut Vec<Operand>, 
             dest,
             name: helper,
             args: args.clone(),
+            line: 0,
         });
         let target = raise_target(builder, ctx);
         builder.emit(MirInst::CheckError { target });
@@ -2318,6 +2758,199 @@ fn move_to_temp(builder: &mut Builder, value: Operand) -> Temp {
     let dest = builder.temp();
     builder.emit(MirInst::Move { dest, value });
     dest
+}
+
+/// Test one match pattern against `value`. On a mismatch control branches to
+/// `fail`; on success the builder is left in a fresh open block.
+fn test_pattern(
+    builder: &mut Builder,
+    ctx: &mut Ctx,
+    value: &Operand,
+    pattern: &HirPattern,
+    fail: BlockId,
+    line: usize,
+) -> Result<(), String> {
+    match pattern {
+        HirPattern::Wildcard => Ok(()),
+        HirPattern::Bind(var) => {
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::StoreVar {
+                var: *var,
+                op: None,
+                value: value.clone(),
+                line,
+                target,
+            });
+            Ok(())
+        }
+        HirPattern::Literal(expr) => {
+            let literal = operand(builder, ctx, expr, line)?;
+            let dest = builder.temp();
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::Compare {
+                dest,
+                op: "==".to_string(),
+                lhs: value.clone(),
+                rhs: literal,
+                line,
+                target,
+            });
+            branch_to_success(builder, ctx, Operand::Temp(dest), fail, line);
+            Ok(())
+        }
+        HirPattern::Variant {
+            enum_name,
+            variant,
+            args,
+        } => {
+            let class_dest = builder.temp();
+            builder.emit(MirInst::IsType {
+                dest: class_dest,
+                value: value.clone(),
+                ty: Type::Named(enum_name.clone()),
+            });
+            branch_to_success(builder, ctx, Operand::Temp(class_dest), fail, line)?;
+
+            let field_dest = builder.temp();
+            builder.emit(MirInst::Field {
+                dest: field_dest,
+                base: value.clone(),
+                field: "variant".to_string(),
+                line,
+                missing: None,
+            });
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
+            let variant_dest = builder.temp();
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::Compare {
+                dest: variant_dest,
+                op: "==".to_string(),
+                lhs: Operand::Temp(field_dest),
+                rhs: Operand::Const(Const::Str(variant.clone())),
+                line,
+                target,
+            });
+            branch_to_success(builder, ctx, Operand::Temp(variant_dest), fail, line)?;
+
+            for (index, arg) in args.iter().enumerate() {
+                let payload = builder.temp();
+                builder.emit(MirInst::Field {
+                    dest: payload,
+                    base: value.clone(),
+                    field: format!("arg{}", index),
+                    line,
+                    missing: None,
+                });
+                let target = raise_target(builder, ctx);
+                builder.emit(MirInst::CheckError { target });
+                test_pattern(builder, ctx, &Operand::Temp(payload), arg, fail, line)?;
+            }
+            Ok(())
+        }
+        HirPattern::Seq(items) => {
+            let list_dest = builder.temp();
+            builder.emit(MirInst::IsType {
+                dest: list_dest,
+                value: value.clone(),
+                ty: Type::List(Box::new(Type::Dynamic)),
+            });
+            let check_tuple = builder.block();
+            let sequence_ok = builder.block();
+            let target = raise_target(builder, ctx);
+            builder.terminate(Terminator::Branch {
+                cond: Operand::Temp(list_dest),
+                then_block: sequence_ok,
+                else_block: check_tuple,
+                line,
+                target,
+            });
+            builder.switch(check_tuple);
+            let tuple_dest = builder.temp();
+            builder.emit(MirInst::IsType {
+                dest: tuple_dest,
+                value: value.clone(),
+                ty: Type::Tuple(Vec::new()),
+            });
+            let target = raise_target(builder, ctx);
+            builder.terminate(Terminator::Branch {
+                cond: Operand::Temp(tuple_dest),
+                then_block: sequence_ok,
+                else_block: fail,
+                line,
+                target,
+            });
+            builder.switch(sequence_ok);
+
+            let len_dest = builder.temp();
+            builder.emit(MirInst::Len {
+                dest: len_dest,
+                value: value.clone(),
+            });
+            let length_dest = builder.temp();
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::Compare {
+                dest: length_dest,
+                op: "==".to_string(),
+                lhs: Operand::Temp(len_dest),
+                rhs: Operand::Const(Const::Int(items.len() as i64)),
+                line,
+                target,
+            });
+            branch_to_success(builder, ctx, Operand::Temp(length_dest), fail, line)?;
+
+            for (index, item) in items.iter().enumerate() {
+                let element = builder.temp();
+                builder.emit(MirInst::Index {
+                    dest: element,
+                    base: value.clone(),
+                    indices: vec![Operand::Const(Const::Int(index as i64))],
+                    line,
+                });
+                test_pattern(builder, ctx, &Operand::Temp(element), item, fail, line)?;
+            }
+            Ok(())
+        }
+        HirPattern::Or(alts) => {
+            let success = builder.block();
+            for (index, alt) in alts.iter().enumerate() {
+                let next = if index + 1 < alts.len() {
+                    Some(builder.block())
+                } else {
+                    None
+                };
+                let alt_fail = next.unwrap_or(fail);
+                test_pattern(builder, ctx, value, alt, alt_fail, line)?;
+                builder.terminate(Terminator::Goto(success));
+                if let Some(next) = next {
+                    builder.switch(next);
+                }
+            }
+            builder.switch(success);
+            Ok(())
+        }
+    }
+}
+
+/// Branch to a fresh success block when `cond` is true, otherwise to `fail`.
+fn branch_to_success(
+    builder: &mut Builder,
+    ctx: &mut Ctx,
+    cond: Operand,
+    fail: BlockId,
+    line: usize,
+) -> Result<(), String> {
+    let success = builder.block();
+    let target = raise_target(builder, ctx);
+    builder.terminate(Terminator::Branch {
+        cond,
+        then_block: success,
+        else_block: fail,
+        line,
+        target,
+    });
+    builder.switch(success);
+    Ok(())
 }
 
 /// The base, the indices and the enclosing path of a write target. `base` is
@@ -2598,6 +3231,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 base,
                 field: field.clone(),
                 value,
+                line: *line,
             });
         }
         HirStmt::Print { value, line } => {
@@ -2696,6 +3330,39 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 ctx.breaks.pop();
                 builder.terminate(Terminator::Goto(end));
             }
+            builder.switch(end);
+        }
+        HirStmt::Match {
+            subject,
+            arms,
+            line,
+        } => {
+            let subject = operand(builder, ctx, subject, *line)?;
+            let subject = Operand::Temp(move_to_temp(builder, subject));
+            let end = builder.block();
+            for arm in arms {
+                let fail = builder.block();
+                test_pattern(builder, ctx, &subject, &arm.pattern, fail, arm.line)?;
+                if let Some(guard) = &arm.guard {
+                    let cond = operand(builder, ctx, guard, arm.line)?;
+                    let body_block = builder.block();
+                    let target = raise_target(builder, ctx);
+                    builder.terminate(Terminator::Branch {
+                        cond,
+                        then_block: body_block,
+                        else_block: fail,
+                        line: arm.line,
+                        target,
+                    });
+                    builder.switch(body_block);
+                }
+                ctx.breaks.push((end, ctx.finallys.len(), None));
+                stmts(builder, ctx, &arm.body)?;
+                ctx.breaks.pop();
+                builder.terminate(Terminator::Goto(end));
+                builder.switch(fail);
+            }
+            builder.terminate(Terminator::Goto(end));
             builder.switch(end);
         }
         HirStmt::While {
@@ -2847,7 +3514,12 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             builder.emit(MirInst::Items {
                 dest: items,
                 value: source,
+                line: *line,
             });
+            // `items` can raise at run time (a settled object cannot be
+            // iterated, `E045`); unwind to the nearest handler when it does.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
             let index = builder.temp();
             builder.emit(MirInst::Move {
                 dest: index,
@@ -3097,6 +3769,19 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             let target = raise_target(builder, ctx);
             builder.terminate(Terminator::Goto(target));
         }
+        HirStmt::Panic {
+            identity,
+            message,
+            line,
+        } => {
+            let _ = line;
+            builder.emit(MirInst::Panic {
+                identity: identity.clone(),
+                message: message.clone(),
+            });
+            let target = raise_target(builder, ctx);
+            builder.terminate(Terminator::Goto(target));
+        }
         HirStmt::Opaque { what, line } => return Err(unsupported(*line, what)),
     }
     Ok(())
@@ -3265,6 +3950,10 @@ fn operand(
                 indices,
                 line,
             });
+            // An index can raise (out of range, missing key, or a base that
+            // is not a collection, such as an object): unwind like a raise.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
             Operand::Temp(dest)
         }
         HirExpr::Field(object, field, of_line) => {
@@ -3317,6 +4006,7 @@ fn operand(
                 dest,
                 name: name.clone(),
                 args,
+                line,
             });
             // A raise inside the callee left its error pending; this function
             // either handles it here or passes it on exactly as its own raise.
@@ -3338,10 +4028,37 @@ fn operand(
                 fill_defaults(builder, ctx, &mut args, &info);
             }
             let dest = builder.temp();
-            builder.emit(MirInst::CallValue { dest, callee, args });
+            builder.emit(MirInst::CallValue { dest, callee, args, line });
             // A call through a value may raise exactly where a named one does.
             let target = raise_target(builder, ctx);
             builder.emit(MirInst::CheckError { target });
+            Operand::Temp(dest)
+        }
+        HirExpr::EnumCtor {
+            enum_name,
+            variant,
+            args,
+        } => {
+            let dest = builder.temp();
+            builder.emit(MirInst::NewObject {
+                dest,
+                class: enum_name.clone(),
+            });
+            builder.emit(MirInst::StoreField {
+                base: Operand::Temp(dest),
+                field: "variant".to_string(),
+                value: Operand::Const(Const::Str(variant.clone())),
+                line,
+            });
+            for (index, arg) in args.iter().enumerate() {
+                let value = operand(builder, ctx, arg, line)?;
+                builder.emit(MirInst::StoreField {
+                    base: Operand::Temp(dest),
+                    field: format!("arg{}", index),
+                    value,
+                    line,
+                });
+            }
             Operand::Temp(dest)
         }
         HirExpr::LibCall {
@@ -3367,6 +4084,40 @@ fn operand(
             Operand::Temp(dest)
         }
         HirExpr::Lambda(index) => Operand::Fn(index + 1),
+        HirExpr::Match { subject, arms } => {
+            let dest = builder.temp();
+            let subject = operand(builder, ctx, subject, line)?;
+            let subject = Operand::Temp(move_to_temp(builder, subject));
+            let end = builder.block();
+            for arm in arms {
+                let fail = builder.block();
+                test_pattern(builder, ctx, &subject, &arm.pattern, fail, arm.line)?;
+                if let Some(guard) = &arm.guard {
+                    let cond = operand(builder, ctx, guard, arm.line)?;
+                    let body_block = builder.block();
+                    let target = raise_target(builder, ctx);
+                    builder.terminate(Terminator::Branch {
+                        cond,
+                        then_block: body_block,
+                        else_block: fail,
+                        line: arm.line,
+                        target,
+                    });
+                    builder.switch(body_block);
+                }
+                let value = operand(builder, ctx, &arm.value, arm.line)?;
+                builder.emit(MirInst::Move { dest, value });
+                builder.terminate(Terminator::Goto(end));
+                builder.switch(fail);
+            }
+            builder.emit(MirInst::Move {
+                dest,
+                value: Operand::Const(Const::Null),
+            });
+            builder.terminate(Terminator::Goto(end));
+            builder.switch(end);
+            Operand::Temp(dest)
+        }
         HirExpr::Ternary(cond, then_value, else_value) => {
             let dest = builder.temp();
             let cond = operand(builder, ctx, cond, line)?;
@@ -3401,6 +4152,7 @@ fn operand(
                 dest,
                 name: "contains".to_string(),
                 args: vec![haystack, needle],
+                line,
             });
             Operand::Temp(dest)
         }
@@ -3424,6 +4176,20 @@ fn operand(
             let value = operand(builder, ctx, value, line)?;
             let dest = builder.temp();
             builder.emit(MirInst::ToStr { dest, value });
+            Operand::Temp(dest)
+        }
+        HirExpr::Panic { identity, message } => {
+            let dest = builder.temp();
+            builder.emit(MirInst::Panic {
+                identity: identity.clone(),
+                message: message.clone(),
+            });
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::CheckError { target });
+            builder.emit(MirInst::Move {
+                dest,
+                value: Operand::Const(Const::Null),
+            });
             Operand::Temp(dest)
         }
         HirExpr::LibFnRef { lib, func } => {

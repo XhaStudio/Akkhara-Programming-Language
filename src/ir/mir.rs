@@ -169,6 +169,8 @@ pub(crate) enum MirInst {
         dest: Temp,
         name: String,
         args: Vec<Operand>,
+        /// The source line for the runtime errors a builtin can raise.
+        line: usize,
     },
     /// `dest = callee(args)`: a call through a function value. The callee is
     /// the address of a routine, or the address of a closure descriptor whose
@@ -177,6 +179,9 @@ pub(crate) enum MirInst {
         dest: Temp,
         callee: Operand,
         args: Vec<Operand>,
+        /// The source line: a call whose routine returns nothing quotes it
+        /// in the interpreter's `E114`.
+        line: usize,
     },
     LibCall {
         dest: Temp,
@@ -255,6 +260,7 @@ pub(crate) enum MirInst {
     Items {
         dest: Temp,
         value: Operand,
+        line: usize,
     },
     /// `dest = len(value)`
     Len {
@@ -291,6 +297,7 @@ pub(crate) enum MirInst {
         base: Operand,
         field: String,
         value: Operand,
+        line: usize,
     },
     /// `[a, b] = value`: the value's items, in order, into the named
     /// bindings. The runtime checks the count, so a list whose length is only

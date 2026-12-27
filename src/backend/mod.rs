@@ -24,6 +24,9 @@ pub(crate) mod request_url;
 pub(crate) mod routes;
 pub(crate) mod x86_64;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+pub static STACKTRACE: AtomicBool = AtomicBool::new(false);
+
 use std::path::Path;
 
 use crate::ir::mir::{MirInst, MirProgram};
@@ -159,7 +162,19 @@ pub(crate) fn build_source_with_libraries(
 ) -> Result<(), String> {
     let tokens = crate::frontend::lexer::lex_source(source)?;
     let stmts = crate::frontend::parser::parse_source(&tokens, source)?;
-    let units = crate::project::library::load_script_units(&stmts, loader)?;
+    let mut units = crate::project::library::load_script_units(&stmts, loader)?;
+    // Type safety (TS-2/TS-3): check annotated programs and monomorphize
+    // generic functions per concrete call type before lowering. Untyped code
+    // stays dynamic and is left alone.
+    let (stmts, mut type_errors) = crate::types::check::check_and_monomorphize(&stmts);
+    for unit in &mut units {
+        let (mono, errors) = crate::types::check::check_and_monomorphize(&unit.stmts);
+        unit.stmts = mono;
+        type_errors.extend(errors);
+    }
+    if let Some(error) = type_errors.into_iter().next() {
+        return Err(error);
+    }
     let pairs: Vec<(&str, &[crate::frontend::ast::Stmt])> = units
         .iter()
         .map(|unit| (unit.name.as_str(), unit.stmts.as_slice()))
@@ -310,6 +325,7 @@ fn resolve_script_calls(program: &mut MirProgram, script: &std::collections::Has
                     dest: *dest,
                     name: func.clone(),
                     args: std::mem::take(args),
+                    line: 0,
                 };
             }
         }

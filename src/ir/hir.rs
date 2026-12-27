@@ -126,6 +126,12 @@ pub(crate) enum HirStmt {
         arms: Vec<HirArm>,
         line: usize,
     },
+    /// `match (<value>) { ... }` and the Myanmar `ရွေးရန်` pattern form.
+    Match {
+        subject: HirExpr,
+        arms: Vec<HirMatchArm>,
+        line: usize,
+    },
     /// `while`, and the C-style `for`: `step` runs after each body and before
     /// the next test, so a `continue` still runs it.
     While {
@@ -191,6 +197,13 @@ pub(crate) enum HirStmt {
         value: HirExpr,
         line: usize,
     },
+    /// A run-time error with a sentence the build wrote, raised like a
+    /// runtime routine's failure (no `E178` wrapper).
+    Panic {
+        identity: String,
+        message: String,
+        line: usize,
+    },
     /// `စမ်းရန် ... ဖမ်းပါ ... နောက်ဆုံးတွင် ... ပြီး။`: a body with one optional
     /// catch clause and an optional `finally`. `catch_var` is declared by the
     /// lowering, so the clause's body reads it as an ordinary binding (the
@@ -250,6 +263,36 @@ pub(crate) struct HirArm {
     /// The `case` value, or `None` for `default:`.
     pub(crate) case: Option<HirExpr>,
     pub(crate) body: Vec<HirStmt>,
+    pub(crate) line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum HirPattern {
+    Wildcard,
+    Bind(VarId),
+    Literal(HirExpr),
+    Variant {
+        enum_name: String,
+        variant: String,
+        args: Vec<HirPattern>,
+    },
+    Seq(Vec<HirPattern>),
+    Or(Vec<HirPattern>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct HirMatchArm {
+    pub(crate) pattern: HirPattern,
+    pub(crate) guard: Option<HirExpr>,
+    pub(crate) body: Vec<HirStmt>,
+    pub(crate) line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct HirMatchExprArm {
+    pub(crate) pattern: HirPattern,
+    pub(crate) guard: Option<HirExpr>,
+    pub(crate) value: HirExpr,
     pub(crate) line: usize,
 }
 
@@ -319,6 +362,15 @@ pub(crate) enum HirExpr {
     },
     /// An anonymous function, by index into `HirProgram::functions`.
     Lambda(usize),
+    /// `Enum.Variant` or `Enum.Variant(args)`: a tagged enum value. The
+    /// backend builds an object whose class is the enum name, whose `variant`
+    /// field is the variant name, and whose `arg0`, `arg1`, ... fields hold
+    /// the payload values.
+    EnumCtor {
+        enum_name: String,
+        variant: String,
+        args: Vec<HirExpr>,
+    },
     /// `<cond> ? <then> : <else>` (and its Myanmar spelling).
     Ternary(Box<HirExpr>, Box<HirExpr>, Box<HirExpr>),
     /// `needle in collection` -- the operator spelling of `contains`.
@@ -344,6 +396,18 @@ pub(crate) enum HirExpr {
     HttpGet {
         lib: String,
         url: Box<HirExpr>,
+    },
+    /// Match used as a value: all arm values must have one type.
+    Match {
+        subject: Box<HirExpr>,
+        arms: Vec<HirMatchExprArm>,
+    },
+    /// A run-time panic used as an expression: it raises `message` with
+    /// `identity` at run time, so a catch clause takes it, and never produces
+    /// a value.
+    Panic {
+        identity: String,
+        message: String,
     },
     /// An expression the IR does not model yet. MIR refuses it with `E176`.
     Opaque(String),

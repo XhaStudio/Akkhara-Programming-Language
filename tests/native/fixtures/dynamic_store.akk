@@ -1,0 +1,14 @@
+# dynamic_store.akk -- an index write into a value whose collection kind is
+# only known at run time: tuple, list and dict writes dispatch on the tag.
+x = [1, 2];
+x = (3, 4);
+x[0] = 9;
+print(x);
+y = (3, 4);
+y = [1, 2];
+y[0] = 9;
+print(y);
+z = (3, 4);
+z = {"a" သည် 1 ဖြစ်၏။};
+z["a"] = 9;
+print(z);
