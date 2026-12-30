@@ -130,6 +130,7 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
                 .iter()
                 .map(|function| function.params.clone())
                 .collect(),
+            fn_required: typed.fn_meta.iter().map(|meta| meta.required).collect(),
             result_kinds: typed
                 .functions
                 .iter()
@@ -214,28 +215,7 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
                 }) => {
                     gen.load(&mut code, &mut data, cond);
                     match gen.kind(cond)? {
-                        Kind::Null => {
-                            // A `null` is the value model's `E043` at run time,
-                            // at the condition's own line; the raise leaves
-                            // through the same handler a call's error check uses
-                            // (step 8H).
-                            let message = format!(
-                                "E043 လိုင်း {} တွင် null တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
-                                line
-                            );
-                            gen.raise_static(&mut code, &mut data, "E043", &message);
-                            code.jmp(&block_label(index, *target));
-                        }
-                        Kind::Object => {
-                            // A class object is never truthy: the value
-                            // model's `E043` names its kind.
-                            let message = format!(
-                                "E043 လိုင်း {} တွင် class object တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
-                                line
-                            );
-                            gen.raise_static(&mut code, &mut data, "E043", &message);
-                            code.jmp(&block_label(index, *target));
-                        }
+                        Kind::Bool => {}
                         Kind::Dynamic => {
                             // Only a bool can be a condition; any other tag
                             // raises `E043` naming that tag's kind at run time.
@@ -252,7 +232,18 @@ pub(crate) fn compile(program: &MirProgram, target: Target) -> Result<Image, Str
                             code.label(&ok);
                             code.mov_rr(RAX, R10);
                         }
-                        _ => {}
+                        kind => {
+                            // Only a bool is a condition: any other settled
+                            // kind raises the value model's `E043` at run
+                            // time, naming its kind at the condition's line.
+                            let message = format!(
+                                "E043 လိုင်း {} တွင် {} တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
+                                line,
+                                kind.mm_name()
+                            );
+                            gen.raise_static(&mut code, &mut data, "E043", &message);
+                            code.jmp(&block_label(index, *target));
+                        }
                     }
                     code.test_rr(RAX, RAX);
                     code.jcc(CC_NE, &block_label(index, *then_block));

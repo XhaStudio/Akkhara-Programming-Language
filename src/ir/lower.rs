@@ -3899,13 +3899,33 @@ fn operand(
         HirExpr::Not(value) => {
             let value = operand(builder, ctx, value, line)?;
             let dest = builder.temp();
-            builder.emit(MirInst::Not { dest, value });
+            // Only a bool can be negated: any other value raises the value
+            // model's `E043` at run time. The raise leaves through the
+            // handler the terminator branch would use, or the function's
+            // escape block.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::Not {
+                dest,
+                value,
+                line,
+                target,
+            });
             Operand::Temp(dest)
         }
         HirExpr::Neg(value) => {
             let value = operand(builder, ctx, value, line)?;
             let dest = builder.temp();
-            builder.emit(MirInst::Neg { dest, value });
+            // Only a number can be negated: any other value raises the value
+            // model's `E040` at run time. The raise leaves through the
+            // handler the terminator branch would use, or the function's
+            // escape block.
+            let target = raise_target(builder, ctx);
+            builder.emit(MirInst::Neg {
+                dest,
+                value,
+                line,
+                target,
+            });
             Operand::Temp(dest)
         }
         HirExpr::List(items) => {
@@ -3934,9 +3954,14 @@ fn operand(
                 lowered.push((key, value));
             }
             let dest = builder.temp();
+            // A key that is not text raises `E185` at run time; the raise
+            // leaves through the enclosing handler, or the escape block.
+            let target = raise_target(builder, ctx);
             builder.emit(MirInst::Dict {
                 dest,
                 pairs: lowered,
+                line,
+                target,
             });
             Operand::Temp(dest)
         }

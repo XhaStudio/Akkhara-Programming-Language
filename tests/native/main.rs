@@ -435,6 +435,19 @@ const CASES: &[Case] = &[
             "24",
         ],
     },
+    // A class constructor or method called with the wrong argument count
+    // raises E033 at run time; a clause for E033 catches it.
+    Case {
+        name: "class_arity_error",
+        stdout: &[
+            "6",
+            "13",
+            "5",
+            "method caught",
+            "class method caught",
+            "ctor caught",
+        ],
+    },
     // `push` on a value whose collection kind is only known at run time.
     Case {
         name: "dynamic_push",
@@ -472,6 +485,21 @@ const CASES: &[Case] = &[
         name: "dynamic_sort",
         stdout: &[
             "[1, 2, 3]",
+        ],
+    },
+    // `sort` on lists with any element shape: an empty or one-element list
+    // sorts, and a pair with no order raises the catchable `E110` with the
+    // call's line.
+    Case {
+        name: "sort_shapes",
+        stdout: &[
+            "[]",
+            "[True]",
+            "bool caught",
+            "list caught",
+            "[1, 2, 3]",
+            "mixed caught",
+            "done",
         ],
     },
     // `keys`, `values` and `entries` on a value whose collection kind is only
@@ -1375,6 +1403,60 @@ const CASES: &[Case] = &[
             "True",
         ],
     },
+    // Any settled non-bool condition raises the value model's `E043` with the
+    // condition's line and kind name, catchable by a clause.
+    Case {
+        name: "condition_nonbool_error",
+        stdout: &[
+            "before",
+            "int",
+            "float",
+            "str",
+            "list",
+            "dict",
+            "while",
+            "dyn",
+            "after",
+        ],
+    },
+    // Arithmetic on a settled non-number raises the value model's `E040` with
+    // the operator's line and both kind names, catchable by a clause.
+    Case {
+        name: "arith_nonnumber_error",
+        stdout: &[
+            "ab",
+            "5",
+            "1.0",
+            "str_int",
+            "int_str",
+            "str_sub",
+            "bool",
+            "list",
+            "div_str",
+            "rem_str",
+        ],
+    },
+    // `!` of a non-bool raises the value model's `E043` with the operator's
+    // line and kind name, catchable by a clause.
+    Case {
+        name: "not_nonbool_error",
+        stdout: &[
+            "False",
+            "True",
+            "int",
+            "float",
+            "str",
+            "list",
+            "null",
+            "dyn",
+        ],
+    },
+    // `-` of a non-number raises the value model's `E040` with the operator's
+    // line and kind name, catchable by a clause.
+    Case {
+        name: "neg_nonbool_error",
+        stdout: &["-5", "-1.5", "5", "1.5", "-7", "-1.5", "str", "list", "null", "dyn"],
+    },
     // Storing through an object index raises the value model's `E051` with the
     // statement's line at run time, and a clause for `E051` catches it.
     Case {
@@ -1691,6 +1773,106 @@ const CASES: &[Case] = &[
             "digits bool caught",
             "float text caught",
         ],
+    },
+    // A call through a function value with too few or too many arguments
+    // raises `E033` at run time; a clause for `E033` catches it.
+    Case {
+        name: "callvalue_arity_error",
+        stdout: &[
+            "3",
+            "few caught",
+            "many caught",
+            "8",
+            "lambda caught",
+        ],
+    },
+    // A file write spells any value with the display rules: a collection,
+    // null, a function value and a run-time value.
+    Case {
+        name: "file_write_display",
+        stdout: &["[1, \"x\"]", "null", "add", "1", "1!"],
+    },
+    // A file write path that is not text raises the value model's `E144` at
+    // run time; a clause for `E144` catches it.
+    Case {
+        name: "file_path_nontext_error",
+        stdout: &["hi", "int", "list", "dyn"],
+    },
+    // A dict literal whose key is not text compiles and raises the canonical
+    // `E185` at run time with the literal's line; a clause for `E185` catches
+    // it.
+    Case {
+        name: "dict_key_nontext_error",
+        stdout: &["1", "int", "bool", "list", "dyn", "done"],
+    },
+    // A dict index read or write with a non-text key compiles and handles the
+    // key at run time: a read raises the canonical E053 with the key's repr, a
+    // write raises E185 with the key's kind name, and both are catchable. A
+    // run-time key is handled by its tag: text works, non-text raises.
+    Case {
+        name: "dict_key_nontext_index",
+        stdout: &[
+            "read int caught",
+            "read bool caught",
+            "write int caught",
+            "write bool caught",
+            "{\"a\": 1, \"b\": 2}",
+            "read dyn caught",
+            "1",
+            "write dyn caught",
+            "{\"a\": 1, \"b\": 2}",
+            "1",
+            "3",
+            "{\"a\": 1, \"b\": 2, \"c\": 3}",
+            "done",
+        ],
+    },
+    // A store of a value whose kind is only known at run time compiles: a
+    // mixed or empty collection takes it directly, and a settled collection
+    // widens to mixed so later reads keep the stored tag.
+    Case {
+        name: "mixed_store_dynamic",
+        stdout: &[
+            "[\"z\", \"a\"]",
+            "[\"z\", 7]",
+            "[1, 7]",
+            "[\"z\"]",
+            "{\"a\": 1, \"b\": 7}",
+            "7",
+            "done",
+        ],
+    },
+    // A push/pop/insert/remove/sort whose first argument is not a variable
+    // compiles and raises the value model's `E110` at run time; a clause for
+    // `E110` catches it, and a list variable still works.
+    Case {
+        name: "mutating_builtin_receiver_error",
+        stdout: &["[1, 2, 3]", "push", "pop", "insert", "remove", "sort", "dyn", "done"],
+    },
+    // `json.parse` of a non-text value raises the value model's `E129` at run
+    // time; a clause for `E129` catches it.
+    Case {
+        name: "json_parse_nontext_error",
+        stdout: &["[1, 2]", "dyn", "list", "null"],
+    },
+    // `json.get` with a key that is not text answers the default: a settled
+    // non-text key can never match a text-keyed dict, and a run-time key is
+    // looked up only when its tag is text.
+    Case {
+        name: "json_get_nontext_key",
+        stdout: &["1", "9", "9", "9", "9", "1", "9", "5", "9"],
+    },
+    // A request URL that is not text raises the value model's `E079` at run
+    // time; a clause for `E079` catches it.
+    Case {
+        name: "request_url_nontext_error",
+        stdout: &["int", "list", "dyn"],
+    },
+    // A route registration whose path is not text raises the value model's
+    // `E130` at run time; a clause for `E130` catches it.
+    Case {
+        name: "route_path_nontext_error",
+        stdout: &["dyn", "int", "list"],
     },
     // A run-time receiver whose class lacks the method raises `E031`, and one
     // whose method takes another count raises `E033`; both can be caught.

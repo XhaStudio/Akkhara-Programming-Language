@@ -1,0 +1,31 @@
+# dict_key_nontext_error.akk -- a dict literal whose key is not text compiles
+# and raises the canonical E185 at run time with the literal's line; a clause
+# for E185 catches it. A text-key dict still builds.
+base = {"a" သည် 1 ဖြစ်၏။ "b" သည် 2 ဖြစ်၏။};
+print(base["a"]);
+xs = [1, "x"];
+စမ်းရန်
+    d မှာ {1 သည် "a" ဖြစ်၏။} ဖြစ်၏။
+    print(d);
+E185 ကို ဖမ်းပါ။
+    print("int");
+ပြီး။
+စမ်းရန်
+    d မှာ {true သည် "a" ဖြစ်၏။} ဖြစ်၏။
+    print(d);
+E185 ကို ဖမ်းပါ။
+    print("bool");
+ပြီး။
+စမ်းရန်
+    d မှာ {[1] သည် "a" ဖြစ်၏။} ဖြစ်၏။
+    print(d);
+E185 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    d မှာ {xs[0] သည် "a" ဖြစ်၏။} ဖြစ်၏။
+    print(d);
+E185 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။
+print("done");

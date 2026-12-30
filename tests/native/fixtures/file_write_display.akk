@@ -1,0 +1,19 @@
+# file_write_display.akk -- a file write spells any value with the display
+# rules (text, numbers, true/false, collections, null, objects, functions and
+# run-time values), not only text, numbers and true/false.
+ဖိုင် ကို သုံးပါ။
+fn add(a, b) {
+    return a + b;
+}
+f = add;
+ဖိုင် ၏ ရေး("list.txt", [1, "x"]) ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("list.txt"));
+ဖိုင် ၏ ရေး("null.txt", null) ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("null.txt"));
+ဖိုင် ၏ ရေး("fn.txt", f) ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("fn.txt"));
+xs = [1, True];
+ဖိုင် ၏ ရေး("dyn.txt", xs[0]) ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("dyn.txt"));
+ဖိုင် ၏ ထပ်("dyn.txt", "!") ကို လုပ်ပါ။
+print(ဖိုင်.ဖတ်("dyn.txt"));

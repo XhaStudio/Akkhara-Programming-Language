@@ -1,0 +1,38 @@
+# mutating_builtin_receiver_error.akk -- push/pop/insert/remove/sort whose
+# first argument is not a variable compile and raise the value model's E110
+# with the call line at run time; a clause for E110 catches each one.
+xs = [1, 2];
+push(xs, 3);
+print(xs);
+mix = [1, "x"];
+စမ်းရန်
+    push([1], 2);
+E110 ကို ဖမ်းပါ။
+    print("push");
+ပြီး။
+စမ်းရန်
+    pop([1]);
+E110 ကို ဖမ်းပါ။
+    print("pop");
+ပြီး။
+စမ်းရန်
+    insert([1], 0, 2);
+E110 ကို ဖမ်းပါ။
+    print("insert");
+ပြီး။
+စမ်းရန်
+    remove([1], 0);
+E110 ကို ဖမ်းပါ။
+    print("remove");
+ပြီး။
+စမ်းရန်
+    sort([2, 1]);
+E110 ကို ဖမ်းပါ။
+    print("sort");
+ပြီး။
+စမ်းရန်
+    push(mix[0], 2);
+E110 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။
+print("done");

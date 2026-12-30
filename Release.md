@@ -1,3 +1,76 @@
+# Akkhara `v3.1.17` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၃၀
+**အထူးအဆင့် (tag):** `v3.1.17`
+
+ဤဗားရှင်းသည် native backend ၏ wrong-kind run-time errors နှင့် dynamic
+collection/operation များကို ဆက်လက်ပြီးစီးသည်။ Program များသည် compile
+refusal `E177` အစား value model ၏ canonical `E0xx` ကို run time တွင်
+ပစ်၍ `try`/`catch` ဖြင့် ဖမ်းနိုင်သည်။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ | ယခင် | အခု |
+| --- | --- | --- |
+| `Cargo.toml` / `Cargo.lock` | `3.1.16` | `3.1.17` |
+| `akk --version` | `akk 3.1.16` | `akk 3.1.17` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မ ပြောင်းပါ။
+
+## ၂။ Run-time errors နှင့် catch
+
+- Settled non-bool condition များ (`int`, `float`, `text`, `list`, `tuple`,
+  `set`, `dict`, `function`) သည် `E043` ကို condition လိုင်းနှင့် kind
+  အမည်ဖြင့် ပစ်သည်။ `!` နှင့် unary `-` သည် non-bool/non-number အတွက်
+  `E043`/`E040` ကို ပစ်သည်။
+- Function value နှင့် class constructor/method ကို argument အရေအတွက်
+  မှားခေါ်လျှင် `E033` ကို call line၊ routine အမည်နှင့် count နှစ်ခုဖြင့်
+  ပစ်သည်; argument များကို မ eval ပါ။
+- `push`/`append`, `pop`, `insert`, `remove`, `sort` ၏ ပထမ argument သည်
+  variable မ ဟုတ်လျှင် `E110` ကို call line ဖြင့် ပစ်သည်။
+- `sort` သည် list element shape အားလုံးကို လက်ခံသည်; စဉ်ရန် မ ရသော
+  element များ (bool, object, collection, null, function) အတွက် `E110` ကို
+  call line ဖြင့် ပစ်သည်။
+- `file.write`/`file.append` သည် value အားလုံးကို display rules ဖြင့်
+  ရေးသည်; non-text path သည် `E144`၊ `json.parse` non-text သည် `E129`၊
+  route path non-text သည် `E130`၊ `request` URL non-text သည် `E079` ကို
+  run time တွင် ပစ်သည်။
+
+## ၃။ Dict နှင့် dynamic collection
+
+- Non-text dict literal key သည် `E185` ကို literal line ဖြင့် ပစ်သည်;
+  dict ကို မ တည်ဆောက်ပါ။
+- Dict index read/write တွင် non-text key သည် compile ဖြစ်သည်; read သည်
+  `E053` (key ၏ `repr` ပါ)၊ write သည် `E185` (key kind အမည်ပါ) ကို
+  statement line ဖြင့် ပစ်ပြီး dict ကို မ ပြောင်းပါ။ Run-time key ကို
+  tag ဖြင့် ကိုင်တွယ်သည် — text key သည် ပုံမှန် ဖတ်/ရေးသည်, non-text key
+  သည် အထက်ပါ error များကို ပစ်သည်။
+- `json.get` တွင် non-text key သည် default ကို ပြန်သည်; run-time key ကို
+  tag သည် text ဖြစ်မှ ရှာသည်။ `contains`/`in` သည် non-text key အတွက်
+  `False` ပြန်သည်။
+- Run-time kind သိရသော value ကို list/tuple/set/dict ထဲသို့ သိမ်းလျှင်
+  compile ဖြစ်သည်; element သည် value ၏ tag ကို ထိန်းပြီး settled shape
+  သည် mixed ဖြစ်သွားသည်။
+
+## ၄။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+| --- | --- | --- |
+| `cargo build --bin akk` | အောင် | Windows |
+| `cargo test --bin akk` | 304 အောင်၊ 0 ကျ | Windows |
+| fixture (`akk`, `akk build`, `--no-opt`) | အောင် | နမူနာ fixture အသစ်များ |
+
+## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- Native dict များတွင် non-text key များကို အမှန်တကယ် မသိမ်းသေးပါ;
+  non-text key သည် run-time error ကိုသာ ပစ်သည်။
+- Dynamic base နှင့် dynamic key ပါသော nested store သည် ယခင် integer-index
+  စစ်ဆေးမှုကို ဆက်တွေ့နိုင်သည်။
+- Full non-text dict key storage, classes/objects ၏ ကျန် path များနှင့်
+  အခြား platform ကန့်သတ်ချက်များ ဆက်ကျန်ရှိသည်။
+
+---
+
 # Akkhara `v3.1.15` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၂၂

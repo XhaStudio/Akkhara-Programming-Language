@@ -394,6 +394,8 @@ pub(crate) struct FnMeta {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FnShape {
     pub(crate) arity: usize,
+    /// The parameters without a default: the fewest a call may supply.
+    pub(crate) required: usize,
     pub(crate) captures: usize,
     /// `Some` when the routine returns a value.
     pub(crate) result: Option<Kind>,
@@ -639,20 +641,10 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                     // a collection pointer or a number is E043, not truthy.
                     if let Some(Terminator::Branch { cond, .. }) = &block.term {
                         match kind_of(cond, &typed.functions[index]) {
-                            Some(Kind::Bool) => {}
-                            // A `null` condition compiles and is the value
-                            // model's `E043` at run time (step 8H).
-                            Some(Kind::Null) => {}
-                            // An object or a run-time value carries its own
-                            // kind, so the check happens where the program
-                            // runs (the value model's `E043`).
-                            Some(Kind::Object) | Some(Kind::Dynamic) => {}
-                            Some(other) => {
-                                return Err(unsupported(&format!(
-                                    "a condition that is a {}",
-                                    other.name()
-                                )))
-                            }
+                            // Every settled kind compiles. Only a bool is
+                            // accepted when the program runs; any other kind
+                            // raises the value model's `E043` with its name.
+                            Some(_) => {}
                             None => {
                                 let mut typed_fn = std::mem::take(&mut typed.functions[index]);
                                 changed |= learn_operand(cond, Kind::Bool, &mut typed_fn)?;
@@ -679,25 +671,25 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         for block in &function.blocks {
             for instruction in &block.insts {
                 if let MirInst::CallValue { callee, .. } = instruction {
-                    if let Some(set) = fn_set(callee, &typed.functions[index]) {
-                        if fn_shape(&typed, &set)?.result.is_none() && set.len() == 1 {
-                            // The runtime `E114` names the routine. A lambda
-                            // answers the interpreter's `fn()`; a named
-                            // function answers its own name.
-                            let callee_index = *set.iter().next().expect("one routine");
-                            let name = match typed.names.get(callee_index) {
-                                Some(name) if name != "<lambda>" => name.clone(),
-                                _ => "fn()".to_string(),
-                            };
-                            match callee {
-                                Operand::Temp(temp) => {
-                                    typed.functions[index].fn_labels.insert(*temp, name);
-                                }
-                                Operand::Var(var) => {
-                                    typed.functions[index].var_fn_labels.insert(*var, name);
-                                }
-                                _ => {}
+                    if let Some(set) =
+                        fn_set(callee, &typed.functions[index]).filter(|set| set.len() == 1)
+                    {
+                        // `E114` and `E033` name the routine. A lambda
+                        // answers the interpreter's `fn()`; a named
+                        // function answers its own name.
+                        let callee_index = *set.iter().next().expect("one routine");
+                        let name = match typed.names.get(callee_index) {
+                            Some(name) if name != "<lambda>" => name.clone(),
+                            _ => "fn()".to_string(),
+                        };
+                        match callee {
+                            Operand::Temp(temp) => {
+                                typed.functions[index].fn_labels.insert(*temp, name);
                             }
+                            Operand::Var(var) => {
+                                typed.functions[index].var_fn_labels.insert(*var, name);
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -713,6 +705,30 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                         let label = remember_fn_label(value, &mut typed_fn, &typed);
                         typed.functions[index] = typed_fn;
                         label?;
+                    }
+                }
+                // A file write spells its value with the display rules, so a
+                // function value's label is needed there too.
+                if let MirInst::LibCall {
+                    lib,
+                    func,
+                    args,
+                    ..
+                } = instruction
+                {
+                    if matches!(func.as_str(), "write" | "append" | "ရေး" | "ထပ်")
+                        && crate::stdlib::resolve_library(lib, &program.libraries)
+                            .is_some_and(|canonical| canonical == "file")
+                    {
+                        if let Some(value) = args.get(1) {
+                            if kind_of(value, &typed.functions[index]) == Some(Kind::Fn) {
+                                let mut typed_fn =
+                                    std::mem::take(&mut typed.functions[index]);
+                                let label = remember_fn_label(value, &mut typed_fn, &typed);
+                                typed.functions[index] = typed_fn;
+                                label?;
+                            }
+                        }
                     }
                 }
             }
@@ -821,6 +837,43 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
         for block in &function.blocks {
             for instruction in &block.insts {
+                // A constructor or method called with the wrong argument count
+                // compiles and raises E033 at run time; its arguments are never
+                // passed, so a value only named there needs no kind here.
+                let wrong_class_call = match instruction {
+                    MirInst::Call { name, args, .. } => program
+                        .functions
+                        .iter()
+                        .find(|candidate| candidate.name == *name)
+                        .is_some_and(|callee| {
+                            args.len() != callee.params.len()
+                                && (callee.constructor || name.contains('.'))
+                        }),
+                    _ => false,
+                };
+                // A mutating builtin whose first argument is not a variable
+                // compiles and raises `E110` at run time; its arguments are
+                // never evaluated, so their kinds need not be known here.
+                let wrong_receiver_builtin = match instruction {
+                    MirInst::Call { name, args, .. } => {
+                        matches!(
+                            builtin(name),
+                            Some(
+                                Builtin::Push
+                                    | Builtin::Pop
+                                    | Builtin::Insert
+                                    | Builtin::Remove
+                                    | Builtin::Sort
+                            )
+                        ) && args
+                            .first()
+                            .is_some_and(|base| !matches!(base, Operand::Var(_)))
+                    }
+                    _ => false,
+                };
+                if wrong_class_call || wrong_receiver_builtin {
+                    continue;
+                }
                 for operand in read_operands(instruction) {
                     // A discarded value may be the unit of a call; nothing
                     // reads it, so its kind does not matter.
@@ -1325,16 +1378,9 @@ fn learn_instruction(
                     // in `gen`, which knows the image being written.
                     crate::backend::request_url::parse(text, "get")?;
                 }
-                other => {
-                    if let Some(kind) = kind_of(other, typed) {
-                        if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                            return Err(unsupported(&format!(
-                                "an HTTP get with a {} URL (it has to be text)",
-                                kind.name()
-                            )));
-                        }
-                    }
-                }
+                // Any other URL is checked where it is sent: a non-text one
+                // raises the value model's `E079` at run time.
+                _ => {}
             }
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
         }
@@ -1389,41 +1435,31 @@ fn learn_instruction(
                 changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
                 return Ok(changed);
             }
-            // Arithmetic has no meaning for a `null` or an object: the
-            // interpreter's `E040` is written at run time, with the line, and
-            // the emitted code jumps to the handler, so the result kind is
-            // never read.
-            if left == Some(Kind::Null)
-                || right == Some(Kind::Null)
-                || left == Some(Kind::Object)
-                || right == Some(Kind::Object)
-            {
-                changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
-                return Ok(changed);
-            }
             // `+` of two strings is the interpreter's one string arithmetic:
-            // it concatenates. A string next to anything else is the `E040`
-            // the interpreter reports, refused here by name.
+            // it concatenates. An unknown side beside a string takes the
+            // string kind as before; a string beside a settled non-string is
+            // the interpreter's `E040`, written at run time, so the result
+            // kind is never read.
             if *op == '+' && (left == Some(Kind::Str) || right == Some(Kind::Str)) {
-                for kind in [left, right].into_iter().flatten() {
-                    if kind != Kind::Str {
-                        return Err(unsupported(&format!(
-                            "arithmetic on a {} value",
-                            kind.name()
-                        )));
-                    }
+                let both = left == Some(Kind::Str) && right == Some(Kind::Str);
+                let unknown = left.is_none() || right.is_none();
+                if both || unknown {
+                    changed |= learn_operand(lhs, Kind::Str, typed)?;
+                    changed |= learn_operand(rhs, Kind::Str, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
+                } else {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
                 }
-                changed |= learn_operand(lhs, Kind::Str, typed)?;
-                changed |= learn_operand(rhs, Kind::Str, typed)?;
-                changed |= learn_temp(&mut typed.temps, *dest, Kind::Str)?;
                 return Ok(changed);
             }
+            // Arithmetic has no meaning for a settled non-number (a bool, a
+            // collection, `null`, an object or a function): the interpreter's
+            // `E040` is written at run time, with the line, and the emitted
+            // code jumps to the handler, so the result kind is never read.
             if let Some(kind) = left.or(right) {
                 if !kind.is_number() {
-                    return Err(unsupported(&format!(
-                        "arithmetic on a {} value",
-                        kind.name()
-                    )));
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+                    return Ok(changed);
                 }
             }
             if *op == '%' {
@@ -1550,26 +1586,41 @@ fn learn_instruction(
             }
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
         }
-        MirInst::Not { dest, value } => {
-            if let Some(kind) = kind_of(value, typed) {
-                if kind != Kind::Bool {
-                    return Err(unsupported(&format!("negating a {}", kind.name())));
+        MirInst::Not { dest, value, .. } => {
+            // Only a bool can be negated. A settled bool negates as before; a
+            // settled non-bool (or a value whose kind is only known at run
+            // time) compiles and raises the value model's `E043` at run time,
+            // naming the kind. A value with no kind yet takes the bool a
+            // parameter would have here.
+            match kind_of(value, typed) {
+                Some(kind) if kind != Kind::Bool => {
+                    changed |= learn_operand(value, kind, typed)?;
                 }
+                _ => changed |= learn_operand(value, Kind::Bool, typed)?,
             }
-            changed |= learn_operand(value, Kind::Bool, typed)?;
             changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
         }
-        MirInst::Neg { dest, value } => {
-            let held = kind_of(value, typed).or_else(|| typed.temps.get(dest).copied());
-            match held {
+        MirInst::Neg { dest, value, .. } => {
+            // Only a number can be negated. A number negates as before; a
+            // settled non-number raises the value model's `E040` at run time,
+            // naming the kind; a value whose kind is only known at run time is
+            // checked by its tag and answers a dynamic value. A value with no
+            // kind yet takes the int a parameter would have here.
+            match kind_of(value, typed) {
+                Some(Kind::Dynamic) => {
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                }
                 Some(kind) if !kind.is_number() => {
-                    return Err(unsupported(&format!("negating a {} value", kind.name())))
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
                 }
                 Some(kind) => {
                     changed |= learn_operand(value, kind, typed)?;
                     changed |= learn_temp(&mut typed.temps, *dest, kind)?;
                 }
-                None => {}
+                None => {
+                    changed |= learn_operand(value, Kind::Int, typed)?;
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Int)?;
+                }
             }
         }
         MirInst::StoreVar { var, op, value, .. } => {
@@ -1656,11 +1707,17 @@ fn learn_instruction(
             {
                 let meta = program.fn_meta.get(callee).copied().unwrap_or_default();
                 if args.len() != meta.arity {
-                    let what = if meta.constructor {
-                        format!("the constructor `{}`", name)
-                    } else {
-                        format!("a call to `{}`", name)
-                    };
+                    // A class constructor or method called with the wrong
+                    // number of arguments compiles and raises the value model's
+                    // E033 at run time, with the call line and both counts.
+                    // The arguments are not passed, so nothing is learned from
+                    // them; the result's kind is a placeholder, since the call
+                    // never gives one back.
+                    if meta.constructor || name.contains('.') {
+                        changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                        return Ok(changed);
+                    }
+                    let what = format!("a call to `{}`", name);
                     // A function with default parameters names the range a
                     // call may use; the copies that fill a default keep the
                     // call inside it, so a call outside it is a broken one.
@@ -1770,24 +1827,16 @@ fn learn_instruction(
             let shape = items_shape(items, typed).unwrap_or(Shape::Unsettled);
             changed |= learn_collection(*dest, Shape::Seq(Kind::Set, Box::new(shape)), typed)?;
         }
-        MirInst::Dict { dest, pairs } => {
+        MirInst::Dict { dest, pairs, .. } => {
             let mut value_shape: Option<Shape> = None;
             for (key, value) in pairs {
-                // A key is a string: the descriptor stores string keys and the
-                // runtime looks a key up by content. A literal key is
-                // deduplicated here; a run-time key is deduplicated by
-                // `rt_store_dict` as the literal is built.
-                match kind_of(key, typed) {
-                    Some(Kind::Str) => {}
-                    Some(other) => {
-                        return Err(unsupported(&format!(
-                            "a dict with a {} key (only string keys are in the slice)",
-                            other.name()
-                        )))
-                    }
-                    None => {
-                        changed |= learn_operand(key, Kind::Str, typed)?;
-                    }
+                // A key that is settled as text builds the dict. Any other
+                // key kind (a number, a bool, a collection or a run-time
+                // value) compiles and raises the canonical `E185` at run
+                // time with the literal's line; the dict is not built. An
+                // unsettled key still learns text, as before.
+                if kind_of(key, typed).is_none() {
+                    changed |= learn_operand(key, Kind::Str, typed)?;
                 }
                 if let Some(shape) = shape_of(value, typed) {
                     value_shape = Some(match &value_shape {
@@ -1932,16 +1981,9 @@ fn learn_instruction(
                         Operand::Const(Const::Str(url)) => {
                             crate::backend::request_url::parse(url, "get")?;
                         }
-                        other => {
-                            if let Some(kind) = kind_of(other, typed) {
-                                if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                                    return Err(unsupported(&format!(
-                                        "a library call to \"request.get\" with a {} URL (it has to be text)",
-                                        kind.name()
-                                    )));
-                                }
-                            }
-                        }
+                        // Any other URL is checked where it is sent: a
+                        // non-text one raises `E079` at run time.
+                        _ => {}
                     }
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Object)?;
                 }
@@ -1955,16 +1997,9 @@ fn learn_instruction(
                         Operand::Const(Const::Str(url)) => {
                             crate::backend::request_url::parse(url, "post")?;
                         }
-                        other => {
-                            if let Some(kind) = kind_of(other, typed) {
-                                if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                                    return Err(unsupported(&format!(
-                                        "a library call to \"request.post\" with a {} URL (it has to be text)",
-                                        kind.name()
-                                    )));
-                                }
-                            }
-                        }
+                        // Any other URL is checked where it is sent: a
+                        // non-text one raises `E079` at run time.
+                        _ => {}
                     }
                     if let Some(kind) = kind_of(&args[1], typed) {
                         if matches!(kind, Kind::List | Kind::Tuple | Kind::Set | Kind::Dict) {
@@ -1981,19 +2016,17 @@ fn learn_instruction(
                 }
                 // `json.get`: the member's kind, which has to agree with the
                 // default's so the answer has one static kind; a container that
-                // is not a dict answers the default.
+                // is not a dict answers the default. A key that is settled and
+                // not text can never match a text-keyed dict, so the answer is
+                // the default; a run-time key is looked up when its tag is text.
                 "get" if canonical == "json" => {
-                    if let Some(kind) = kind_of(&args[1], typed) {
-                        if kind != Kind::Str {
-                            return Err(unsupported(&format!(
-                                "a library call to \"json.get\" with a {} key (it wants text)",
-                                kind.name()
-                            )));
-                        }
-                    }
                     let default_kind = kind_of(&args[2], typed);
+                    let key_may_match = !matches!(
+                        kind_of(&args[1], typed),
+                        Some(kind) if !matches!(kind, Kind::Str | Kind::Dynamic)
+                    );
                     match kind_of(&args[0], typed) {
-                        Some(Kind::Dict) => {
+                        Some(Kind::Dict) if key_may_match => {
                             let element = elems_of(&args[0], typed).map(|shape| shape.step(None));
                             match element {
                                 // The member kinds differ, so the answer has no
@@ -2064,7 +2097,7 @@ fn learn_instruction(
                         // A value whose tag is only known at run time is
                         // looked up when it is a dict; any other kind answers
                         // the default, so the member's tag is the pair itself.
-                        Some(Kind::Dynamic) => {
+                        Some(Kind::Dynamic) if key_may_match => {
                             changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
                         }
                         Some(_) => {
@@ -2091,14 +2124,8 @@ fn learn_instruction(
                         let tree = crate::stdlib::json::parse(text).map_err(json_parse_error)?;
                         changed |= learn_collection(*dest, json_shape(&tree), typed)?;
                     } else {
-                        if let Some(kind) = kind_of(&args[0], typed) {
-                            if kind != Kind::Str {
-                                return Err(unsupported(&format!(
-                                    "a library call to \"json.parse\" of a {} (it wants text)",
-                                    kind.name()
-                                )));
-                            }
-                        }
+                        // A non-text argument raises the value model's `E129`
+                        // at run time, with the call line and the function name.
                         changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
                     }
                 }
@@ -2112,25 +2139,9 @@ fn learn_instruction(
                         learn_collection(*dest, Shape::list(Shape::Scalar(Kind::Str)), typed)?;
                 }
                 "write" | "append" => {
-                    if let Some(kind) = kind_of(&args[0], typed) {
-                        if kind != Kind::Str {
-                            return Err(unsupported(&format!(
-                                "a file call whose path is a {} (it wants text)",
-                                kind.name()
-                            )));
-                        }
-                    }
-                    if let Some(kind) = kind_of(&args[1], typed) {
-                        match kind {
-                            Kind::Str | Kind::Int | Kind::Float | Kind::Bool => {}
-                            other => {
-                                return Err(unsupported(&format!(
-                                    "a file write of a {} (only text, numbers and true/false are in the slice)",
-                                    other.name()
-                                )))
-                            }
-                        }
-                    }
+                    // The path is checked at run time: a non-text path raises
+                    // the value model's `E144`. Any value can be written: the
+                    // runtime spells it with the display rules.
                 }
                 "exists" => {
                     changed |= learn_temp(&mut typed.temps, *dest, Kind::Bool)?;
@@ -2146,15 +2157,8 @@ fn learn_instruction(
                 // refused where it is read.
                 "route_get" | "route_post" | "route_put" | "route_delete" | "route_patch"
                 | "route" => {
-                    let path = if name == "route" { &args[1] } else { &args[0] };
-                    if let Some(kind) = kind_of(path, typed) {
-                        if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                            return Err(unsupported(&format!(
-                                "a route whose path is a {} (it has to be text)",
-                                kind.name()
-                            )));
-                        }
-                    }
+                    // The path is checked at run time: a non-text path raises
+                    // the value model's `E130`.
                 }
                 // `serve` listens on a port until the process ends; its one
                 // argument is a port number.
@@ -2447,7 +2451,7 @@ fn learn_instruction(
                     changed |= learn_indexed(*dest, base, index, typed)?;
                 }
                 Some(Kind::Dict) => {
-                    changed |= learn_operand(index, Kind::Str, typed)?;
+                    changed |= learn_index_operand(index, typed)?;
                     changed |= learn_indexed(*dest, base, index, typed)?;
                 }
                 // A text indexes by cluster: `s[i]` is the i-th character, so
@@ -2602,8 +2606,15 @@ fn learn_instruction(
                     changed |= learn_stored(base, value, const_position(index), typed)?;
                 }
                 Some(Kind::Dict) => {
-                    changed |= learn_operand(index, Kind::Str, typed)?;
-                    changed |= learn_stored(base, value, const_position(index), typed)?;
+                    changed |= learn_index_operand(index, typed)?;
+                    let key_may_be_text = !matches!(
+                        kind_of(index, typed),
+                        Some(kind) if kind != Kind::Str && kind != Kind::Dynamic
+                    );
+                    if key_may_be_text {
+                        changed |=
+                            learn_stored(base, value, const_position(index), typed)?;
+                    }
                 }
                 // Text is immutable in the language itself: the value model's
                 // `set_index` answers `E139`. The store is in the slice, and
@@ -2695,7 +2706,19 @@ fn learn_instruction(
                 return Ok(changed);
             };
             let shape = fn_shape(program, &set)?;
+            if args.len() < shape.required || args.len() > shape.arity {
+                // A count outside the function's range raises the value
+                // model's `E033` at run time. The body never runs, but the
+                // result still needs a kind so the rest of the analysis works.
+                if let Some(kind) = shape.result {
+                    changed |= learn_temp(&mut typed.temps, *dest, kind)?;
+                }
+                return Ok(changed);
+            }
             if args.len() != shape.arity {
+                // A count inside the default range that lower could not fill
+                // (a function value reached through a parameter): still a
+                // shape this build cannot pass.
                 return Err(unsupported(&format!(
                     "a call through a value with {} argument(s) where the function takes {}",
                     args.len(),
@@ -3367,7 +3390,10 @@ fn learn_builtin(
                 ));
             }
             if !matches!(args[0], Operand::Var(_)) {
-                return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
+                // The first argument is not a variable: the call compiles and
+                // raises the value model's `E110` with the call's line at run
+                // time; the result (the new length) still gets a kind.
+                return learn_temp(&mut typed.temps, dest, Kind::Int);
             }
             match kind_of(&args[0], typed) {
                 Some(Kind::List) => {
@@ -3406,7 +3432,13 @@ fn learn_builtin(
                 return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
             };
             if !matches!(base, Operand::Var(_)) {
-                return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
+                // The first argument is not a variable: the call compiles and
+                // raises the value model's `E110` with the call's line at run
+                // time; the dropped element's kind is the dynamic pair.
+                if args.len() != 1 {
+                    return Err(builtin_error(name, LIST_ONLY_NEEDED));
+                }
+                return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
@@ -3453,7 +3485,16 @@ fn learn_builtin(
                 return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
             };
             if !matches!(base, Operand::Var(_)) {
-                return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
+                // The first argument is not a variable: the call compiles and
+                // raises the value model's `E110` with the call's line at run
+                // time; the result (the new length) still gets a kind.
+                if args.len() != 3 {
+                    return Err(builtin_error(
+                        name,
+                        &insert_args_needed_detail(args.len() - 1),
+                    ));
+                }
+                return learn_temp(&mut typed.temps, dest, Kind::Int);
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
@@ -3495,7 +3536,16 @@ fn learn_builtin(
                 return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
             };
             if !matches!(base, Operand::Var(_)) {
-                return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
+                // The first argument is not a variable: the call compiles and
+                // raises the value model's `E110` with the call's line at run
+                // time; the removed element's kind is the dynamic pair.
+                if args.len() != 2 {
+                    return Err(builtin_error(
+                        name,
+                        &remove_index_needed_detail(args.len() - 1),
+                    ));
+                }
+                return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
@@ -3537,15 +3587,21 @@ fn learn_builtin(
             Ok(changed)
         }
         // `sort` answers an ascending copy and reverses the binding to it. The
-        // runtime compares ints, floats and strings; any other element kind
-        // needs the interpreter's comparison rules for collections (its
-        // `E042`), so it is refused rather than ordered differently.
+        // runtime has a fast path for ints, floats and strings; every other
+        // element shape is sorted by the tag-aware runtime sort, which raises
+        // `E110` with the call's line for a pair with no order.
         Builtin::Sort => {
             let Some(base) = args.first() else {
                 return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
             };
             if !matches!(base, Operand::Var(_)) {
-                return Err(builtin_error(name, PUSH_NEEDS_LIST_VARIABLE));
+                // The first argument is not a variable: the call compiles and
+                // raises the value model's `E110` with the call's line at run
+                // time; the sorted list's kind is the dynamic pair.
+                if args.len() != 1 {
+                    return Err(builtin_error(name, LIST_ONLY_NEEDED));
+                }
+                return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
             }
             match kind_of(base, typed) {
                 Some(Kind::List) => {}
@@ -3567,25 +3623,12 @@ fn learn_builtin(
             if args.len() != 1 {
                 return Err(builtin_error(name, LIST_ONLY_NEEDED));
             }
-            let Some(element) = elems_of(base, typed).map(|shape| shape.element()) else {
-                return Err(unsupported("sort of a list whose element kind is unknown"));
-            };
-            // A heterogeneous list is sorted by the run time, tag by tag.
-            if element.is_mixed() {
-                return learn_collection(dest, Shape::list(element), typed);
-            }
-            if element.is_unknown() {
-                return Err(unsupported("sort of a list whose element kind is unknown"));
-            }
-            match element.kind() {
-                Kind::Int | Kind::Float | Kind::Str => {
-                    learn_collection(dest, Shape::list(element), typed)
-                }
-                // A heterogeneous list is sorted by the run time, tag by tag;
-                // two kinds with no order raise `E110` there.
-                Kind::Dynamic => learn_collection(dest, Shape::list(element), typed),
-                other => Err(unsupported(&format!("sort of a list of {}", other.name()))),
-            }
+            // An empty list has no settled element shape: the runtime sort
+            // copies it and finds no pair to compare, as the interpreter does.
+            let element = elems_of(base, typed)
+                .map(|shape| shape.element())
+                .unwrap_or(Shape::Unsettled);
+            learn_collection(dest, Shape::list(element), typed)
         }
         // `reverse` answers a list or tuple with its elements in the opposite
         // order. The interpreter reverses a list *variable* in place and any
@@ -4201,12 +4244,22 @@ fn learn_stored(
     position: Option<i64>,
     typed: &mut Typed,
 ) -> Result<bool, String> {
-    if kind_of(value, typed) == Some(Kind::Dynamic) {
-        return Err(unsupported(
-            "a store of an element whose kind varies (the collection holds more than one kind)",
-        ));
-    }
+    let dynamic_value = kind_of(value, typed) == Some(Kind::Dynamic);
     let Some(target) = elems_of(base, typed) else {
+        if dynamic_value {
+            if let Some(kind) = kind_of(base, typed) {
+                let shape = match kind {
+                    Kind::Dict => Shape::Dict(Box::new(Shape::Mixed)),
+                    Kind::Tuple => Shape::Tuple(vec![Shape::Mixed]),
+                    other => Shape::Seq(other, Box::new(Shape::Mixed)),
+                };
+                learn_element(base, shape, typed);
+                return Ok(true);
+            }
+            return Err(unsupported(
+                "a store of an element whose kind varies (the collection holds more than one kind)",
+            ));
+        }
         if let (Some(value_shape), Some(kind)) = (shape_of(value, typed), kind_of(base, typed)) {
             let shape = match kind {
                 Kind::Dict => Shape::Dict(Box::new(value_shape)),
@@ -4224,6 +4277,12 @@ fn learn_stored(
     // refused as `Dynamic`.
     if element.is_mixed() {
         return Ok(false);
+    }
+    // A value whose kind is only known at run time carries its own tag, so the
+    // stored element becomes mixed and a later read keeps that tag.
+    if dynamic_value {
+        set_element(base, target.stored(position, Shape::Mixed), typed);
+        return Ok(true);
     }
     if let Some(value_shape) = shape_of(value, typed) {
         if element.is_unknown() || widen_shape(&element, &value_shape) != element {
@@ -4533,6 +4592,7 @@ fn fn_shape(
             .ok_or_else(|| format!("internal: fn#{} is not a function", index))?;
         let candidate = FnShape {
             arity: meta.arity,
+            required: meta.required,
             captures: meta.captures,
             result: typed.functions[*index].result,
         };
@@ -4544,6 +4604,11 @@ fn fn_shape(
                         "one call site reaching functions with {} and {} parameters",
                         existing.arity, candidate.arity
                     )));
+                }
+                if existing.required != candidate.required {
+                    return Err(unsupported(
+                        "one call site reaching functions with different default counts",
+                    ));
                 }
                 if existing.captures != candidate.captures {
                     return Err(unsupported(
@@ -5086,6 +5151,8 @@ mod tests {
                     Operand::Const(Const::Str("a".to_string())),
                     Operand::Const(Const::Int(1)),
                 )],
+                line: 1,
+                target: 0,
             });
             let items = builder.temp();
             items_id = Some(items);
@@ -5143,12 +5210,15 @@ mod tests {
         );
     }
 
-    /// Mixing a string with a number has no arithmetic in the language; the
-    /// slice refuses it instead of joining their printed forms.
+    /// Mixing a string with a number has no arithmetic in the language; it
+    /// compiles and raises the value model's `E040` at run time. The result
+    /// temporary gets a placeholder kind that is never read.
     #[test]
-    fn joining_a_string_with_a_number_is_refused() {
+    fn joining_a_string_with_a_number_compiles_for_a_runtime_e040() {
+        let mut dest_id = None;
         let function = function(|builder| {
             let dest = builder.temp();
+            dest_id = Some(dest);
             builder.emit(MirInst::Binary {
                 dest,
                 op: '+',
@@ -5160,9 +5230,14 @@ mod tests {
             builder.emit(MirInst::Print(Operand::Temp(dest)));
             builder.terminate(Terminator::Exit);
         });
-        let error = analyze(&program_of(vec![function])).expect_err("a string and a number");
-        assert!(error.contains("E177"), "{error}");
-        assert!(error.contains("arithmetic on a"), "{error}");
+        let typed = analyze(&program_of(vec![function])).expect("wrong-kind `+` compiles");
+        assert_eq!(
+            typed.functions[0]
+                .temps
+                .get(&dest_id.expect("the join"))
+                .copied(),
+            Some(Kind::Int)
+        );
     }
 
     /// The interpreter's auto-range binds an `int` counter whatever the

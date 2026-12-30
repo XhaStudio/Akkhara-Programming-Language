@@ -1,0 +1,37 @@
+# not_nonbool_error.akk -- `!` of a non-bool compiles and raises the value
+# model's E043 at run time with the operator's line and the kind name,
+# catchable by a clause for E043. A value whose kind is only known at run
+# time is checked by its tag the same way.
+print(!True);
+print(!False);
+စမ်းရန်
+    print(!1);
+E043 ကို ဖမ်းပါ။
+    print("int");
+ပြီး။
+စမ်းရန်
+    print(!1.5);
+E043 ကို ဖမ်းပါ။
+    print("float");
+ပြီး။
+စမ်းရန်
+    print(!"a");
+E043 ကို ဖမ်းပါ။
+    print("str");
+ပြီး။
+စမ်းရန်
+    print(![1]);
+E043 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    print(!null);
+E043 ကို ဖမ်းပါ။
+    print("null");
+ပြီး။
+စမ်းရန်
+    xs = [1, True];
+    print(!xs[0]);
+E043 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။

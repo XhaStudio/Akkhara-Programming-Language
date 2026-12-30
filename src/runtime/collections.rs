@@ -64,7 +64,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     let destructure_suffix = data.intern(" ခု ရှိပါသည်။");
 
     emit_index(code);
-    emit_index_dict(code);
+    emit_index_dict(code, data);
     emit_items_dict(code);
     emit_values_dict(code);
     emit_entries_dict(code);
@@ -224,18 +224,35 @@ fn emit_index(code: &mut Code) {
     code.ret();
 }
 
-/// `rt_index_dict_ref`: `rax` is the dict descriptor, `rdx` the key string and
-/// `r8` the source line; the address of the matching value's `{ tag, word }`
-/// pair comes back in `rax`. A missing key is the interpreter's `E053`, line
-/// included.
-fn emit_index_dict(code: &mut Code) {
+/// `rt_index_dict_ref`: `rax` is the dict descriptor, `rdx` the key word, `rsi`
+/// the key tag and `r8` the source line; the address of the matching value's
+/// `{ tag, word }` pair comes back in `rax`. Only text keys can match a native
+/// dict, so another tag raises the interpreter's `E053` with the key's `repr`
+/// as a pending error; a missing text key raises the same catchable error with
+/// the quoted key. Both include the line.
+fn emit_index_dict(code: &mut Code, data: &mut Data) {
+    let missing_prefix = data.intern("E053 လိုင်း ");
+    let missing_mid = data.intern(" တွင် သော့ ");
+    let missing_suffix = data.intern(" ကို ရှာမတွေ့ပါ။");
+    let missing_identity = data.intern("E053");
+    let e185_prefix = data.intern("E185 လိုင်း ");
+    let e185_mid = data.intern(" တွင် အဘိဓာန်၏ သော့သည် စာသား ဖြစ်ရပါမည်၊ ");
+    let e185_suffix = data.intern(" ပေးထားပါသည်။");
+    let e185_identity = data.intern("E185");
+
     code.label("rt_index_dict_ref");
     code.push(RBP);
     code.mov_rbp_rsp();
-    code.sub_rsp(32);
+    code.sub_rsp(48);
     code.store(-8, RAX);
     code.store(-16, RDX);
+    code.store(-40, RSI);
     code.store(-24, R8);
+    // Every key a native dict holds is text; another tag is the canonical
+    // E053 with the key's repr, raised as a pending error so a clause catches
+    // it. A dynamic key whose tag is text still walks the normal lookup.
+    code.cmp_imm32(RSI, TAG_STR as i32);
+    code.jcc(CC_NE, "dict_index_missing");
     code.mov_imm32_zero(RCX, 0);
     code.store(-32, RCX);
     code.label("dict_index_loop");
@@ -268,17 +285,116 @@ fn emit_index_dict(code: &mut Code) {
     code.leave();
     code.ret();
     code.label("dict_index_missing");
-    code.load(RAX, -16);
-    code.load(RDI, -24);
-    code.call("rt_panic_key");
-    code.ud2();
+    code.load(RDI, -40);
+    code.load(RSI, -16);
+    code.load(RDX, -24);
+    code.call("rt_missing_key");
+    code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
 
     // The ordinary dict read: the matching value word.
     code.label("rt_index_dict");
     code.push(RBP);
     code.mov_rbp_rsp();
     code.call("rt_index_dict_ref");
+    code.test_rr(RAX, RAX);
+    code.jcc(CC_E, "dict_index_word_missing");
     code.load_ptr_disp32(RAX, RAX, 8);
+    code.label("dict_index_word_missing");
+    code.leave();
+    code.ret();
+
+    // `rt_missing_key`: `rdi` the key's tag, `rsi` its word and `rdx` the
+    // source line; builds the interpreter's `E053` with the key's `repr` and
+    // raises it as a pending error. The answer is 0.
+    code.label("rt_missing_key");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(96);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_init");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_data_address(RSI, missing_prefix);
+    code.call("rt_sb_append");
+    code.load(RAX, -24);
+    code.call("rt_str_int");
+    code.mov_rr(RSI, RAX);
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_append");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_data_address(RSI, missing_mid);
+    code.call("rt_sb_append");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_imm32(RSI, 1);
+    code.load(R11, -8);
+    code.load(RAX, -16);
+    code.call("rt_join_repr");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_data_address(RSI, missing_suffix);
+    code.call("rt_sb_append");
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_finish");
+    code.mov_data_address(RCX, missing_identity);
+    code.call("rt_raise_panic");
+    code.mov_imm32_zero(RAX, 0);
+    code.leave();
+    code.ret();
+
+    // `rt_store_dict_key`: `rax` the dict, `rcx` the key word, `rsi` the key
+    // tag, `rdx` the value word, `rdi` the value tag and `r8` the source line.
+    // A text key stores normally; another tag raises the canonical `E185` as a
+    // pending error and answers the original dict unchanged.
+    code.label("rt_store_dict_key");
+    code.push(RBP);
+    code.mov_rbp_rsp();
+    code.sub_rsp(96);
+    code.store(-8, RAX);
+    code.store(-16, RCX);
+    code.store(-24, RSI);
+    code.store(-32, RDX);
+    code.store(-40, RDI);
+    code.store(-48, R8);
+    code.cmp_imm32(RSI, TAG_STR as i32);
+    code.jcc(CC_NE, "store_dict_key_bad");
+    code.load(RAX, -8);
+    code.load(RCX, -16);
+    code.load(RDX, -32);
+    code.load(RDI, -40);
+    code.load(R8, -48);
+    code.call("rt_store_dict");
+    code.leave();
+    code.ret();
+    code.label("store_dict_key_bad");
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_init");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_data_address(RSI, e185_prefix);
+    code.call("rt_sb_append");
+    code.load(RAX, -48);
+    code.call("rt_str_int");
+    code.mov_rr(RSI, RAX);
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_append");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_data_address(RSI, e185_mid);
+    code.call("rt_sb_append");
+    code.load(RDI, -24);
+    code.call("rt_dyn_kind_name");
+    code.mov_rr(RSI, RAX);
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_append");
+    code.lea_disp8(RDI, RBP, -72);
+    code.mov_data_address(RSI, e185_suffix);
+    code.call("rt_sb_append");
+    code.lea_disp8(RDI, RBP, -72);
+    code.call("rt_sb_finish");
+    code.mov_data_address(RCX, e185_identity);
+    code.call("rt_raise_panic");
+    code.load(RAX, -8);
     code.leave();
     code.ret();
 }

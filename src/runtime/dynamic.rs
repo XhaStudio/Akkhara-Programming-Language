@@ -8,10 +8,11 @@
 //! answer from the values themselves.
 //!
 //! When the two tags cannot be used together the routine raises the value
-//! model's own sentence -- `E040` for arithmetic, `E042` for ordering and the
-//! no-line `E110` for `sum`/`sort` -- as a pending error through
-//! `rt_raise_panic`, so a catch clause takes it like any other panic. The
-//! sentence is built at run time because the kind names are only known then.
+//! model's own sentence -- `E040` for arithmetic, `E042` for ordering, the
+//! no-line `E110` for `sum`, and the `E110` with the call's line for `sort` --
+//! as a pending error through `rt_raise_panic`, so a catch clause takes it
+//! like any other panic. The sentence is built at run time because the kind
+//! names are only known then.
 
 use super::value::{
     TAG_BOOL, TAG_DICT, TAG_FLOAT, TAG_FUNCTION, TAG_INT, TAG_LIST, TAG_NULL, TAG_OBJECT,
@@ -54,6 +55,7 @@ struct Text {
     sum_prefix: u32,
     sum_suffix: u32,
     sort_prefix: u32,
+    sort_head: u32,
     sort_and: u32,
     e040: u32,
     e042: u32,
@@ -120,7 +122,8 @@ impl Text {
             zero_suffix_rem: data.intern(" တွင် သုညဖြင့် ကြွင်းကိန်းရှာ၍မရပါ။"),
             sum_prefix: data.intern("E110 sum() ကိန်းများ လိုအပ်ပါသည်၊ "),
             sum_suffix: data.intern(" ရပါသည်"),
-            sort_prefix: data.intern("E110 sort() can only compare numbers or strings, got "),
+            sort_prefix: data.intern("E110 လိုင်း "),
+            sort_head: data.intern("sort() can only compare numbers or strings, got "),
             sort_and: data.intern(" and "),
             e040: data.intern("E040"),
             e042: data.intern("E042"),
@@ -155,6 +158,7 @@ pub(crate) fn emit(code: &mut Code, data: &mut Data) {
     emit_pair_make(code);
     emit_kind_name(code, &text);
     emit_condition_err(code, &text);
+    emit_neg(code, &text);
     emit_zero(code, &text);
     emit_e040(code, &text);
     emit_e042(code, &text);
@@ -282,6 +286,54 @@ fn emit_condition_err(code: &mut Code, text: &Text) {
     code.lea_disp8(RDI, RBP, BUILDER);
     code.call("rt_sb_finish");
     raise(code, text.e043);
+}
+
+/// `rt_dyn_neg`: `rdi` the tag of the value to negate, `rsi` its word and
+/// `rdx` the operator's line; `rax` is a fresh `{ tag, word }` pair, an int
+/// negated or a float with its sign bit flipped. Any other tag raises the
+/// value model's `E040` with the line and the kind name, so a clause for
+/// `E040` catches it.
+fn emit_neg(code: &mut Code, text: &Text) {
+    code.label("rt_dyn_neg");
+    begin(code, 96);
+    code.store(-8, RDI);
+    code.store(-16, RSI);
+    code.store(-24, RDX);
+    code.load(RCX, -8);
+    code.cmp_imm32(RCX, TAG_INT as i32);
+    code.jcc(CC_E, "dn_int");
+    code.cmp_imm32(RCX, TAG_FLOAT as i32);
+    code.jcc(CC_E, "dn_float");
+    code.jmp("dn_type_error");
+    code.label("dn_int");
+    code.load(RAX, -16);
+    code.neg(RAX);
+    code.mov_imm32(RDI, TAG_INT as i32);
+    code.call("rt_pair_make");
+    code.leave();
+    code.ret();
+    code.label("dn_float");
+    code.load(RAX, -16);
+    code.mov_imm64(RCX, 0x8000_0000_0000_0000);
+    code.xor_rr(RAX, RCX);
+    code.mov_imm32(RDI, TAG_FLOAT as i32);
+    code.call("rt_pair_make");
+    code.leave();
+    code.ret();
+    code.label("dn_type_error");
+    init_builder(code);
+    append(code, text.e040_prefix);
+    append_line(code, -24);
+    append(code, text.line_mid);
+    code.load(RDI, -8);
+    code.call("rt_dyn_kind_name");
+    append_text(code);
+    append(code, text.ku_mid);
+    append(code, text.op_names[1]);
+    append(code, text.e040_suffix);
+    code.lea_disp8(RDI, RBP, BUILDER);
+    code.call("rt_sb_finish");
+    raise(code, text.e040);
 }
 
 /// `rt_dyn_zero`: `rdi` picks the code (0 `E036`, 1 `E037`, 2 `E038`,
@@ -472,15 +524,19 @@ fn emit_decl_err(code: &mut Code, text: &Text) {
     raise(code, text.e103);
 }
 
-/// `rt_dyn_e110_sort`: `rdi`/`rsi` the two tags `sort` cannot compare; `rax`
-/// is the value model's `sort()` sentence, without a line.
+/// `rt_dyn_e110_sort`: `rdi`/`rsi` the two tags `sort` cannot compare and
+/// `rdx` the call's line; `rax` is the value model's `sort()` sentence.
 fn emit_e110_sort(code: &mut Code, text: &Text) {
     code.label("rt_dyn_e110_sort");
     begin(code, 96);
     code.store(-8, RDI);
     code.store(-16, RSI);
+    code.store(-24, RDX);
     init_builder(code);
     append(code, text.sort_prefix);
+    append_line(code, -24);
+    append(code, text.line_mid);
+    append(code, text.sort_head);
     code.load(RDI, -8);
     code.call("rt_dyn_kind_name");
     append_text(code);
@@ -934,16 +990,17 @@ fn emit_sum(code: &mut Code, text: &Text) {
     code.ret();
 }
 
-/// `rt_dyn_sort`: `rax` a list descriptor; the answer in `rax` is a fresh,
-/// stably sorted copy. Elements are moved as whole `{ tag, word }` pairs, and
-/// the comparison is the tag-aware one; a pair of kinds with no order raises
-/// `E110` through `rt_dyn_sort_cmp`.
+/// `rt_dyn_sort`: `rax` a list descriptor and `rdi` the call's line; the
+/// answer in `rax` is a fresh, stably sorted copy. Elements are moved as whole
+/// `{ tag, word }` pairs, and the comparison is the tag-aware one; a pair of
+/// kinds with no order raises `E110` through `rt_dyn_sort_cmp`.
 fn emit_sort(code: &mut Code) {
     code.label("rt_dyn_sort");
     code.push(RBP);
     code.mov_rbp_rsp();
     code.sub_rsp(96);
     code.store(-8, RAX);
+    code.store(-72, RDI);
     code.load_ptr_disp32(RCX, RAX, 8);
     code.store(-16, RCX);
     code.mov_rr(RDI, RCX);
@@ -1007,6 +1064,7 @@ fn emit_sort(code: &mut Code) {
     code.load_ptr_disp32(RSI, R9, 8);
     code.load_ptr(RDX, R8);
     code.load_ptr_disp32(RCX, R8, 8);
+    code.load(R8, -72);
     code.call("rt_dyn_sort_cmp");
     code.cmp_imm8(RAX, 0);
     code.jcc(CC_LE, "dyn_sort_next");
@@ -1036,10 +1094,10 @@ fn emit_sort(code: &mut Code) {
 }
 
 /// `rt_dyn_sort_cmp`: `rdi`/`rsi` the left tag and word, `rdx`/`rcx` the right
-/// ones; `rax` is -1, 0 or 1. Numbers compare as doubles (a NaN pair is
-/// equal, as the value model's ordering says), two texts compare by bytes, and
-/// any other pair raises `E110` and answers 0 so the caller's pending-error
-/// check reports it.
+/// ones and `r8` the call's line; `rax` is -1, 0 or 1. Numbers compare as
+/// doubles (a NaN pair is equal, as the value model's ordering says), two
+/// texts compare by bytes, and any other pair raises `E110` with the line and
+/// answers 0 so the caller's pending-error check reports it.
 fn emit_sort_cmp(code: &mut Code, text: &Text) {
     code.label("rt_dyn_sort_cmp");
     code.push(RBP);
@@ -1049,6 +1107,7 @@ fn emit_sort_cmp(code: &mut Code, text: &Text) {
     code.store(-16, RSI);
     code.store(-24, RDX);
     code.store(-32, RCX);
+    code.store(-40, R8);
     for (slot, ok) in [(-8, "dsc_left_number"), (-24, "dsc_right_number")] {
         code.load(RDX, slot);
         code.cmp_imm32(RDX, TAG_INT as i32);
@@ -1104,6 +1163,7 @@ fn emit_sort_cmp(code: &mut Code, text: &Text) {
     code.label("dsc_type_error");
     code.load(RDI, -8);
     code.load(RSI, -24);
+    code.load(RDX, -40);
     code.call("rt_dyn_e110_sort");
     code.mov_data_address(RCX, text.e110);
     code.call("rt_raise_panic");

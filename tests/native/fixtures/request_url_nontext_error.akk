@@ -1,0 +1,21 @@
+# request_url_nontext_error.akk -- request.get and request.post with a URL
+# that is not text compile and raise the value model's E079 at run time;
+# a clause for E079 catches it. A value whose kind is only known at run time
+# is checked by its tag.
+use request;
+xs = [7, "x"];
+စမ်းရန်
+    request.get(1);
+E079 ကို ဖမ်းပါ။
+    print("int");
+ပြီး။
+စမ်းရန်
+    request.post([1], "body");
+E079 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    request.get(xs[0]);
+E079 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။

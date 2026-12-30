@@ -720,6 +720,16 @@ fn file_path_arg_err(fn_name: &str, got: &str, line: usize) -> String {
     )
 }
 
+/// `E185`: a dict literal whose key is not text. The native runtime's dict
+/// keys are text; a non-text key raises this sentence at run time with the
+/// literal's line and the key's kind name.
+pub(crate) fn dict_key_not_text_err(line: usize, got: &str) -> String {
+    format!(
+        "E185 လိုင်း {} တွင် အဘိဓာန်၏ သော့သည် စာသား ဖြစ်ရပါမည်၊ {} ပေးထားပါသည်။",
+        line, got
+    )
+}
+
 /// A parsed JSON tree as a language value: object -> dict (string keys),
 /// array -> list, `null` -> `Value::Null`, numbers to int or float as the text
 /// spelled them.

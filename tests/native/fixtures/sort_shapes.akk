@@ -1,0 +1,32 @@
+# sort_shapes.akk -- `sort` on lists with any element shape. An empty list
+# and a one-element list sort without error; a bool list and a list of lists
+# raise the value model's E110 with the call's line, and a clause for E110
+# catches them. The int and mixed sorts keep their earlier answers.
+empty = [];
+sort(empty);
+print(empty);
+one = [True];
+sort(one);
+print(one);
+bools = [True, False];
+စမ်းရန်
+    sort(bools);
+E110 ကို ဖမ်းပါ။
+    print("bool caught");
+ပြီး။
+lists = [[2], [1]];
+စမ်းရန်
+    sort(lists);
+E110 ကို ဖမ်းပါ။
+    print("list caught");
+ပြီး။
+ints = [3, 1, 2];
+sort(ints);
+print(ints);
+mixed = [3, "b", 2];
+စမ်းရန်
+    sort(mixed);
+E110 ကို ဖမ်းပါ။
+    print("mixed caught");
+ပြီး။
+print("done");

@@ -83,6 +83,9 @@ fn reachable(function: &MirFn) -> HashSet<usize> {
                 | MirInst::EngDeclCheck { target, .. }
                 | MirInst::Binary { target, .. }
                 | MirInst::Compare { target, .. }
+                | MirInst::Not { target, .. }
+                | MirInst::Neg { target, .. }
+                | MirInst::Dict { target, .. }
                 | MirInst::StoreVar { target, .. } => pending.push(*target as usize),
                 _ => {}
             }
@@ -130,6 +133,9 @@ fn prune(function: &mut MirFn, reachable: &HashSet<usize>) {
                 | MirInst::EngDeclCheck { target, .. }
                 | MirInst::Binary { target, .. }
                 | MirInst::Compare { target, .. }
+                | MirInst::Not { target, .. }
+                | MirInst::Neg { target, .. }
+                | MirInst::Dict { target, .. }
                 | MirInst::StoreVar { target, .. } => {
                     *target = numbers.get(target).copied().unwrap_or(*target);
                 }
@@ -163,14 +169,14 @@ fn remap(term: Terminator, numbers: &HashMap<BlockId, BlockId>) -> Terminator {
 }
 
 /// The instructions whose removal is always safe when their result is unused:
-/// they cannot fail and have no side effect.
+/// they cannot fail and have no side effect. A dict literal can raise `E185`
+/// for a non-text key, so it stays.
 fn removable(instruction: &MirInst) -> Option<Temp> {
     match instruction {
         MirInst::Move { dest, .. }
         | MirInst::List { dest, .. }
         | MirInst::Tuple { dest, .. }
         | MirInst::Set { dest, .. }
-        | MirInst::Dict { dest, .. }
         | MirInst::IsType { dest, .. }
         | MirInst::IsNumber { dest, .. } => Some(*dest),
         _ => None,

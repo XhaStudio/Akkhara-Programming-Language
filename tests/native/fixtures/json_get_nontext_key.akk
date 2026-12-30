@@ -1,0 +1,18 @@
+# json_get_nontext_key.akk -- json.get with a key that is not text answers the
+# default: a settled non-text key can never match a text-keyed dict, and a
+# run-time key is looked up only when its tag is text. A text key still reads
+# the member, and a run-time dict still answers a text run-time key.
+use json;
+d = {"a" သည် 1 ဖြစ်၏။ "b" သည် 2 ဖြစ်၏။};
+print(json.get(d, "a", 9));
+print(json.get(d, 1, 9));
+print(json.get(d, true, 9));
+print(json.get(d, [1], 9));
+xs = [7, "a"];
+print(json.get(d, xs[0], 9));
+print(json.get(d, xs[1], 9));
+mix = [1, {"a" သည် 5 ဖြစ်၏။}];
+kd = mix[1];
+print(json.get(kd, 1, 9));
+print(json.get(kd, xs[1], 9));
+print(json.get([1], 1, 9));

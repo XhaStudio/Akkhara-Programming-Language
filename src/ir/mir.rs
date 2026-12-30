@@ -152,10 +152,22 @@ pub(crate) enum MirInst {
     Not {
         dest: Temp,
         value: Operand,
+        /// The source line of the operator, so a non-bool operand raises
+        /// the value model's `E043` with the same line.
+        line: usize,
+        /// Where to go when that raise leaves (the innermost handler, or
+        /// the function's escape block).
+        target: BlockId,
     },
     Neg {
         dest: Temp,
         value: Operand,
+        /// The source line of the operator, so a non-number operand raises
+        /// the value model's `E040` with the same line.
+        line: usize,
+        /// Where to go when that raise leaves (the innermost handler, or
+        /// the function's escape block).
+        target: BlockId,
     },
     /// `dest = value` -- only where a value has to move into a temporary
     /// chosen before the instructions that produce it (a `?:` arm, a
@@ -242,6 +254,12 @@ pub(crate) enum MirInst {
     Dict {
         dest: Temp,
         pairs: Vec<(Operand, Operand)>,
+        /// The literal's source line, so a key that is not text raises the
+        /// canonical `E185` with the literal's line.
+        line: usize,
+        /// Where to go when that raise leaves (the innermost handler, or
+        /// the function's escape block).
+        target: BlockId,
     },
     /// `dest = value is <type>`
     IsType {

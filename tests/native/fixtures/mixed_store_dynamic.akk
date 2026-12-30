@@ -1,0 +1,23 @@
+# mixed_store_dynamic.akk -- a store of a value whose kind is only known at run
+# time into a collection now compiles. The stored element keeps the value's own
+# tag: a mixed list and an empty list take it directly, and a settled int list
+# or dict widens to a mixed element shape so later reads stay tagged.
+ks = [7, "z"];
+n = ks[0];
+v = ks[1];
+xs = [1, "a"];
+xs[0] = v;
+print(xs);
+xs[1] = n;
+print(xs);
+ys = [1, 2];
+ys[1] = n;
+print(ys);
+zs = [];
+zs[0] = v;
+print(zs);
+d = {"a" သည် 1 ဖြစ်၏။};
+d["b"] = n;
+print(d);
+print(d["b"]);
+print("done");

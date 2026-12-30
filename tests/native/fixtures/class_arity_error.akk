@@ -1,0 +1,34 @@
+# class_arity_error.akk -- a class constructor or method called with the
+# wrong argument count compiles and raises the value model's E033 at run
+# time with the call line, the routine name and both counts; a clause for
+# E033 catches it. A valid call still works.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် twice(self) သည်
+        return self ၏ x * 2;
+    ပြီး။
+    အလုပ် plus(self, n = 10) သည်
+        return self ၏ x + n;
+    ပြီး။
+ပြီး။
+p = Point(3);
+print(p.twice());
+print(p.plus());
+print(p.plus(2));
+စမ်းရန်
+    print(p.twice(1));
+E033 ကို ဖမ်းပါ။
+    print("method caught");
+ပြီး။
+စမ်းရန်
+    print(Point.twice(p, 1));
+E033 ကို ဖမ်းပါ။
+    print("class method caught");
+ပြီး။
+စမ်းရန်
+    q = Point(1, 2);
+E033 ကို ဖမ်းပါ။
+    print("ctor caught");
+ပြီး။

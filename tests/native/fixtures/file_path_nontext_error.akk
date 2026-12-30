@@ -1,0 +1,24 @@
+# file_path_nontext_error.akk -- file.write and file.append with a path that
+# is not text compile and raise the value model's E144 at run time with the
+# call line, the function name and the path's display text; a clause for
+# E144 catches it. A text path still writes.
+use file;
+file.write("ok.txt", "hi");
+print(file.read("ok.txt"));
+file.delete("ok.txt");
+xs = [7, "x"];
+စမ်းရန်
+    file.write(1, "a");
+E144 ကို ဖမ်းပါ။
+    print("int");
+ပြီး။
+စမ်းရန်
+    file.append([1], "a");
+E144 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    file.write(xs[0], "a");
+E144 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။

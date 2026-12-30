@@ -1,0 +1,41 @@
+# arith_nonnumber_error.akk -- arithmetic on a settled non-number compiles and
+# raises the value model's E040 at run time with the operator's line and both
+# kind names, catchable by a clause for E040. Two strings still join with `+`.
+print("a" + "b");
+print(2 + 3);
+print(1.5 - 0.5);
+စမ်းရန်
+    print("a" + 1);
+E040 ကို ဖမ်းပါ။
+    print("str_int");
+ပြီး။
+စမ်းရန်
+    print(1 + "a");
+E040 ကို ဖမ်းပါ။
+    print("int_str");
+ပြီး။
+စမ်းရန်
+    print("a" - "b");
+E040 ကို ဖမ်းပါ။
+    print("str_sub");
+ပြီး။
+စမ်းရန်
+    print(True + 1);
+E040 ကို ဖမ်းပါ။
+    print("bool");
+ပြီး။
+စမ်းရန်
+    print([1] * 2);
+E040 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    print(1 / "a");
+E040 ကို ဖမ်းပါ။
+    print("div_str");
+ပြီး။
+စမ်းရန်
+    print("a" % 2);
+E040 ကို ဖမ်းပါ။
+    print("rem_str");
+ပြီး။

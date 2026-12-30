@@ -568,6 +568,9 @@ pub(crate) struct Gen {
     /// Each routine's parameter kinds and result kind, so a call can box an
     /// argument for a dynamic parameter and a return can box a dynamic result.
     pub(crate) param_kinds: Vec<Vec<Kind>>,
+    /// The parameters without a default, by routine index, so a call with the
+    /// wrong count names the same range `E033` does.
+    pub(crate) fn_required: Vec<usize>,
     pub(crate) result_kinds: Vec<Option<Kind>>,
     pub(crate) result_kind: Option<Kind>,
 }
@@ -1274,6 +1277,39 @@ impl Gen {
         code.mov_imm32_zero(RAX, 0);
     }
 
+    /// Raise the value model's `E144` for a file call whose path value is not
+    /// text: the sentence names the function, the line and the path's display
+    /// text (`to_str` spells any value).
+    fn raise_file_path(
+        &self,
+        code: &mut Code,
+        data: &mut Data,
+        arg: &Operand,
+        func: &str,
+        line: usize,
+    ) -> Result<(), String> {
+        self.to_str(code, data, arg)?;
+        code.mov_rr(RCX, RAX);
+        let prefix = data.intern(&format!(
+            "E144 လိုင်း {} တွင် \"{}\" အလုပ်၏ ဖိုင် လမ်းကြောင်းသည် စာသား ဖြစ်ရပါမည်၊ ",
+            line, func
+        ));
+        code.mov_data_address(RAX, prefix);
+        code.call("rt_concat_str");
+        code.mov_rr(R8, RAX);
+        let suffix = data.intern(" ပေးထားပါသည်။");
+        code.mov_data_address(RCX, suffix);
+        code.mov_rr(RAX, R8);
+        code.call("rt_concat_str");
+        code.mov_rr(R8, RAX);
+        let identity = data.intern("E144");
+        code.mov_data_address(RCX, identity);
+        code.mov_rr(RAX, R8);
+        code.call("rt_raise_panic");
+        code.mov_imm32_zero(RAX, 0);
+        Ok(())
+    }
+
     /// Raise the value model's no-line `E110` for a builtin given a `null`: its
     /// sentence is `E110 <name>() ကိန်း လိုအပ်ပါသည်၊ null ရပါသည်` (or the
     /// builtin's own wording, which the caller passes through `name`).
@@ -1512,7 +1548,7 @@ impl Gen {
             }
             _ => {
                 code.mov_rr(RSI, RAX);
-                code.mov_imm32_zero(RDI, TAG_STR as u32);
+                code.mov_imm32(RDI, kind.tag() as i32);
             }
         }
     }
@@ -1560,16 +1596,19 @@ impl Gen {
                         dest
                     ))
                 })?;
-                // Arithmetic on a `null`: the interpreter's `E040`, written
-                // here with the line, then the jump to the handler. The result
-                // slot is never read.
+                // A pair with no arithmetic -- `null`, an object, a bool, a
+                // collection, a function, or a string beside anything but a
+                // string with `+` -- is the interpreter's `E040`, written here
+                // with the line, then the jump to the handler. The result slot
+                // is never read.
                 let left_kind = self.kind(lhs)?;
                 let right_kind = self.kind(rhs)?;
-                if left_kind == Kind::Null
-                    || right_kind == Kind::Null
-                    || left_kind == Kind::Object
-                    || right_kind == Kind::Object
-                {
+                let numeric = |kind: Kind| matches!(kind, Kind::Int | Kind::Float);
+                let valid = left_kind == Kind::Dynamic
+                    || right_kind == Kind::Dynamic
+                    || (numeric(left_kind) && numeric(right_kind))
+                    || (*op == '+' && left_kind == Kind::Str && right_kind == Kind::Str);
+                if !valid {
                     let message = format!(
                         "E040 လိုင်း {} တွင် {} နှင့် {} ကို {}၍မရပါ။",
                         line,
@@ -2057,23 +2096,103 @@ impl Gen {
                 }
                 self.store(code, &Operand::Temp(*dest));
             }
-            MirInst::Not { dest, value } => {
-                self.load(code, data, value);
-                code.mov_imm32(RCX, 1);
-                code.xor_rr(RAX, RCX);
-                self.store(code, &Operand::Temp(*dest));
-            }
-            MirInst::Neg { dest, value } => {
-                if self.kind(value)? == Kind::Float {
-                    // Flip the sign bit: `-0.0` has to stay a float.
-                    self.load(code, data, value);
-                    code.mov_imm64(RCX, 0x8000_0000_0000_0000);
-                    code.xor_rr(RAX, RCX);
-                } else {
-                    self.load(code, data, value);
-                    code.neg(RAX);
+            MirInst::Not {
+                dest,
+                value,
+                line,
+                target,
+            } => {
+                // Only a bool can be negated. A settled non-bool raises the
+                // value model's `E043` at run time with the operator's line
+                // and the kind name; an operand whose kind is only known at
+                // run time is checked by its tag first.
+                match self.kind(value)? {
+                    Kind::Bool => {
+                        self.load(code, data, value);
+                        code.mov_imm32(RCX, 1);
+                        code.xor_rr(RAX, RCX);
+                        self.store(code, &Operand::Temp(*dest));
+                    }
+                    Kind::Dynamic => {
+                        let ok = format!("not_bool_{}", self.next_site());
+                        self.load(code, data, value);
+                        code.mov_rr(R11, RAX);
+                        code.load_ptr_disp32(R9, R11, 0);
+                        code.load_ptr_disp32(R10, R11, 8);
+                        code.cmp_imm32(R9, TAG_BOOL as i32);
+                        code.jcc(CC_E, &ok);
+                        code.mov_rr(RDI, R9);
+                        code.mov_imm32(RSI, *line as i32);
+                        code.call("rt_dyn_condition_err");
+                        code.mov_imm32_zero(RAX, 0);
+                        code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                        code.label(&ok);
+                        code.mov_rr(RAX, R10);
+                        code.mov_imm32(RCX, 1);
+                        code.xor_rr(RAX, RCX);
+                        self.store(code, &Operand::Temp(*dest));
+                    }
+                    kind => {
+                        let message = format!(
+                            "E043 လိုင်း {} တွင် {} တန်ဖိုးကို အခြေအနေအဖြစ် (မှန်/မှား စစ်ရန်) သုံး၍မရပါ။",
+                            line,
+                            kind.mm_name()
+                        );
+                        self.raise_static(code, data, "E043", &message);
+                        code.mov_imm32_zero(RAX, 0);
+                        code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    }
                 }
-                self.store(code, &Operand::Temp(*dest));
+            }
+            MirInst::Neg {
+                dest,
+                value,
+                line,
+                target,
+            } => {
+                // Only a number can be negated. A settled non-number raises
+                // the value model's `E040` at run time with the operator's
+                // line and the kind name; an operand whose kind is only known
+                // at run time is checked by its tag first.
+                match self.kind(value)? {
+                    Kind::Dynamic => {
+                        self.load_pair(code, data, value)?;
+                        code.mov_rr(RDI, R9);
+                        code.mov_rr(RSI, R10);
+                        code.mov_imm32(RDX, *line as i32);
+                        code.call("rt_dyn_neg");
+                        let raised = format!("neg_ok_{}", self.next_site());
+                        code.mov_data_address(RCX, self.error_identity);
+                        code.load_ptr(R11, RCX);
+                        code.test_rr(R11, R11);
+                        code.jcc(CC_E, &raised);
+                        code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                        code.label(&raised);
+                        self.store(code, &Operand::Temp(*dest));
+                    }
+                    Kind::Float => {
+                        // Flip the sign bit: `-0.0` has to stay a float.
+                        self.load(code, data, value);
+                        code.mov_imm64(RCX, 0x8000_0000_0000_0000);
+                        code.xor_rr(RAX, RCX);
+                        self.store(code, &Operand::Temp(*dest));
+                    }
+                    kind if kind.is_number() => {
+                        self.load(code, data, value);
+                        code.neg(RAX);
+                        self.store(code, &Operand::Temp(*dest));
+                    }
+                    kind => {
+                        let message = format!(
+                            "E040 လိုင်း {} တွင် {} ကို နှတ်၍မရပါ။",
+                            line,
+                            kind.mm_name()
+                        );
+                        self.raise_static(code, data, "E040", &message);
+                        code.mov_imm32_zero(RAX, 0);
+                        code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                    }
+                }
             }
             MirInst::StoreVar {
                 var,
@@ -2232,7 +2351,23 @@ impl Gen {
                 // the interpreter; `analyze` has already refused a call to a
                 // name that is neither.
                 let result_kind = if let Some(callee) = self.callees.get(name).copied() {
-                    self.call(code, data, callee, args)?;
+                    let arity = self.param_kinds.get(callee).map_or(0, Vec::len);
+                    if args.len() != arity {
+                        // A class constructor or method called with the wrong
+                        // count raises the value model's `E033` before a call is
+                        // made; the following `CheckError` unwinds it.
+                        let required = self.fn_required.get(callee).copied().unwrap_or(arity);
+                        let message = crate::value::eng_arity_err(
+                            name,
+                            args.len(),
+                            required,
+                            arity,
+                            *line,
+                        );
+                        self.raise_static(code, data, "E033", &message);
+                    } else {
+                        self.call(code, data, callee, args)?;
+                    }
                     self.result_kinds.get(callee).copied().flatten()
                 } else if let Some(builtin) = builtin(name) {
                     let dest_kind = self.kinds.get(dest).copied();
@@ -2252,28 +2387,45 @@ impl Gen {
             // with `call r10` instead of `call label`.
             MirInst::CallValue { dest, callee, args, line } => {
                 let shape = self.fn_shape(callee)?;
-                let missing_name = if shape.result.is_none() {
+                if args.len() < shape.required || args.len() > shape.arity {
+                    // A count outside the routine's range raises the value
+                    // model's `E033` before the arguments are evaluated; the
+                    // following `CheckError` unwinds it.
                     let label = self.fn_label(callee).unwrap_or_else(|| "fn()".to_string());
-                    Some(if label == "<fn>" { "fn()".to_string() } else { label })
+                    let name = if label == "<fn>" { "fn()".to_string() } else { label };
+                    let message = crate::value::eng_arity_err(
+                        &name,
+                        args.len(),
+                        shape.required,
+                        shape.arity,
+                        *line,
+                    );
+                    self.raise_static(code, data, "E033", &message);
+                    code.mov_imm32_zero(RAX, 0);
                 } else {
-                    None
-                };
-                self.load(code, data, callee);
-                if shape.captures > 0 {
-                    // A capturing routine's value is a descriptor: `r11` holds
-                    // it for the prologue and `[r11]` is the code. The
-                    // descriptor is saved while the arguments are evaluated,
-                    // because they may clobber `r11` themselves.
-                    self.indirect_call_with_captures(code, data, args);
-                } else {
-                    code.mov_rr(R10, RAX);
-                    self.indirect_call(code, data, args);
-                }
-                if let Some(name) = missing_name {
-                    // The routine ran and yielded nothing: the interpreter's
-                    // `E114` names the routine and the call's line.
-                    let message = crate::value::eng_no_return_err(&name, *line);
-                    self.raise_static(code, data, "E114", &message);
+                    let missing_name = if shape.result.is_none() {
+                        let label = self.fn_label(callee).unwrap_or_else(|| "fn()".to_string());
+                        Some(if label == "<fn>" { "fn()".to_string() } else { label })
+                    } else {
+                        None
+                    };
+                    self.load(code, data, callee);
+                    if shape.captures > 0 {
+                        // A capturing routine's value is a descriptor: `r11` holds
+                        // it for the prologue and `[r11]` is the code. The
+                        // descriptor is saved while the arguments are evaluated,
+                        // because they may clobber `r11` themselves.
+                        self.indirect_call_with_captures(code, data, args);
+                    } else {
+                        code.mov_rr(R10, RAX);
+                        self.indirect_call(code, data, args);
+                    }
+                    if let Some(name) = missing_name {
+                        // The routine ran and yielded nothing: the interpreter's
+                        // `E114` names the routine and the call's line.
+                        let message = crate::value::eng_no_return_err(&name, *line);
+                        self.raise_static(code, data, "E114", &message);
+                    }
                 }
                 self.store_typed(
                     code,
@@ -2300,7 +2452,7 @@ impl Gen {
                     || !matches!(right, Kind::Int | Kind::Float)
                 {
                     // Nothing numeric to divide: the `binary` that follows
-                    // refuses the program.
+                    // raises the interpreter's `E040` at run time.
                     return Ok(());
                 }
                 let both_int = left == Kind::Int && right == Kind::Int;
@@ -2674,7 +2826,29 @@ impl Gen {
                     self.runtime_set(code, data, *dest, items)?;
                 }
             }
-            MirInst::Dict { dest, pairs } => {
+            MirInst::Dict {
+                dest,
+                pairs,
+                line,
+                target,
+            } => {
+                // A key that is not settled as text raises the canonical
+                // `E185` with the literal's line; the dict is not built, and
+                // the raise leaves through the handler the literal sits in.
+                for (key, _) in pairs {
+                    let kind = self.kind(key)?;
+                    if kind != Kind::Str {
+                        let message =
+                            crate::value::dict_key_not_text_err(*line, kind.mm_name());
+                        let message = data.intern(&message);
+                        code.mov_data_address(RAX, message);
+                        let identity = data.intern("E185");
+                        code.mov_data_address(RCX, identity);
+                        code.call("rt_raise_panic");
+                        code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                        return Ok(());
+                    }
+                }
                 if pairs
                     .iter()
                     .all(|(key, _)| matches!(key, Operand::Const(Const::Str(_))))
@@ -2719,7 +2893,9 @@ impl Gen {
                     .ok_or_else(|| unsupported("an index with no part"))?;
                 let index_kind = self.kind(index)?;
                 let allow_str = base_kind == Kind::Dict || base_kind == Kind::Dynamic;
-                if self.index_kind_refused(code, data, index, *line, allow_str)? {
+                if base_kind != Kind::Dict
+                    && self.index_kind_refused(code, data, index, *line, allow_str)?
+                {
                     code.mov_imm32_zero(RAX, 0);
                     self.store(code, &Operand::Temp(*dest));
                     return Ok(());
@@ -2762,7 +2938,14 @@ impl Gen {
                 let dynamic = self.kind(&Operand::Temp(*dest))? == Kind::Dynamic;
                 if base_kind == Kind::Dict {
                     self.load(code, data, index);
-                    code.mov_rr(RDX, RAX);
+                    if index_kind == Kind::Dynamic {
+                        code.mov_rr(R10, RAX);
+                        code.load_ptr_disp32(RSI, R10, 0);
+                        code.load_ptr_disp32(RDX, R10, 8);
+                    } else {
+                        code.mov_rr(RDX, RAX);
+                        code.mov_imm32(RSI, index_kind.tag() as i32);
+                    }
                     code.mov_rr(RAX, R11);
                     code.mov_imm32(R8, *line as i32);
                     code.call(if dynamic {
@@ -2903,13 +3086,9 @@ impl Gen {
                                 code.call("rt_http_get");
                             }
                         } else {
+                            // The URL is checked at run time: a non-text one
+                            // raises `E079` from its tag.
                             let kind = self.kind(&args[0])?;
-                            if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                                return Err(unsupported(&format!(
-                                    "a library call to \"request.get\" with a {} URL (it has to be text)",
-                                    kind.name()
-                                )));
-                            }
                             self.load(code, data, &args[0]);
                             self.url_tag_word(code, kind);
                             code.mov_imm32_zero(RDX, *line as u32);
@@ -2918,106 +3097,93 @@ impl Gen {
                     }
                     // `json.get(container, key, default)`: a dict is looked up
                     // and the default answers a missing key or any other
-                    // container, exactly the interpreter's lenient read.
+                    // container, exactly the interpreter's lenient read. A
+                    // settled key that is not text can never match a text-keyed
+                    // dict; a run-time key matches only when its tag is text.
                     "get" if canonical == "json" => {
-                        let kind = self.kind(&Operand::Temp(*dest))?;
-                        if self.kind(&args[0])? == Kind::Dict {
-                            let default_tag = self.kind(&args[2])?.tag();
-                            let found = format!("json_get_found_{}", self.next_site());
-                            let done = format!("json_get_done_{}", self.next_site());
-                            if kind == Kind::Dynamic {
-                                // The answer may be either kind, so it is the
-                                // pair itself: the dict's own pair when the key
-                                // is there, and a fresh pair holding the default
-                                // when it is not.
-                                code.push(RDI);
-                                code.push(RSI);
-                                code.push(RDX);
-                                code.push(R8);
-                                code.mov_imm32(RDI, 16);
-                                code.call("rt_alloc");
-                                code.pop(R8);
-                                code.pop(RDX);
-                                code.pop(RSI);
-                                code.pop(RDI);
-                                code.mov_imm32(RCX, default_tag as i32);
-                                code.store_ptr(RAX, RCX);
-                                code.store_ptr_disp32(RAX, 8, RDX);
-                                code.push(RAX);
-                                code.push(RAX);
-                                code.call("rt_json_get");
-                                code.pop(RCX);
-                                code.pop(RCX);
-                                code.test_rr(RAX, RAX);
-                                code.jcc(CC_NE, &done);
-                                code.mov_rr(RAX, RCX);
-                                code.label(&done);
-                            } else {
-                                // Keep the default across the call.
-                                code.push(R8);
-                                code.push(RDX);
-                                code.call("rt_json_get");
-                                code.pop(RDX);
-                                code.pop(R8);
-                                code.test_rr(RAX, RAX);
-                                code.jcc(CC_NE, &found);
-                                code.mov_rr(RAX, RDX);
-                                code.jmp(&done);
-                                code.label(&found);
-                                code.load_ptr_disp32(RAX, RAX, 8);
-                                code.label(&done);
+                        let dest_kind = self.kind(&Operand::Temp(*dest))?;
+                        let container_kind = self.kind(&args[0])?;
+                        let key_kind = self.kind(&args[1])?;
+                        let default_kind = self.kind(&args[2])?;
+                        let key_may_match = matches!(key_kind, Kind::Str | Kind::Dynamic);
+                        let is_dict =
+                            container_kind == Kind::Dict || container_kind == Kind::Dynamic;
+                        if is_dict && key_may_match {
+                            let site = self.next_site();
+                            let miss = format!("json_get_miss_{site}");
+                            let found = format!("json_get_found_{site}");
+                            let done = format!("json_get_done_{site}");
+                            // A run-time key matches only when its tag is text;
+                            // otherwise the answer is the default.
+                            if key_kind == Kind::Dynamic {
+                                code.mov_rr(R10, RSI);
+                                code.load_ptr_disp32(R9, R10, 0);
+                                code.cmp_imm32(R9, TAG_STR as i32);
+                                code.jcc(CC_NE, &miss);
+                                code.load_ptr_disp32(RSI, R10, 8);
                             }
-                        } else if self.kind(&args[0])? == Kind::Dynamic {
-                            // A container whose tag is only known at run time:
-                            // a dict is looked up, and any other kind answers
-                            // the default pair, exactly as the interpreter's
-                            // lenient read does.
-                            let miss = format!("json_get_dyn_miss{}", self.next_site());
-                            let found = format!("json_get_dyn_found{}", self.next_site());
-                            let done = format!("json_get_dyn_done{}", self.next_site());
-                            let default_kind = self.kind(&args[2])?;
-                            code.push(RDI);
-                            code.push(RSI);
+                            // A run-time container is looked up when its tag is
+                            // a dict; otherwise the answer is the default.
+                            if container_kind == Kind::Dynamic {
+                                code.mov_rr(R10, RDI);
+                                code.load_ptr_disp32(RCX, R10, 0);
+                                code.cmp_imm32(RCX, TAG_DICT as i32);
+                                code.jcc(CC_NE, &miss);
+                                code.load_ptr_disp32(RDI, R10, 8);
+                            }
+                            // Keep the default across the lookup.
                             code.push(RDX);
-                            code.push(R8);
-                            code.mov_imm32(RDI, 16);
-                            code.call("rt_alloc");
-                            code.pop(R8);
-                            code.pop(RDX);
-                            code.pop(RSI);
-                            code.pop(RDI);
-                            if default_kind == Kind::Dynamic {
-                                code.load_ptr(RCX, RDX);
-                                code.store_ptr_disp32(RAX, 0, RCX);
-                                code.load_ptr_disp32(RCX, RDX, 8);
-                                code.store_ptr_disp32(RAX, 8, RCX);
-                            } else {
-                                code.mov_imm32(RCX, default_kind.tag() as i32);
-                                code.store_ptr_disp32(RAX, 0, RCX);
-                                code.store_ptr_disp32(RAX, 8, RDX);
-                            }
-                            code.push(RAX);
-                            code.mov_rr(R10, RDI);
-                            code.load_ptr_disp32(RCX, R10, 0);
-                            code.cmp_imm32(RCX, crate::runtime::value::TAG_DICT as i32);
-                            code.jcc(CC_NE, &miss);
-                            code.load_ptr_disp32(RDI, R10, 8);
                             code.call("rt_json_get");
+                            code.pop(RDX);
                             code.test_rr(RAX, RAX);
                             code.jcc(CC_NE, &found);
                             code.label(&miss);
-                            code.pop(RAX);
+                            // The default in the answer's own representation.
+                            if dest_kind == Kind::Dynamic {
+                                if default_kind == Kind::Dynamic {
+                                    code.mov_rr(RAX, RDX);
+                                } else {
+                                    code.push(RDX);
+                                    code.mov_imm32(RDI, 16);
+                                    code.call("rt_alloc");
+                                    code.pop(RDX);
+                                    code.mov_imm32(RCX, default_kind.tag() as i32);
+                                    code.store_ptr(RAX, RCX);
+                                    code.store_ptr_disp32(RAX, 8, RDX);
+                                }
+                            } else if default_kind == Kind::Dynamic {
+                                code.mov_rr(R10, RDX);
+                                code.load_ptr_disp32(RAX, R10, 8);
+                            } else {
+                                code.mov_rr(RAX, RDX);
+                            }
                             code.jmp(&done);
-                            // The member was found: drop the saved default pair,
-                            // keeping the answer, so the stack balances on both
-                            // paths (a leftover word corrupted the frame at exit).
                             code.label(&found);
-                            code.pop(RCX);
+                            if dest_kind != Kind::Dynamic {
+                                code.load_ptr_disp32(RAX, RAX, 8);
+                            }
                             code.label(&done);
                         } else {
-                            // No members: the answer is the default, which the
-                            // argument loop already evaluated.
-                            code.mov_rr(RAX, RDX);
+                            // The key can never match, or the container is not
+                            // a dict: the answer is the default.
+                            if dest_kind == Kind::Dynamic {
+                                if default_kind == Kind::Dynamic {
+                                    code.mov_rr(RAX, RDX);
+                                } else {
+                                    code.push(RDX);
+                                    code.mov_imm32(RDI, 16);
+                                    code.call("rt_alloc");
+                                    code.pop(RDX);
+                                    code.mov_imm32(RCX, default_kind.tag() as i32);
+                                    code.store_ptr(RAX, RCX);
+                                    code.store_ptr_disp32(RAX, 8, RDX);
+                                }
+                            } else if default_kind == Kind::Dynamic {
+                                code.mov_rr(R10, RDX);
+                                code.load_ptr_disp32(RAX, R10, 8);
+                            } else {
+                                code.mov_rr(RAX, RDX);
+                            }
                         }
                     }
                     // `server.reply(status, body[, content_type])`: the status
@@ -3126,55 +3292,52 @@ impl Gen {
                     }
                     "exists" => code.call("rt_file_exists"),
                     "write" | "append" => {
-                        match self.kind(&args[1])? {
-                            Kind::Str => {}
-                            Kind::Int => {
-                                // The writers use the argument registers
-                                // themselves, so the path is kept across the
-                                // conversion (an even number of pushes keeps
-                                // the stack 16-byte aligned for the call).
-                                code.push(RDI);
-                                code.push(RDI);
-                                code.mov_rr(RAX, RSI);
-                                code.call("rt_str_int");
-                                code.mov_rr(RSI, RAX);
-                                code.pop(RDI);
-                                code.pop(RDI);
-                            }
-                            Kind::Float => {
-                                code.push(RDI);
-                                code.push(RDI);
-                                code.mov_rr(RAX, RSI);
-                                code.call("rt_str_float");
-                                code.mov_rr(RSI, RAX);
-                                code.pop(RDI);
-                                code.pop(RDI);
-                            }
-                            Kind::Bool => {
-                                // The interpreter's display writes `True` /
-                                // `False` for a boolean.
-                                let yes = data.intern("True");
-                                let no = data.intern("False");
-                                let false_at = format!("file_text_false{}", self.next_site());
-                                let done = format!("file_text_done{}", self.next_site());
-                                code.test_rr(RSI, RSI);
-                                code.jcc(CC_E, &false_at);
-                                code.mov_data_address(RSI, yes);
+                        // The path must be text: a settled non-text or a
+                        // dynamic value whose tag is not text raises the value
+                        // model's `E144` with the line and the path's display
+                        // text.
+                        let done = format!("file_write_done_{}", self.next_site());
+                        let ok = format!("file_path_ok_{}", self.next_site());
+                        let normal = match self.kind(&args[0])? {
+                            Kind::Str => true,
+                            Kind::Dynamic => {
+                                self.load(code, data, &args[0]);
+                                code.mov_rr(R11, RAX);
+                                code.load_ptr_disp32(R9, R11, 0);
+                                code.load_ptr_disp32(R10, R11, 8);
+                                code.cmp_imm32(R9, TAG_STR as i32);
+                                code.jcc(CC_E, &ok);
+                                self.raise_file_path(code, data, &args[0], func, *line)?;
                                 code.jmp(&done);
-                                code.label(&false_at);
-                                code.mov_data_address(RSI, no);
-                                code.label(&done);
+                                code.label(&ok);
+                                code.mov_rr(RDI, R10);
+                                true
                             }
-                            other => {
-                                return Err(unsupported(&format!(
-                                    "a file write of a {} (only text, numbers and true/false are in the slice)",
-                                    other.name()
-                                )))
+                            _ => {
+                                self.raise_file_path(code, data, &args[0], func, *line)?;
+                                code.jmp(&done);
+                                false
                             }
+                        };
+                        if normal {
+                            // The value is spelled with the value model's
+                            // display rules: text as itself, numbers and
+                            // booleans as their print form, collections and
+                            // objects as their `repr`. The conversion routines
+                            // use the argument registers, so the path is kept
+                            // across the conversion (an even number of pushes
+                            // keeps the stack 16-byte aligned).
+                            code.push(RDI);
+                            code.push(RDI);
+                            self.to_str(code, data, &args[1])?;
+                            code.mov_rr(RSI, RAX);
+                            code.pop(RDI);
+                            code.pop(RDI);
+                            code.mov_imm32(RDX, *line as i32);
+                            code.mov_imm32_zero(RCX, u32::from(name == "append"));
+                            code.call("rt_file_store");
                         }
-                        code.mov_imm32(RDX, *line as i32);
-                        code.mov_imm32_zero(RCX, u32::from(name == "append"));
-                        code.call("rt_file_store");
+                        code.label(&done);
                     }
                     // `json.parse` of a known text is read here, by the same
                     // Rust parser the interpreter uses; any other text is read
@@ -3185,8 +3348,41 @@ impl Gen {
                                 .map_err(super::json_parse_error)?;
                             json_constant(code, data, &tree);
                         } else {
-                            self.load(code, data, &args[0]);
-                            code.call("rt_json_parse");
+                            // A non-text argument raises the value model's
+                            // `E129` at run time with the call line and the
+                            // function name; a dynamic value is checked by its
+                            // tag first.
+                            let message = format!(
+                                "E129 လိုင်း {} တွင် ဆာဗာ၏ \"{}\" အလုပ်သည် JSON စာသား ကို စာသားအဖြစ် လိုအပ်ပါသည်။",
+                                line, func
+                            );
+                            match self.kind(&args[0])? {
+                                Kind::Str => {
+                                    self.load(code, data, &args[0]);
+                                    code.call("rt_json_parse");
+                                }
+                                Kind::Dynamic => {
+                                    let ok = format!("json_parse_ok_{}", self.next_site());
+                                    let done = format!("json_parse_done_{}", self.next_site());
+                                    self.load(code, data, &args[0]);
+                                    code.mov_rr(R11, RAX);
+                                    code.load_ptr_disp32(R9, R11, 0);
+                                    code.load_ptr_disp32(R10, R11, 8);
+                                    code.cmp_imm32(R9, TAG_STR as i32);
+                                    code.jcc(CC_E, &ok);
+                                    self.raise_static(code, data, "E129", &message);
+                                    code.mov_imm32_zero(RAX, 0);
+                                    code.jmp(&done);
+                                    code.label(&ok);
+                                    code.mov_rr(RAX, R10);
+                                    code.call("rt_json_parse");
+                                    code.label(&done);
+                                }
+                                _ => {
+                                    self.raise_static(code, data, "E129", &message);
+                                    code.mov_imm32_zero(RAX, 0);
+                                }
+                            }
                         }
                     }
                     // `request.post(url, body)`: a constant URL has its head
@@ -3234,13 +3430,9 @@ impl Gen {
                                 code.call("rt_http_get");
                             }
                         } else {
+                            // The URL is checked at run time: a non-text one
+                            // raises `E079` from its tag.
                             let kind = self.kind(&args[0])?;
-                            if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                                return Err(unsupported(&format!(
-                                    "a library call to \"request.post\" with a {} URL (it has to be text)",
-                                    kind.name()
-                                )));
-                            }
                             // The body's text waits in the destination's slot
                             // while the URL is read: a lookup and a slice copy
                             // clobber the registers.
@@ -3284,12 +3476,6 @@ impl Gen {
                             ));
                         };
                         let kind = self.kind(path_arg)?;
-                        if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                            return Err(unsupported(&format!(
-                                "a route whose path is a {} (it has to be text)",
-                                kind.name()
-                            )));
-                        }
                         let method_text = data.intern(&method);
                         let handler_text = data.intern(handler);
                         self.load(code, data, path_arg);
@@ -3353,13 +3539,9 @@ impl Gen {
                         code.call("rt_http_get");
                     }
                 } else {
+                    // The URL is checked at run time: a non-text one raises
+                    // `E079` from its tag.
                     let kind = self.kind(url)?;
-                    if !matches!(kind, Kind::Str | Kind::Dynamic) {
-                        return Err(unsupported(&format!(
-                            "an HTTP get with a {} URL (it has to be text)",
-                            kind.name()
-                        )));
-                    }
                     self.load(code, data, url);
                     self.url_tag_word(code, kind);
                     code.mov_imm32_zero(RDX, *line as u32);
@@ -3515,7 +3697,9 @@ impl Gen {
                 }
                 let index_kind = self.kind(index)?;
                 let allow_str = base_kind == Kind::Dict || base_kind == Kind::Dynamic;
-                if self.index_kind_refused(code, data, index, *line, allow_str)? {
+                if base_kind != Kind::Dict
+                    && self.index_kind_refused(code, data, index, *line, allow_str)?
+                {
                     return Ok(());
                 }
                 if base_kind == Kind::Dynamic {
@@ -3540,6 +3724,12 @@ impl Gen {
                         code.mov_imm32(RDI, value_kind.tag() as i32);
                     }
                     code.mov_imm32(R8, *line as i32);
+                    let key_tag = if index_kind == Kind::Str {
+                        TAG_STR
+                    } else {
+                        TAG_INT
+                    };
+                    code.mov_imm32(RSI, key_tag as i32);
                     code.load_ptr_disp32(R10, R11, 0);
                     code.load_ptr_disp32(RAX, R11, 8);
                     let seq = format!("store_dyn_seq_{site}");
@@ -3561,7 +3751,7 @@ impl Gen {
                     code.call("rt_store_seq");
                     code.jmp(&finish);
                     code.label(&dict);
-                    code.call("rt_store_dict");
+                    code.call("rt_store_dict_key");
                     code.jmp(&finish);
                     code.label(&set);
                     code.call("rt_store_set");
@@ -3610,12 +3800,23 @@ impl Gen {
                 let store_skip = format!("store_index_skip_{}", self.next_site());
                 self.load(code, data, base);
                 code.mov_rr(R11, RAX);
-                if base_kind == Kind::Dict || index_kind == Kind::Str {
+                if base_kind == Kind::Dict {
                     self.load(code, data, index);
+                    if index_kind == Kind::Dynamic {
+                        code.mov_rr(R10, RAX);
+                        code.load_ptr_disp32(RSI, R10, 0);
+                        code.load_ptr_disp32(RCX, R10, 8);
+                    } else {
+                        code.mov_rr(RCX, RAX);
+                        code.mov_imm32(RSI, index_kind.tag() as i32);
+                    }
+                } else if index_kind == Kind::Str {
+                    self.load(code, data, index);
+                    code.mov_rr(RCX, RAX);
                 } else {
                     self.load_int_index(code, data, index, *line, Some(&store_skip))?;
+                    code.mov_rr(RCX, RAX);
                 }
-                code.mov_rr(RCX, RAX);
                 if value_kind == Kind::Dynamic {
                     self.load_tagged(code, data, value)?;
                 } else {
@@ -3644,7 +3845,7 @@ impl Gen {
                 match base_kind {
                     Kind::List | Kind::Tuple => code.call("rt_store_seq"),
                     Kind::Set => code.call("rt_store_set"),
-                    Kind::Dict => code.call("rt_store_dict"),
+                    Kind::Dict => code.call("rt_store_dict_key"),
                     other => return Err(unsupported(&format!("a store into a {}", other.name()))),
                 }
                 // The copy is now what the base holds.
@@ -5793,9 +5994,17 @@ impl Gen {
                 let value = args
                     .get(1)
                     .ok_or_else(|| unsupported("`push` with no value"))?;
-                // `analyze` refuses anything else before this runs.
+                // The first argument is not a variable: the call raises the
+                // value model's `E110` with the call line at run time, and a
+                // clause for `E110` catches it.
                 let Operand::Var(var) = base else {
-                    return Err(unsupported("a push whose list is not a variable"));
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        crate::shared::errors::PUSH_NEEDS_LIST_VARIABLE,
+                    );
+                    self.raise_static(code, data, "E110", &message);
+                    return Ok(());
                 };
                 let value_kind = self.kind(value)?;
                 // A settled object raises the value model's `E110` with the
@@ -5884,8 +6093,17 @@ impl Gen {
                 let base = args
                     .first()
                     .ok_or_else(|| unsupported("`pop` with no argument"))?;
+                // The first argument is not a variable: the call raises the
+                // value model's `E110` with the call line at run time, and a
+                // clause for `E110` catches it.
                 let Operand::Var(var) = base else {
-                    return Err(unsupported("a pop whose list is not a variable"));
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        crate::shared::errors::PUSH_NEEDS_LIST_VARIABLE,
+                    );
+                    self.raise_static(code, data, "E110", &message);
+                    return Ok(());
                 };
                 // A settled object raises the value model's `E110` with the
                 // call's line at run time, catchable by a clause.
@@ -5975,9 +6193,17 @@ impl Gen {
                 let value = args
                     .get(2)
                     .ok_or_else(|| unsupported("`insert` with no value"))?;
-                // `analyze` refuses anything else before this runs.
+                // The first argument is not a variable: the call raises the
+                // value model's `E110` with the call line at run time, and a
+                // clause for `E110` catches it.
                 let Operand::Var(var) = base else {
-                    return Err(unsupported("an insert whose list is not a variable"));
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        crate::shared::errors::PUSH_NEEDS_LIST_VARIABLE,
+                    );
+                    self.raise_static(code, data, "E110", &message);
+                    return Ok(());
                 };
                 let value_kind = self.kind(value)?;
                 // A settled object raises the value model's `E110` with the
@@ -6078,8 +6304,17 @@ impl Gen {
                 let index = args
                     .get(1)
                     .ok_or_else(|| unsupported("`remove` with no index"))?;
+                // The first argument is not a variable: the call raises the
+                // value model's `E110` with the call line at run time, and a
+                // clause for `E110` catches it.
                 let Operand::Var(var) = base else {
-                    return Err(unsupported("a remove whose list is not a variable"));
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        crate::shared::errors::PUSH_NEEDS_LIST_VARIABLE,
+                    );
+                    self.raise_static(code, data, "E110", &message);
+                    return Ok(());
                 };
                 // A settled object raises the value model's `E110` with the
                 // call's line at run time, catchable by a clause.
@@ -6177,8 +6412,17 @@ impl Gen {
                 let base = args
                     .first()
                     .ok_or_else(|| unsupported("`sort` with no argument"))?;
+                // The first argument is not a variable: the call raises the
+                // value model's `E110` with the call line at run time, and a
+                // clause for `E110` catches it.
                 let Operand::Var(var) = base else {
-                    return Err(unsupported("a sort whose list is not a variable"));
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        crate::shared::errors::PUSH_NEEDS_LIST_VARIABLE,
+                    );
+                    self.raise_static(code, data, "E110", &message);
+                    return Ok(());
                 };
                 // A settled object raises the value model's `E110` with the
                 // call's line at run time, catchable by a clause.
@@ -6208,6 +6452,7 @@ impl Gen {
                     code.jmp(&fail);
                     code.label(&list_label);
                     code.mov_rr(RAX, R11);
+                    code.mov_imm32_zero(RDI, line as u32);
                     code.call("rt_dyn_sort");
                     code.mov_rr(R11, RAX);
                     code.mov_imm32(RDI, TAG_LIST as i32);
@@ -6227,29 +6472,26 @@ impl Gen {
                     code.label(&done);
                     return Ok(());
                 }
-                // A heterogeneous list is sorted at run time, by each pair's
-                // tags; a pair with no order raises the value model's `E110`.
-                if self.elem_kind(base) == Some(Kind::Dynamic) {
-                    self.load(code, data, base);
-                    code.call("rt_dyn_sort");
-                    let slot = self.var_slots[var];
-                    code.store(slot, RAX);
-                    return Ok(());
-                }
+                // A homogeneous list of ints, floats or strings uses the fast
+                // runtime sort. Every other element shape -- a heterogeneous
+                // list, an empty list with no settled element shape, or a kind
+                // with no order -- is sorted by the tag-aware runtime sort; a
+                // pair with no order raises the value model's `E110` with the
+                // call's line.
                 let selector = match self.elem_kind(base) {
-                    Some(Kind::Int) => 0,
-                    Some(Kind::Float) => 1,
-                    Some(Kind::Str) => 2,
-                    other => {
-                        return Err(unsupported(&format!(
-                            "sort of a list of {}",
-                            other.map_or("unknown elements", |kind| kind.name())
-                        )))
-                    }
+                    Some(Kind::Int) => Some(0),
+                    Some(Kind::Float) => Some(1),
+                    Some(Kind::Str) => Some(2),
+                    _ => None,
                 };
                 self.load(code, data, base);
-                code.mov_imm32(RDI, selector);
-                code.call("rt_sort_seq");
+                if let Some(selector) = selector {
+                    code.mov_imm32(RDI, selector);
+                    code.call("rt_sort_seq");
+                } else {
+                    code.mov_imm32_zero(RDI, line as u32);
+                    code.call("rt_dyn_sort");
+                }
                 let slot = self.var_slots[var];
                 code.store(slot, RAX);
             }

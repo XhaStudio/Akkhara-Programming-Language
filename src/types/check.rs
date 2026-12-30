@@ -1420,13 +1420,10 @@ impl Checker {
                             } else {
                                 Type::Int
                             }
-                        } else if is_dynamic(&ta) || is_dynamic(&tb) || is_named(&ta) || is_named(&tb) {
-                            Type::Dynamic
                         } else {
-                            self.errors.push(format!(
-                                "E182 လိုင်း {} ၌ အမျိုးအစား သို့မဟုတ် အရေအတွက် မမှန်ကန်ပါ။",
-                                line
-                            ));
+                            // A settled non-number beside anything else is the
+                            // value model's `E040` at run time, not a build-time
+                            // type error.
                             Type::Dynamic
                         }
                     }
@@ -1437,23 +1434,12 @@ impl Checker {
                             } else {
                                 Type::Int
                             }
-                        } else if is_dynamic(&ta) || is_dynamic(&tb) || is_named(&ta) || is_named(&tb) {
-                            Type::Dynamic
                         } else {
-                            self.errors.push(format!(
-                                "E182 လိုင်း {} ၌ အမျိုးအစား သို့မဟုတ် အရေအတွက် မမှန်ကန်ပါ။",
-                                line
-                            ));
+                            // Wrong-kind arithmetic raises `E040` at run time.
                             Type::Dynamic
                         }
                     }
-                    _ => {
-                        if is_dynamic(&ta) || is_dynamic(&tb) {
-                            Type::Dynamic
-                        } else {
-                            Type::Dynamic
-                        }
-                    }
+                    _ => Type::Dynamic,
                 }
             }
             Expr::Compare(a, _, b, _) => {
@@ -1817,14 +1803,6 @@ fn compatible(expected: &Type, actual: &Type) -> bool {
 
 fn is_number(ty: &Type) -> bool {
     matches!(ty, Type::Int | Type::Uint | Type::Float)
-}
-
-fn is_dynamic(ty: &Type) -> bool {
-    matches!(ty, Type::Dynamic)
-}
-
-fn is_named(ty: &Type) -> bool {
-    matches!(ty, Type::Named(_))
 }
 
 fn is_primitive(ty: &Type) -> bool {

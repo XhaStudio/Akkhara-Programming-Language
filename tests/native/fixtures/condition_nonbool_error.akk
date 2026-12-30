@@ -1,0 +1,43 @@
+# condition_nonbool_error.akk -- any settled non-bool condition compiles and
+# raises the value model's E043 at run time with the condition's line and
+# kind name, catchable by a clause for E043. A value whose kind is only known
+# at run time is checked by its tag the same way.
+print("before");
+စမ်းရန်
+    if (1) { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("int");
+ပြီး။
+စမ်းရန်
+    if (1.5) { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("float");
+ပြီး။
+စမ်းရန်
+    if ("a") { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("str");
+ပြီး။
+စမ်းရန်
+    if ([1]) { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+d မှာ { "a" သည် 1 ဖြစ်၏။ } ဖြစ်၏။
+စမ်းရန်
+    if (d) { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("dict");
+ပြီး။
+စမ်းရန်
+    while (2) { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("while");
+ပြီး။
+xs = [1, "a"];
+စမ်းရန်
+    if (xs[0]) { print("bad"); }
+E043 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။
+print("after");

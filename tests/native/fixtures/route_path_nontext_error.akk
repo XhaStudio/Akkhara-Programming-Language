@@ -1,0 +1,24 @@
+# route_path_nontext_error.akk -- a route registration with a path that is
+# not text compiles and raises the value model's E130 at run time with the
+# call line; a clause for E130 catches it. A text path still registers.
+use server;
+fn hello(req) {
+    return "hi";
+}
+server.get("/a", "hello");
+xs = ["/b", 7];
+စမ်းရန်
+    server.get(xs[1], "hello");
+E130 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။
+စမ်းရန်
+    server.get(1, "hello");
+E130 ကို ဖမ်းပါ။
+    print("int");
+ပြီး။
+စမ်းရန်
+    server.post([1], "hello");
+E130 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။

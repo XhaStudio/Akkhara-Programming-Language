@@ -1,0 +1,28 @@
+# callvalue_arity_error.akk -- a call through a function value with too few
+# or too many arguments compiles and raises the value model's E033 at run
+# time with the call line, the routine name and both counts; a clause for
+# E033 catches it. A valid call still works.
+fn add(a, b) {
+    return a + b;
+}
+f = add;
+print(f(1, 2));
+စမ်းရန်
+    print(f(1));
+E033 ကို ဖမ်းပါ။
+    print("few caught");
+ပြီး။
+စမ်းရန်
+    print(f(1, 2, 3));
+E033 ကို ဖမ်းပါ။
+    print("many caught");
+ပြီး။
+g = fn(x) {
+    return x * 2;
+};
+print(g(4));
+စမ်းရန်
+    print(g());
+E033 ကို ဖမ်းပါ။
+    print("lambda caught");
+ပြီး။

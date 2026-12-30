@@ -1,0 +1,33 @@
+# neg_nonbool_error.akk -- `-` of a non-number compiles and raises the value
+# model's E040 at run time with the operator's line and the kind name,
+# catchable by a clause for E040. A value whose kind is only known at run
+# time is checked by its tag the same way.
+print(-5);
+print(-1.5);
+print(-(-5));
+print(-(-1.5));
+# A number read from a mixed list takes the tag-checked path and negates.
+nums = [7, 1.5];
+print(-nums[0]);
+print(-nums[1]);
+စမ်းရန်
+    print(-"a");
+E040 ကို ဖမ်းပါ။
+    print("str");
+ပြီး။
+စမ်းရန်
+    print(-[1]);
+E040 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    print(-null);
+E040 ကို ဖမ်းပါ။
+    print("null");
+ပြီး။
+စမ်းရန်
+    xs = [True, 1.5];
+    print(-xs[0]);
+E040 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။

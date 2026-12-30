@@ -1,0 +1,46 @@
+# dict_key_nontext_index.akk -- a dict index read or write with a key that is
+# not text compiles and handles the key at run time. A text-key dict holds no
+# non-text key, so the read raises the canonical E053 with the key's repr and
+# the write raises E185 with the key's kind name; a clause for the code catches
+# each one and the dict stays unchanged. A run-time key is handled by its tag:
+# text reads or stores, and a non-text key raises the same errors.
+d = {"a" သည် 1 ဖြစ်၏။ "b" သည် 2 ဖြစ်၏။};
+စမ်းရန်
+    print(d[1]);
+E053 ကို ဖမ်းပါ။
+    print("read int caught");
+ပြီး။
+စမ်းရန်
+    print(d[true]);
+E053 ကို ဖမ်းပါ။
+    print("read bool caught");
+ပြီး။
+စမ်းရန်
+    d[1] = 2;
+E185 ကို ဖမ်းပါ။
+    print("write int caught");
+ပြီး။
+စမ်းရန်
+    d[true] = 2;
+E185 ကို ဖမ်းပါ။
+    print("write bool caught");
+ပြီး။
+print(d);
+xs = [1, "a"];
+စမ်းရန်
+    print(d[xs[0]]);
+E053 ကို ဖမ်းပါ။
+    print("read dyn caught");
+ပြီး။
+print(d[xs[1]]);
+စမ်းရန်
+    d[xs[0]] = 5;
+E185 ကို ဖမ်းပါ။
+    print("write dyn caught");
+ပြီး။
+print(d);
+print(d["a"]);
+d["c"] = 3;
+print(d["c"]);
+print(d);
+print("done");

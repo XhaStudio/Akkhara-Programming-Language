@@ -1225,6 +1225,7 @@ fn emit_dynamic(
     code.load(RDI, -8);
     code.load_ptr_disp32(RAX, RDI, 8);
     code.load(RDX, -16);
+    code.load(RSI, -24);
     code.load(R8, -32);
     code.call("rt_index_dict_ref");
     code.leave();

@@ -1,0 +1,24 @@
+# json_parse_nontext_error.akk -- json.parse of a value that is not text
+# compiles and raises the value model's E129 at run time with the call line
+# and the function name; a clause for E129 catches it. A text that is only
+# known at run time still parses.
+use json;
+s = "[1, 2]";
+d = json.parse(s);
+print(d);
+xs = [7, "x"];
+စမ်းရန်
+    d = json.parse(xs[0]);
+E129 ကို ဖမ်းပါ။
+    print("dyn");
+ပြီး။
+စမ်းရန်
+    d = json.parse([1]);
+E129 ကို ဖမ်းပါ။
+    print("list");
+ပြီး။
+စမ်းရန်
+    d = json.parse(null);
+E129 ကို ဖမ်းပါ။
+    print("null");
+ပြီး။

@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.1.17
+
+### Added
+
+- Native backend: wrong-kind operations on settled values and dynamic collection
+  operations now compile and raise canonical catchable runtime errors: non-bool
+  conditions (`E043`), unary `!`/`-` (`E043`/`E040`), wrong call arity through
+  function values and class constructors/methods (`E033`), non-variable
+  `push`/`pop`/`insert`/`remove`/`sort` receivers (`E110`), `sort` on any list
+  element shape (`E110`), non-text `file` paths (`E144`), `json.parse` inputs
+  (`E129`), route paths (`E130`) and request URLs (`E079`).
+- Non-text dict key handling: dict literal keys raise `E185`; dict index reads
+  raise `E053` and writes raise `E185` at run time with the statement line and
+  catchable code; `json.get` with a non-text key answers the default; dynamic
+  value stores into collections widen the element shape to mixed.
+- `file.write`/`file.append` of any value spells it with display rules.
+- Native fixtures for the above, with matching `tests/native/main.rs` cases,
+  `unsupported.md` bullets and updated `README.md` / `knowledge.md`.
+
+### Changed
+
+- `akk --version` reports `3.1.17`.
+
+### Tests
+
+- `cargo build --bin akk` passed.
+- `cargo test --bin akk`: 304 passed.
+- New fixtures checked with `akk`, `akk build` and `akk build --no-opt`.
+
 ## 3.1.16
 
 ### Added

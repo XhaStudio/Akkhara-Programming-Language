@@ -631,8 +631,8 @@ fn inst_text(inst: &MirInst) -> String {
         MirInst::Compare {
             dest, op, lhs, rhs, ..
         } => format!("t{} = ({} {} {})", dest, lhs, op, rhs),
-        MirInst::Not { dest, value } => format!("t{} = !{}", dest, value),
-        MirInst::Neg { dest, value } => format!("t{} = -{}", dest, value),
+        MirInst::Not { dest, value, .. } => format!("t{} = !{}", dest, value),
+        MirInst::Neg { dest, value, .. } => format!("t{} = -{}", dest, value),
         MirInst::Move { dest, value } => format!("t{} = {}", dest, value),
         MirInst::Call { dest, name, args, .. } => {
             format!("t{} = call {}({})", dest, name, operands(args))
@@ -665,7 +665,7 @@ fn inst_text(inst: &MirInst) -> String {
         MirInst::List { dest, items } => format!("t{} = [{}]", dest, operands(items)),
         MirInst::Tuple { dest, items } => format!("t{} = ({})", dest, operands(items)),
         MirInst::Set { dest, items } => format!("t{} = {{{}}}", dest, operands(items)),
-        MirInst::Dict { dest, pairs } => {
+        MirInst::Dict { dest, pairs, .. } => {
             let pairs: Vec<String> = pairs
                 .iter()
                 .map(|(key, value)| format!("{}: {}", key, value))
