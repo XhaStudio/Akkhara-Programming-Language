@@ -1005,6 +1005,21 @@ returned nothing, `E118` bad `use` import form.
 - A dict literal key that is not text compiles and raises `E185` at run time
   with the literal's line (caught by a clause for `E185`). Text keys still
   build the dict; full non-text dict keys are still open.
+- `abs`, `floor`, `ceil`, `round` and `sqrt` with an argument that is not a
+  number compile and raise `E110` at run time with the call's line (caught by
+  a clause for `E110`).
+- A call to a user function with the wrong argument count compiles and raises
+  `E033` at run time with the call line and both counts (caught by a clause
+  for `E033`); the arguments are evaluated first.
+- Comparing two values of different kinds compiles: equality answers false
+  (true for `!=`), and ordering raises `E042` at run time with the
+  statement's line (caught by a clause for `E042`).
+- `min`/`max` with a candidate that is not a number compiles and raises
+  `E110` at run time with the call's line (caught by a clause for `E110`);
+  every argument is evaluated left to right first.
+- A method that does not take `self` is reached through a receiver whose class
+  is only known at run time (for example a list element): the run-time
+  dispatcher calls it by its class name with the call's own arguments.
 - A dict index read or write with a key that is not text compiles: the read
   raises `E053` with the key's repr and the write raises `E185` with the key's
   kind name, both with the statement's line and caught by the code; the dict

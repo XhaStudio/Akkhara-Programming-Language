@@ -1,0 +1,44 @@
+# numeric_builtin_kind_error.akk -- abs, floor, ceil, round and sqrt with a
+# settled non-number compile and raise the value model's E110 at run time with
+# the call's line; a clause for E110 catches it. Numeric calls still work.
+print(abs(-3));
+print(floor(2.5));
+print(ceil(2.5));
+print(round(2.5));
+print(sqrt(9));
+စမ်းရန်
+    print(abs(true));
+E110 ကို ဖမ်းပါ။
+    print("abs bool caught");
+ပြီး။
+စမ်းရန်
+    print(abs("x"));
+E110 ကို ဖမ်းပါ။
+    print("abs text caught");
+ပြီး။
+စမ်းရန်
+    print(floor([1]));
+E110 ကို ဖမ်းပါ။
+    print("floor list caught");
+ပြီး။
+စမ်းရန်
+    print(ceil(false));
+E110 ကို ဖမ်းပါ။
+    print("ceil bool caught");
+ပြီး။
+စမ်းရန်
+    print(round("x"));
+E110 ကို ဖမ်းပါ။
+    print("round text caught");
+ပြီး။
+စမ်းရန်
+    print(sqrt(true));
+E110 ကို ဖမ်းပါ။
+    print("sqrt bool caught");
+ပြီး။
+စမ်းရန်
+    print(sqrt([1]));
+E110 ကို ဖမ်းပါ။
+    print("sqrt list caught");
+ပြီး။
+print("done");

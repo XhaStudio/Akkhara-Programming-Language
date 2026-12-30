@@ -1827,6 +1827,104 @@ const CASES: &[Case] = &[
             "done",
         ],
     },
+    // abs, floor, ceil, round and sqrt with a settled non-number compile and
+    // raise E110 with the call's line at run time; a clause for E110 catches
+    // it, and numeric calls still work.
+    Case {
+        name: "numeric_builtin_kind_error",
+        stdout: &[
+            "3",
+            "2",
+            "3",
+            "3",
+            "3.0",
+            "abs bool caught",
+            "abs text caught",
+            "floor list caught",
+            "ceil bool caught",
+            "round text caught",
+            "sqrt bool caught",
+            "sqrt list caught",
+            "done",
+        ],
+    },
+    // A call to a user function with the wrong argument count compiles and
+    // raises E033 at run time with the call line, the routine name and both
+    // counts; a clause for E033 catches it. The arguments are evaluated first.
+    // Valid calls and default parameters still work.
+    Case {
+        name: "call_arity_error",
+        stdout: &[
+            "5",
+            "hi!",
+            "hi?",
+            "few caught",
+            "many caught",
+            "default caught",
+            "probe",
+            "eval order caught",
+            "done",
+        ],
+    },
+    // Comparing two settled values of different kinds compiles: equality is
+    // false (true for !=), and ordering raises E042 with the line and both
+    // kind names, catchable by a clause for E042.
+    Case {
+        name: "compare_mixed_kinds",
+        stdout: &[
+            "False",
+            "True",
+            "False",
+            "False",
+            "True",
+            "False",
+            "False",
+            "False",
+            "False",
+            "int str order caught",
+            "str float order caught",
+            "done",
+        ],
+    },
+    // min/max with a settled non-number candidate compile and raise E110 with
+    // the call's line at run time; a clause for E110 catches it, and every
+    // argument is evaluated first.
+    Case {
+        name: "minmax_nonnumber_error",
+        stdout: &[
+            "bool caught",
+            "text caught",
+            "list caught",
+            "object caught",
+            "probe",
+            "eval order caught",
+            "done",
+        ],
+    },
+    // A method without a self parameter is reached through a dynamic receiver:
+    // the dispatcher calls it by its class name with the call's own arguments,
+    // raises E033 for a wrong count, and E031 for a class without the method.
+    Case {
+        name: "dynamic_method_no_self",
+        stdout: &["hi a", "hi b", "arity caught", "missing caught", "done"],
+    },
+    // A store through a dynamic base with a dynamic key handles the key by its
+    // tag: text stores into a dict, int becomes a sequence position, and a
+    // wrong tag raises E048 for a sequence or E185 for a dict, each catchable
+    // with the base unchanged.
+    Case {
+        name: "dynamic_nested_store",
+        stdout: &[
+            "[{\"a\": 5}, [10, 20]]",
+            "[{\"a\": 5}, [10, 9]]",
+            "dict key caught",
+            "seq text key caught",
+            "dict bool key caught",
+            "seq bool key caught",
+            "[{\"a\": 5}, [10, 9]]",
+            "done",
+        ],
+    },
     // A store of a value whose kind is only known at run time compiles: a
     // mixed or empty collection takes it directly, and a settled collection
     // widens to mixed so later reads keep the stored tag.

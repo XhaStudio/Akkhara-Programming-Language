@@ -1,0 +1,24 @@
+# compare_mixed_kinds.akk -- comparing two settled values of different kinds
+# now compiles. Equality is false (true for !=), because their printed forms
+# differ. Ordering raises the value model's E042 with the call's line and both
+# kind names; a clause for E042 catches it.
+print(1 == "1");
+print(1 != "1");
+print("a" == 1);
+print(true == 1);
+print(true != 1);
+print(1.5 == 1);
+print(1.0 == 1);
+print("a" == true);
+print(true == "a");
+စမ်းရန်
+    print(1 < "a");
+E042 ကို ဖမ်းပါ။
+    print("int str order caught");
+ပြီး။
+စမ်းရန်
+    print("a" >= 2.5);
+E042 ကို ဖမ်းပါ။
+    print("str float order caught");
+ပြီး။
+print("done");

@@ -303,14 +303,6 @@ fn one_arg_error(name: &str, count: usize) -> String {
     builtin_error(name, &crate::shared::errors::one_arg_needed_detail(count))
 }
 
-/// `E110` for a builtin that needs a number.
-fn number_error(name: &str, kind: Kind) -> String {
-    builtin_error(
-        name,
-        &crate::shared::errors::number_needed_detail(kind.mm_name()),
-    )
-}
-
 /// One function, typed: the kind of every temporary and binding, and the
 /// signature its callers have to match.
 #[derive(Debug, Default)]
@@ -837,18 +829,15 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
         }
         for block in &function.blocks {
             for instruction in &block.insts {
-                // A constructor or method called with the wrong argument count
-                // compiles and raises E033 at run time; its arguments are never
-                // passed, so a value only named there needs no kind here.
-                let wrong_class_call = match instruction {
+                // A call with the wrong argument count compiles and raises
+                // E033 at run time; its arguments are never passed, so a value
+                // only named there needs no kind here.
+                let wrong_call_arity = match instruction {
                     MirInst::Call { name, args, .. } => program
                         .functions
                         .iter()
                         .find(|candidate| candidate.name == *name)
-                        .is_some_and(|callee| {
-                            args.len() != callee.params.len()
-                                && (callee.constructor || name.contains('.'))
-                        }),
+                        .is_some_and(|callee| args.len() != callee.params.len()),
                     _ => false,
                 };
                 // A mutating builtin whose first argument is not a variable
@@ -871,7 +860,7 @@ pub(crate) fn analyze(program: &MirProgram) -> Result<TypedProgram, String> {
                     }
                     _ => false,
                 };
-                if wrong_class_call || wrong_receiver_builtin {
+                if wrong_call_arity || wrong_receiver_builtin {
                     continue;
                 }
                 for operand in read_operands(instruction) {
@@ -1541,14 +1530,17 @@ fn learn_instruction(
                 return Ok(changed);
             }
             let string = left == Some(Kind::Str) || right == Some(Kind::Str);
-            if string {
-                // Strings compare with strings: byte-wise for equality and
-                // lexicographically for an ordering. Mixing a string with any
-                // other kind is not a comparison the interpreter has, so both
-                // sides are learned as strings and a contradiction is refused.
+            // Strings compare with strings: byte-wise for equality and
+            // lexicographically for an ordering. A string beside an operand
+            // whose kind is not known yet teaches it to be a string; a string
+            // beside a settled different kind is the mixed-kind case below.
+            let string_pair = string && (left == right || left.is_none() || right.is_none());
+            if string_pair {
                 changed |= learn_operand(lhs, Kind::Str, typed)?;
                 changed |= learn_operand(rhs, Kind::Str, typed)?;
-            } else if ordered {
+            } else if ordered && !(left != right && left.is_some() && right.is_some()) {
+                // (A settled pair of different kinds is below: ordering raises
+                // the value model's E042 at run time.)
                 // Ordering needs two numbers (mixing promotes).
                 for kind in [left, right].into_iter().flatten() {
                     if !kind.is_number() {
@@ -1564,17 +1556,11 @@ fn learn_instruction(
                     _ => {}
                 }
             } else if let (Some(left), Some(right)) = (left, right) {
-                // `null` is equal to a `null` and to nothing else, whatever
-                // the other side holds, so it is the one kind that need not
-                // agree with its partner.
-                let null_pair = (left == Kind::Null) != (right == Kind::Null);
-                if left != right && !(left.is_number() && right.is_number()) && !null_pair {
-                    return Err(unsupported(&format!(
-                        "comparing a {} with a {}",
-                        left.name(),
-                        right.name()
-                    )));
-                }
+                // Two settled values of different kinds (a string and a
+                // number, a bool and a number) are never equal: their printed
+                // forms differ. Ordering them raises the value model's E042 at
+                // run time; equality answers false (true for `!=`).
+                let _ = (left, right);
             } else if let Some(kind) = left.or(right) {
                 // A `null` beside an unknown operand says nothing about it:
                 // leaving it unknown refuses the program where it is read,
@@ -1707,31 +1693,14 @@ fn learn_instruction(
             {
                 let meta = program.fn_meta.get(callee).copied().unwrap_or_default();
                 if args.len() != meta.arity {
-                    // A class constructor or method called with the wrong
-                    // number of arguments compiles and raises the value model's
-                    // E033 at run time, with the call line and both counts.
-                    // The arguments are not passed, so nothing is learned from
-                    // them; the result's kind is a placeholder, since the call
-                    // never gives one back.
-                    if meta.constructor || name.contains('.') {
-                        changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
-                        return Ok(changed);
-                    }
-                    let what = format!("a call to `{}`", name);
-                    // A function with default parameters names the range a
-                    // call may use; the copies that fill a default keep the
-                    // call inside it, so a call outside it is a broken one.
-                    let takes = if meta.required == meta.arity {
-                        format!("{}", meta.arity)
-                    } else {
-                        format!("at least {}, at most {}", meta.required, meta.arity)
-                    };
-                    return Err(unsupported(&format!(
-                        "{} with {} argument(s) (it takes {})",
-                        what,
-                        args.len(),
-                        takes
-                    )));
+                    // A call with the wrong number of arguments (a user
+                    // function, constructor or method) compiles and raises the
+                    // value model's E033 at run time, with the call line and
+                    // both counts. The arguments are not passed, so nothing is
+                    // learned from them; the result's kind is a placeholder,
+                    // since the call never gives one back.
+                    changed |= learn_temp(&mut typed.temps, *dest, Kind::Dynamic)?;
+                    return Ok(changed);
                 }
             }
             let arity = callee_params(program, typed, callee, index);
@@ -2777,6 +2746,8 @@ fn learn_builtin(
             if kind == Kind::Null {
                 return learn_temp(&mut typed.temps, dest, Kind::Int);
             }
+            // Any settled non-number raises the value model's `E110` at run
+            // time with the call's line; the result keeps a placeholder kind.
             if kind == Kind::Object {
                 return learn_temp(&mut typed.temps, dest, Kind::Int);
             }
@@ -2786,7 +2757,7 @@ fn learn_builtin(
                 return learn_temp(&mut typed.temps, dest, Kind::Dynamic);
             }
             if !kind.is_number() {
-                return Err(number_error(name, kind));
+                return learn_temp(&mut typed.temps, dest, Kind::Int);
             }
             learn_temp(&mut typed.temps, dest, kind)
         }
@@ -2797,13 +2768,9 @@ fn learn_builtin(
             if args.len() != 1 {
                 return Err(one_arg_error(name, args.len()));
             }
-            if let Some(kind) = kind_of(&args[0], typed) {
-                // `null` raises the value model's `E110` at run time (8H), and
-                // a dynamic value checks its tag where the program runs.
-                if !kind.is_number() && kind != Kind::Null && kind != Kind::Dynamic && kind != Kind::Object {
-                    return Err(number_error(name, kind));
-                }
-            }
+            // `null` keeps its no-line `E110` at run time (8H), a dynamic
+            // value checks its tag where the program runs, and any settled
+            // non-number raises `E110` with the call's line at run time.
             learn_temp(&mut typed.temps, dest, Kind::Int)
         }
         // `trim` takes one text and answers text with its leading and trailing
@@ -2875,11 +2842,8 @@ fn learn_builtin(
             if args.len() != 1 {
                 return Err(one_arg_error(name, args.len()));
             }
-            if let Some(kind) = kind_of(&args[0], typed) {
-                if !kind.is_number() && kind != Kind::Null && kind != Kind::Dynamic && kind != Kind::Object {
-                    return Err(number_error(name, kind));
-                }
-            }
+            // A settled non-number raises the value model's `E110` with the
+            // call's line at run time (a `null` keeps its no-line form).
             learn_temp(&mut typed.temps, dest, Kind::Float)
         }
         // `str(x)` (and its Myanmar spellings) is the display text of an int,
@@ -3718,6 +3682,7 @@ fn learn_builtin(
             let mut kind: Option<Kind> = None;
             let mut mixed = false;
             let mut saw_null = false;
+            let mut saw_non_number = false;
             let mut dynamic_arg = false;
             for arg in args {
                 let Some(known) = kind_of(arg, typed) else {
@@ -3731,37 +3696,24 @@ fn learn_builtin(
                     dynamic_arg = true;
                     continue;
                 }
+                // A candidate that is not a number raises the value model's
+                // `E110` at run time with the call's line; the other
+                // candidates still have to be evaluated.
+                if !known.is_number() {
+                    saw_non_number = true;
+                    continue;
+                }
                 match kind {
-                    Some(existing) if existing != known => {
-                        if existing.is_number() && known.is_number() {
-                            mixed = true;
-                        } else {
-                            return Err(unsupported(&format!(
-                                "`{}` over a {} and a {} (the slice needs one kind)",
-                                name,
-                                existing.name(),
-                                known.name()
-                            )));
-                        }
-                    }
+                    Some(existing) if existing != known => mixed = true,
                     _ => kind = Some(known),
                 }
             }
-            if kind.is_none() && !saw_null && !dynamic_arg {
+            if kind.is_none() && !saw_null && !dynamic_arg && !saw_non_number {
                 return Ok(false);
-            }
-            if let Some(kind) = kind {
-                if !kind.is_number() {
-                    return Err(unsupported(&format!(
-                        "`{}` over {} values (only numbers are in the slice)",
-                        name,
-                        kind.name()
-                    )));
-                }
             }
             let mut changed = false;
             for arg in args {
-                let settled = if mixed || saw_null || dynamic_arg {
+                let settled = if mixed || saw_null || saw_non_number || dynamic_arg {
                     match kind_of(arg, typed) {
                         Some(known) => known,
                         None => continue,
@@ -3771,7 +3723,7 @@ fn learn_builtin(
                 };
                 changed |= learn_operand(arg, settled, typed)?;
             }
-            let dest_kind = if mixed || saw_null || dynamic_arg {
+            let dest_kind = if mixed || saw_null || saw_non_number || dynamic_arg {
                 Kind::Dynamic
             } else {
                 kind.expect("a numeric candidate was seen")
@@ -4950,7 +4902,9 @@ mod tests {
     }
 
     #[test]
-    fn rounding_a_string_is_refused_with_the_interpreters_code() {
+    fn rounding_a_string_compiles_for_a_runtime_e110() {
+        // A settled non-number still compiles; the generated code raises the
+        // value model's E110 with the call's line at run time.
         let function = function(|builder| {
             let dest = builder.temp();
             builder.emit(MirInst::Call {
@@ -4961,10 +4915,11 @@ mod tests {
             });
             builder.terminate(Terminator::Exit);
         });
-        let error = analyze(&program_of(vec![function])).expect_err("round needs a number");
-        assert!(error.starts_with("E110"), "{}", error);
-        assert!(error.contains("round"), "{}", error);
-        assert!(error.contains("စာသား"), "{}", error);
+        let typed = analyze(&program_of(vec![function])).expect("round compiles");
+        assert!(typed.functions[0]
+            .temps
+            .values()
+            .all(|kind| *kind == Kind::Int));
     }
 
     #[test]

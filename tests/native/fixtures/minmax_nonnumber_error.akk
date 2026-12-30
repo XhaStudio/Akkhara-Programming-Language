@@ -1,0 +1,38 @@
+# minmax_nonnumber_error.akk -- min and max with a settled non-number candidate
+# compile and raise the value model's E110 at run time with the call's line;
+# a clause for E110 catches it, and every argument is evaluated first.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+စမ်းရန်
+    print(min(true, 2));
+E110 ကို ဖမ်းပါ။
+    print("bool caught");
+ပြီး။
+စမ်းရန်
+    print(max(1, "a"));
+E110 ကို ဖမ်းပါ။
+    print("text caught");
+ပြီး။
+စမ်းရန်
+    print(min([1], 2));
+E110 ကို ဖမ်းပါ။
+    print("list caught");
+ပြီး။
+စမ်းရန်
+    print(max(Point(1), 2));
+E110 ကို ဖမ်းပါ။
+    print("object caught");
+ပြီး။
+fn probe() {
+    print("probe");
+    return 1;
+}
+စမ်းရန်
+    print(min(probe(), true));
+E110 ကို ဖမ်းပါ။
+    print("eval order caught");
+ပြီး။
+print("done");

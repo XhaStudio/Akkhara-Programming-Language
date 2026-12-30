@@ -1,0 +1,31 @@
+# dynamic_method_no_self.akk -- a method that does not take self is reached
+# through a dynamic receiver too: the dispatcher calls it by its class name
+# with the call's own arguments. A wrong argument count raises E033 with the
+# count the call passed, and a class without the method raises E031.
+ပုံသေ Point(x) သည်
+    အလုပ် Point သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+    အလုပ် shout(n) သည်
+        return "hi " + n;
+    ပြီး။
+ပြီး။
+ပုံသေ Other(x) သည်
+    အလုပ် Other သည်
+        အတု x သည် x ဖြစ်၏။
+    ပြီး။
+ပြီး။
+print(Point(3).shout("a"));
+xs = [Point(1), Other(2)];
+print(xs[0].shout("b"));
+စမ်းရန်
+    print(xs[0].shout());
+E033 ကို ဖမ်းပါ။
+    print("arity caught");
+ပြီး။
+စမ်းရန်
+    print(xs[1].shout("c"));
+E031 ကို ဖမ်းပါ။
+    print("missing caught");
+ပြီး။
+print("done");

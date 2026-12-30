@@ -1923,6 +1923,31 @@ impl Gen {
                     code.jmp(&format!("fn{}.bb{}", self.function, *target));
                     return Ok(());
                 }
+                // Two settled values of different kinds, neither a pair of
+                // numbers: equality is false (true for `!=`), since their
+                // printed forms always differ, and ordering raises the value
+                // model's E042 with both kind names, catchable by a clause.
+                if left != right && !(left.is_number() && right.is_number()) {
+                    self.load(code, data, lhs);
+                    code.push(RAX);
+                    self.load(code, data, rhs);
+                    code.pop(RAX);
+                    if ordered {
+                        let message = format!(
+                            "E042 လိုင်း {} တွင် {} နှင့် {} ကို \"{}\" ဖြင့် နှိုင်းယှဉ်၍မရပါ။",
+                            line,
+                            left.mm_name(),
+                            right.mm_name(),
+                            op
+                        );
+                        self.raise_static(code, data, "E042", &message);
+                        code.jmp(&format!("fn{}.bb{}", self.function, *target));
+                        return Ok(());
+                    }
+                    code.mov_imm32_zero(RAX, u32::from(op == "!="));
+                    self.store(code, &Operand::Temp(*dest));
+                    return Ok(());
+                }
                 if left == Kind::Str && right == Kind::Str {
                     // Two strings compare byte-wise; `rt_cmp_str` answers -1,
                     // 0 or 1, which the comparison's condition code reads
@@ -3712,10 +3737,21 @@ impl Gen {
                     code.mov_rr(R11, RAX);
                     if index_kind == Kind::Str {
                         self.load(code, data, index);
+                        code.mov_rr(RCX, RAX);
+                        code.mov_imm32(RSI, TAG_STR as i32);
+                    } else if index_kind == Kind::Dynamic {
+                        // The key carries its own tag: int and float become a
+                        // sequence position, text is a dict key, and any other
+                        // tag reaches the runtime so it raises the right error.
+                        self.load(code, data, index);
+                        code.mov_rr(R10, RAX);
+                        code.load_ptr_disp32(RSI, R10, 0);
+                        code.load_ptr_disp32(RCX, R10, 8);
                     } else {
                         self.load_int_index(code, data, index, *line, Some(&index_skip))?;
+                        code.mov_rr(RCX, RAX);
+                        code.mov_imm32(RSI, TAG_INT as i32);
                     }
-                    code.mov_rr(RCX, RAX);
                     if value_kind == Kind::Dynamic {
                         self.load_tagged(code, data, value)?;
                     } else {
@@ -3724,12 +3760,6 @@ impl Gen {
                         code.mov_imm32(RDI, value_kind.tag() as i32);
                     }
                     code.mov_imm32(R8, *line as i32);
-                    let key_tag = if index_kind == Kind::Str {
-                        TAG_STR
-                    } else {
-                        TAG_INT
-                    };
-                    code.mov_imm32(RSI, key_tag as i32);
                     code.load_ptr_disp32(R10, R11, 0);
                     code.load_ptr_disp32(RAX, R11, 8);
                     let seq = format!("store_dyn_seq_{site}");
@@ -3748,12 +3778,40 @@ impl Gen {
                     code.jcc(CC_E, &set);
                     code.jmp(&bad);
                     code.label(&seq);
+                    let seq_int = format!("store_dyn_seq_int_{site}");
+                    let seq_bad = format!("store_dyn_seq_bad_{site}");
+                    code.cmp_imm32(RSI, TAG_INT as i32);
+                    code.jcc(CC_E, &seq_int);
+                    code.cmp_imm32(RSI, TAG_FLOAT as i32);
+                    code.jcc(CC_NE, &seq_bad);
+                    code.mov_rr(RAX, RCX);
+                    self.float_index_to_int(code, data, *line, Some(&done));
+                    code.mov_rr(RCX, RAX);
+                    code.jmp(&seq_int);
+                    code.label(&seq_bad);
+                    self.index_error(code, data, *line);
+                    code.jmp(&done);
+                    code.label(&seq_int);
                     code.call("rt_store_seq");
                     code.jmp(&finish);
                     code.label(&dict);
                     code.call("rt_store_dict_key");
                     code.jmp(&finish);
                     code.label(&set);
+                    let set_int = format!("store_dyn_set_int_{site}");
+                    let set_bad = format!("store_dyn_set_bad_{site}");
+                    code.cmp_imm32(RSI, TAG_INT as i32);
+                    code.jcc(CC_E, &set_int);
+                    code.cmp_imm32(RSI, TAG_FLOAT as i32);
+                    code.jcc(CC_NE, &set_bad);
+                    code.mov_rr(RAX, RCX);
+                    self.float_index_to_int(code, data, *line, Some(&done));
+                    code.mov_rr(RCX, RAX);
+                    code.jmp(&set_int);
+                    code.label(&set_bad);
+                    self.index_error(code, data, *line);
+                    code.jmp(&done);
+                    code.label(&set_int);
                     code.call("rt_store_set");
                     code.jmp(&finish);
                     code.label(&bad);
@@ -4450,18 +4508,15 @@ impl Gen {
                     Kind::Null => {
                         self.raise_e110_null(code, data, name);
                     }
-                    // A settled object raises the value model's `E110` with
-                    // the call's line at run time, catchable by a clause.
-                    Kind::Object => {
+                    // Any settled non-number raises the value model's `E110`
+                    // with the call's line at run time, catchable by a clause.
+                    other => {
                         let message = crate::shared::errors::builtin_error(
                             Some(line),
                             name,
-                            "ကိန်း လိုအပ်ပါသည်၊ class object ရပါသည်",
+                            &crate::shared::errors::number_needed_detail(other.mm_name()),
                         );
                         self.raise_static(code, data, "E110", &message);
-                    }
-                    other => {
-                        return Err(unsupported(&format!("`abs` on a {} value", other.name())))
                     }
                 }
             }
@@ -4469,16 +4524,10 @@ impl Gen {
                 let arg = args
                     .first()
                     .ok_or_else(|| unsupported(&format!("`{}` with no argument", name)))?;
-                if self.kind(arg)? == Kind::Null {
+                let kind = self.kind(arg)?;
+                if kind == Kind::Null {
                     self.raise_e110_null(code, data, name);
-                } else if self.kind(arg)? == Kind::Object {
-                    let message = crate::shared::errors::builtin_error(
-                        Some(line),
-                        name,
-                        "ကိန်း လိုအပ်ပါသည်၊ class object ရပါသည်",
-                    );
-                    self.raise_static(code, data, "E110", &message);
-                } else if self.kind(arg)? == Kind::Dynamic {
+                } else if kind == Kind::Dynamic {
                     let site = self.next_site();
                     let int_label = format!("round_dyn_int_{site}");
                     let float_label = format!("round_dyn_float_{site}");
@@ -4510,6 +4559,15 @@ impl Gen {
                     );
                     code.mov_imm32_zero(RAX, 0);
                     code.label(&done);
+                } else if !kind.is_number() {
+                    // A settled non-number raises the value model's `E110`
+                    // with the call's line at run time, catchable by a clause.
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        &crate::shared::errors::number_needed_detail(kind.mm_name()),
+                    );
+                    self.raise_static(code, data, "E110", &message);
                 } else {
                     self.round_call(code, data, arg, builtin)?;
                 }
@@ -4554,16 +4612,6 @@ impl Gen {
                     // time (8H); the raise stands until the check after the
                     // call unwinds it.
                     Kind::Null => self.raise_e110_null(code, data, name),
-                    // A settled object raises the value model's `E110` with
-                    // the call's line at run time, catchable by a clause.
-                    Kind::Object => {
-                        let message = crate::shared::errors::builtin_error(
-                            Some(line),
-                            name,
-                            "ကိန်း လိုအပ်ပါသည်၊ class object ရပါသည်",
-                        );
-                        self.raise_static(code, data, "E110", &message);
-                    }
                     // A value whose kind is only known at run time: check the
                     // tag (int or float) and raise `E110` for anything else.
                     Kind::Dynamic => {
@@ -4614,10 +4662,15 @@ impl Gen {
                         code.label(&done);
                         return Ok(());
                     }
-                    // `analyze` refuses every other non-numeric argument
-                    // before this runs.
+                    // Any settled non-number raises the value model's `E110`
+                    // with the call's line at run time, catchable by a clause.
                     other => {
-                        return Err(unsupported(&format!("`sqrt` of a {} value", other.name())))
+                        let message = crate::shared::errors::builtin_error(
+                            Some(line),
+                            name,
+                            &crate::shared::errors::number_needed_detail(other.mm_name()),
+                        );
+                        self.raise_static(code, data, "E110", &message);
                     }
                 }
                 // A negative value never returns from the call above.
@@ -6614,16 +6667,6 @@ impl Gen {
                     .iter()
                     .map(|arg| self.kind(arg))
                     .collect::<Result<Vec<Kind>, String>>()?;
-                if let Some(bad) = kinds
-                    .iter()
-                    .find(|kind| !kind.is_number() && **kind != Kind::Null && **kind != Kind::Dynamic)
-                {
-                    return Err(unsupported(&format!(
-                        "`{}` over {} values",
-                        name,
-                        bad.name()
-                    )));
-                }
                 // A `null` candidate is the value model's no-line `E110` at
                 // run time (N1-1). Every argument is still evaluated left to
                 // right, as an eagerly evaluated call does.
@@ -6632,6 +6675,25 @@ impl Gen {
                         self.load(code, data, arg);
                     }
                     self.raise_e110_null(code, data, name);
+                    return Ok(());
+                }
+                // A settled non-number candidate raises the value model's
+                // `E110` with the call's line at run time, catchable by a
+                // clause. Every argument is still evaluated left to right.
+                if let Some(bad) = kinds
+                    .iter()
+                    .copied()
+                    .find(|kind| !kind.is_number() && *kind != Kind::Dynamic)
+                {
+                    for arg in args {
+                        self.load(code, data, arg);
+                    }
+                    let message = crate::shared::errors::builtin_error(
+                        Some(line),
+                        name,
+                        &crate::shared::errors::number_needed_detail(bad.mm_name()),
+                    );
+                    self.raise_static(code, data, "E110", &message);
                     return Ok(());
                 }
                 let kind = kinds[0];

@@ -1,3 +1,70 @@
+# Akkhara `v3.1.18` — ထွက်ရှိမှု မှတ်တမ်း
+
+**ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၃၀
+**အထူးအဆင့် (tag):** `v3.1.18`
+
+ဤဗားရှင်းသည် native backend ၏ dynamic collection, class method နှင့်
+wrong-kind builtin/comparison/arity လမ်းများကို ဆက်လက်ပြီးစီးသည်။
+Program များသည် compile refusal `E177` အစား value model ၏ canonical
+`E0xx` ကို run time တွင် ပစ်၍ `try`/`catch` ဖြင့် ဖမ်းနိုင်သည်။
+
+## ၁။ ဗားရှင်း
+
+| နေရာ | ယခင် | အခု |
+| --- | --- | --- |
+| `Cargo.toml` / `Cargo.lock` | `3.1.17` | `3.1.18` |
+| `akk --version` | `akk 3.1.17` | `akk 3.1.18` |
+
+`src/cli/mod.rs` က `env!("CARGO_PKG_VERSION")` ကို ဖတ်သဖြင့် ကုဒ် မ ပြောင်းပါ။
+
+## ၂။ Dynamic collection နှင့် class method
+
+- Dynamic base နှင့် dynamic key ပါသော store (nested write အပါအဝင်) သည်
+  key ကို tag ဖြင့် ကိုင်တွယ်သည် — text key သည် dict ထဲ သိမ်းသည်၊
+  int နှင့် အပြည့် float သည် sequence/set နေရာ ဖြစ်သည်၊ အခြား tag သည်
+  dict အတွက် `E185`၊ sequence/set အတွက် `E048` ကို ပစ်သည်။ Error ကို
+  ဖမ်းပြီးနောက် base သည် မ ပြောင်းပါ။
+- `self` parameter မ ပါသော class method သည် dynamic receiver (ဥပမာ
+  list element) မှတစ်ဆင့် compile ဖြစ်သည်; dispatcher က class အမည်ဖြင့်
+  call ၏ argument များကို ပို့သည်။ Argument အရေအတွက် မှားလျှင် `E033`
+  (ပို့သည့် count ပါ)၊ method မ ရှိသော class အတွက် `E031` ကို ပစ်သည်။
+
+## ၃။ Run-time errors နှင့် catch
+
+- Settled kind မ တူသော value နှစ်ခုကို နှိုင်းယှဉ်လျှင် compile ဖြစ်သည်;
+  equality သည် false (`!=` အတွက် true) ဖြေသည်၊ ordering သည် statement
+  line နှင့် kind အမည် နှစ်ခုပါ `E042` ကို ပစ်သည်။
+- `min`/`max` တွင် settled non-number candidate ပါလျှင် `E110` ကို call
+  line နှင့် candidate ၏ kind အမည်ဖြင့် ပစ်သည်; argument အားလုံးကို
+  အရင် eval လုပ်သည်။
+- `abs`, `floor`, `ceil`, `round` နှင့် `sqrt` တွင် settled non-number
+  argument ပါလျှင် `E110` ကို call line နှင့် kind အမည်ဖြင့် ပစ်သည်
+  (`null` သည် line မ ပါသော form ကို ဆက်ထားသည်)။
+- User function ကို argument အရေအတွက် မှားခေါ်လျှင် `E033` ကို call
+  line၊ routine အမည်နှင့် count နှစ်ခုဖြင့် ပစ်သည်; argument များကို
+  အရင် eval လုပ်ပြီး default parameter များသည် မှန်သော call ကို ဆက်ဖြည့်သည်။
+
+## ၄။ စစ်ဆေးမှု အခြေအနေ
+
+| စစ်ဆေးမှု | ရလဒ် | မှတ်ချက် |
+| --- | --- | --- |
+| `cargo build --bin akk` | အောင် | Windows |
+| `cargo test --bin akk` | 304 အောင်၊ 0 ကျ | Windows |
+| fixture (`akk`, `akk build`, `--no-opt`) | အောင် | နမူနာ fixture အသစ် ၆ ခု |
+
+## ၅။ ကန့်သတ်ချက်များ (ကျန်ရှိ)
+
+- `sum`, `keys`/`values`/`entries`, `reverse`, `trim`/`upper`/`lower`, `join`,
+  `contains`, `enumerate`, `find`/`index_of`, `split`, `starts_with`/`ends_with`,
+  `replace` နှင့် `input` တို့၏ wrong-kind settled argument များသည် build
+  error အဖြစ် ဆက်ရှိပြီး run-time catchable `E110` မဖြစ်သေးပါ။
+- Native dict များတွင် non-text key များကို အမှန်တကယ် မ သိမ်းသေးပါ;
+  non-text key သည် run-time error ကိုသာ ပစ်သည်။
+- Classes/objects ၏ ကျန် path များနှင့် အခြား platform ကန့်သတ်ချက်များ
+  ဆက်ကျန်ရှိသည်။
+
+---
+
 # Akkhara `v3.1.17` — ထွက်ရှိမှု မှတ်တမ်း
 
 **ထွက်ရှိသည့် ရက်စွဲ:** ၂၀၂၆ ဒီဇင်ဘာ ၃၀

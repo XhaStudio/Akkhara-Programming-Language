@@ -1,0 +1,32 @@
+# dynamic_nested_store.akk -- a store through a dynamic base with a dynamic key
+# handles the key by its tag: text stores into a dict, int becomes a sequence
+# position, and a wrong tag raises E048 for a sequence or E185 for a dict.
+# Both are catchable and the base stays unchanged.
+rows = [{"a" သည် 1 ဖြစ်၏။}, [10, 20]];
+ks = ["a", 1, true];
+rows[0][ks[0]] = 5;
+print(rows);
+rows[1][ks[1]] = 9;
+print(rows);
+စမ်းရန်
+    rows[0][ks[1]] = 7;
+E185 ကို ဖမ်းပါ။
+    print("dict key caught");
+ပြီး။
+စမ်းရန်
+    rows[1][ks[0]] = 7;
+E048 ကို ဖမ်းပါ။
+    print("seq text key caught");
+ပြီး။
+စမ်းရန်
+    rows[0][ks[2]] = 7;
+E185 ကို ဖမ်းပါ။
+    print("dict bool key caught");
+ပြီး။
+စမ်းရန်
+    rows[1][ks[2]] = 7;
+E048 ကို ဖမ်းပါ။
+    print("seq bool key caught");
+ပြီး။
+print(rows);
+print("done");

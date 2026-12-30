@@ -4,7 +4,7 @@
 
 Akkhara is a programming language with Myanmar and English (`eng`) syntax.
 This repository is its Rust compiler (`akk`, version in `Cargo.toml`, currently
-3.1.17). It compiles source to native x86-64 machine code (PE on Windows, ELF
+3.1.18). It compiles source to native x86-64 machine code (PE on Windows, ELF
 on Linux, Mach-O on macOS x86-64) with its own MIR, encoder, object writers and
 linker. No assembler or linker tool is called. There is no separate runtime
 interpreter: `akk file.akk` compiles then runs the executable, and `akk build`
@@ -112,8 +112,9 @@ Tests:
   non-text key raises `E185` with the key's kind name. Both are catchable with
   the statement line, and the dict stays unchanged. A run-time key is handled
   by its tag: text keys look up/store normally, non-text raises the same errors.
-  Dynamic base + dynamic key in a nested store still hits the old integer-index
-  check (remaining gap).
+  A store through a dynamic base with a dynamic key handles the key by its tag:
+  text stores into a dict, int and integral float become a sequence position,
+  and another tag raises `E185` for a dict or `E048` for a sequence or set.
 - **Pattern for a run-time raise on an expression**: add `line` and `target` to
   the `MirInst` variant (`mir.rs`), set `target = raise_target(builder, ctx)` in
   `lower.rs`, remap `target` for reachability and renumbering in `src/opt/dce.rs`

@@ -1,0 +1,39 @@
+# call_arity_error.akk -- a call to a user function with the wrong argument
+# count compiles and raises the value model's E033 at run time with the call
+# line, the routine name and both counts; a clause for E033 catches it. The
+# arguments are evaluated before the count is checked. Valid calls and
+# defaults still work.
+fn add(a, b) {
+    return a + b;
+}
+fn greet(name, punct = "!") {
+    return name + punct;
+}
+fn probe() {
+    print("probe");
+    return 1;
+}
+print(add(2, 3));
+print(greet("hi"));
+print(greet("hi", "?"));
+စမ်းရန်
+    print(add(1));
+E033 ကို ဖမ်းပါ။
+    print("few caught");
+ပြီး။
+စမ်းရန်
+    print(add(1, 2, 3));
+E033 ကို ဖမ်းပါ။
+    print("many caught");
+ပြီး။
+စမ်းရန်
+    print(greet("a", "b", "c"));
+E033 ကို ဖမ်းပါ။
+    print("default caught");
+ပြီး။
+စမ်းရန်
+    print(add(probe()));
+E033 ကို ဖမ်းပါ။
+    print("eval order caught");
+ပြီး။
+print("done");

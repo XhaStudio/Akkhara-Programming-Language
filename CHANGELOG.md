@@ -1,5 +1,43 @@
 # Changelog
 
+## 3.1.18
+
+### Added
+
+- Native backend: a store through a dynamic base with a dynamic key now handles
+  the key by its tag: text stores into a dict, int and integral float become a
+  sequence position, and another tag raises `E185` for a dict or `E048` for a
+  sequence or set, each catchable with the base unchanged.
+- Native backend: a method without a `self` parameter now compiles through a
+  dynamic receiver; the dispatcher calls it by its class name with the call's
+  own arguments, raises `E033` with the passed count for a wrong count, and
+  `E031` for a class without the method.
+- Native backend: comparing two settled values of different kinds compiles;
+  equality answers false (true for `!=`) and ordering raises `E042` with the
+  statement line and both kind names.
+- Native backend: `min`/`max` with a settled non-number candidate and the
+  numeric builtins `abs`, `floor`, `ceil`, `round` and `sqrt` with a settled
+  non-number argument now compile and raise `E110` at run time with the call
+  line and kind name.
+- Native backend: a call to a user function with the wrong argument count now
+  compiles and raises `E033` at run time with the call line, routine name and
+  both counts; arguments are evaluated first and default parameters still fill
+  a valid call.
+- Native fixtures for the above (`dynamic_nested_store`, `dynamic_method_no_self`,
+  `compare_mixed_kinds`, `minmax_nonnumber_error`, `numeric_builtin_kind_error`,
+  `call_arity_error`) with matching `tests/native/main.rs` cases, `unsupported.md`
+  bullets and updated `README.md` / `knowledge.md`.
+
+### Changed
+
+- `akk --version` reports `3.1.18`.
+
+### Tests
+
+- `cargo build --bin akk` passed.
+- `cargo test --bin akk`: 304 passed.
+- New fixtures checked with `akk`, `akk build` and `akk build --no-opt`.
+
 ## 3.1.17
 
 ### Added

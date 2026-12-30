@@ -2043,9 +2043,11 @@ impl Lower {
         }
         let mut classes: Vec<String> = self.classes.keys().cloned().collect();
         classes.sort();
-        // For each class that declares this instance method: (name, required,
-        // total) and whether the call's count fits it.
-        let mut methods: std::collections::BTreeMap<String, (usize, usize, bool)> =
+        // For each class that declares this method: (required, total, fits,
+        // takes_receiver). A method whose first parameter is `self` gets the
+        // receiver as one more argument; a method without it is called through
+        // its class name with the call's own arguments.
+        let mut methods: std::collections::BTreeMap<String, (usize, usize, bool, bool)> =
             std::collections::BTreeMap::new();
         let mut any_returns_value = false;
         for class in &classes {
@@ -2056,22 +2058,21 @@ impl Lower {
             else {
                 continue;
             };
-            if !matches!(
+            let takes_receiver = matches!(
                 params.first().map(String::as_str),
                 Some("self") | Some(SELF_NAME)
-            ) {
-                continue;
-            }
+            );
             let total = params.len();
             let required = total.saturating_sub(defaults.iter().filter(|d| d.is_some()).count());
-            let fits = required <= arity + 1 && arity + 1 <= total;
+            let passed = if takes_receiver { arity + 1 } else { arity };
+            let fits = required <= passed && passed <= total;
             if fits {
                 self.compile_class_method(class, func);
                 if self.method_returns_value(class, func) {
                     any_returns_value = true;
                 }
             }
-            methods.insert(class.clone(), (required, total, fits));
+            methods.insert(class.clone(), (required, total, fits, takes_receiver));
         }
         let params: Vec<String> =
             std::iter::once("self".to_string())
@@ -2089,8 +2090,11 @@ impl Lower {
                 ty: Type::Named(class.clone()),
             };
             let then_body = match methods.get(class) {
-                Some((_required, _total, true)) => {
-                    let mut call_args = vec![HirExpr::Var(self_var)];
+                Some((_required, _total, true, takes_receiver)) => {
+                    let mut call_args = Vec::new();
+                    if *takes_receiver {
+                        call_args.push(HirExpr::Var(self_var));
+                    }
                     call_args.extend(arg_vars.iter().map(|var| HirExpr::Var(*var)));
                     let call = HirExpr::Call(format!("{}.{}", class, func), call_args);
                     if any_returns_value {
@@ -2115,10 +2119,11 @@ impl Lower {
                         ]
                     }
                 }
-                Some((required, total, false)) => {
+                Some((required, total, false, takes_receiver)) => {
+                    let passed = if *takes_receiver { arity + 1 } else { arity };
                     let message = crate::value::eng_arity_err(
                         &format!("{class}.{func}"),
-                        arity + 1,
+                        passed,
                         *required,
                         *total,
                         line,
@@ -2150,7 +2155,7 @@ impl Lower {
                 }],
             });
         }
-        if !methods.values().any(|(_, _, fits)| *fits) {
+        if !methods.values().any(|(_, _, fits, _)| *fits) {
             // Every branch raises. Keep a reachable return of a dynamic kind
             // through a class name no program can declare, so a caller's use
             // of the call still has a result kind to compile.
