@@ -319,8 +319,10 @@ impl Checker {
                 self.infer_expr(prompt);
                 self.declare(name, ty.clone());
             }
-            Stmt::Destructure { names, value, line } => {
+            Stmt::Destructure { pattern, value, line } => {
                 let _ = self.infer_expr(value);
+                let mut names = Vec::new();
+                pattern.collect_names(&mut names);
                 for name in names {
                     self.declare(name, Type::Dynamic);
                 }
@@ -1813,7 +1815,7 @@ fn is_primitive(ty: &Type) -> bool {
 }
 
 fn builtin_return_type(name: &str) -> Type {
-    match name {
+    match crate::value::canonical_builtin(name) {
         "len" => Type::Int,
         "str" | "စာ" | "စာသား" => Type::Str,
         "input" => Type::Str,
@@ -1823,7 +1825,7 @@ fn builtin_return_type(name: &str) -> Type {
 
 fn builtin_signature(name: &str) -> Option<(Vec<Option<Type>>, Option<Type>, usize)> {
     let d = Some(Type::Dynamic);
-    match name {
+    match crate::value::canonical_builtin(name) {
         "abs" | "sqrt" | "floor" | "ceil" | "round" => Some((vec![d], None, 0)),
         "len" => Some((vec![d], Some(Type::Int), 0)),
         "str" | "စာ" | "စာသား" => Some((vec![d], Some(Type::Str), 0)),

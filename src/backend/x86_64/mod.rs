@@ -243,7 +243,7 @@ pub(crate) enum Builtin {
 /// The builtin called `name`, if the slice emits it. A user function of the
 /// same name wins over this, exactly as it does in the interpreter.
 pub(crate) fn builtin(name: &str) -> Option<Builtin> {
-    match name {
+    match crate::value::canonical_builtin(name) {
         "abs" => Some(Builtin::Abs),
         "min" => Some(Builtin::Min),
         "max" => Some(Builtin::Max),
@@ -2550,6 +2550,23 @@ fn learn_instruction(
                 // rule every other heterogeneous read follows.
                 let kind = position.kind();
                 changed |= learn_var(&mut typed.vars, *var, kind)?;
+                // A nested collection keeps its shape, so a following nested
+                // destructuring can still see its positions and length.
+                if matches!(position, Shape::Seq(..) | Shape::Dict(_) | Shape::Tuple(_)) {
+                    match typed.var_elems.get(var).cloned() {
+                        Some(existing) => {
+                            let merged = widen_shape(&existing, &position);
+                            if merged != existing {
+                                typed.var_elems.insert(*var, merged);
+                                changed = true;
+                            }
+                        }
+                        None => {
+                            typed.var_elems.insert(*var, position.clone());
+                            changed = true;
+                        }
+                    }
+                }
             }
         }
         MirInst::StoreIndex {

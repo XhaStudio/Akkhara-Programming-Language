@@ -9,7 +9,7 @@
 //! (`E006`), a missing value (`E007`), the removed `ပြောင်းပါ` sentence
 //! (`E008`/`E009`), a math statement with no amount (`E010`), the
 //! `if`/`while` header mistakes (`E011`-`E013`, `E015`-`E017`), and the
-//! `အလုပ်`/`ပုံသေ`/call header mistakes (`E018`-`E029`, `E068`-`E070`, `E095`),
+//! `အလုပ်`/`နည်း`/call header mistakes (`E018`-`E029`, `E068`-`E070`, `E095`),
 //! library imports and calls (`E072`, `E075`-`E077`, `E084`, `E093`, `E094`),
 //! the eng declaration/block/value forms (`E100`-`E102`, `E106`, `E109`,
 //! `E118`, `E137`, `E150`-`E153`, `E156`-`E158`), and the runtime errors the
@@ -493,13 +493,13 @@ pub(crate) fn with_snippet(message: &str, source: &str) -> String {
         return at_needle_snippet(message, source, &["အတွက်"], "ကိန်းရှင် အမည် လိုအပ်")
             .unwrap_or_else(|| message.to_string());
     }
-    // `E025`: the `ပုံသေ` header has no class name after the keyword.
+    // `E025`: the `နည်း` header has no class name after the keyword.
     if message.starts_with("E025") && message.contains("အတွက် အမည် လိုအပ်ပါသည်")
     {
-        return after_needle_snippet(message, source, "ပုံသေ", "ပုံသေ အမည် လိုအပ်")
+        return after_needle_snippet(message, source, "နည်း", "နည်း အမည် လိုအပ်")
             .unwrap_or_else(|| message.to_string());
     }
-    // `E026`: the `ပုံသေ` header is not closed by `သည်` or `။`.
+    // `E026`: the `နည်း` header is not closed by `သည်` or `။`.
     if message.starts_with("E026") && message.contains("၏ အပြီးမှာ") {
         return at_end_snippet(message, source, "\"သည်\" သို့မဟုတ် '။' လိုအပ်")
             .unwrap_or_else(|| message.to_string());
@@ -521,7 +521,7 @@ pub(crate) fn with_snippet(message: &str, source: &str) -> String {
     if message.starts_with("E095") && message.contains("တည်ဆောက်သူ အချက် ရေးသားပုံ မှားနေပါသည်")
     {
         return at_needle_snippet(message, source, &["("], "တည်ဆောက်သူ အချက် မှား")
-            .or_else(|| after_needle_snippet(message, source, "ပုံသေ", "တည်ဆောက်သူ အချက် မှား"))
+            .or_else(|| after_needle_snippet(message, source, "နည်း", "တည်ဆောက်သူ အချက် မှား"))
             .unwrap_or_else(|| message.to_string());
     }
     // `E028`: the class has no constructor, so the fix goes inside its body
@@ -983,11 +983,11 @@ mod tests {
 
     #[test]
     fn a_class_header_without_a_name_points_after_the_keyword() {
-        let message = "E025 လိုင်း 1 တွင် \"ပုံသေ\" အတွက် အမည် လိုအပ်ပါသည်။ အသုံးပြုပုံ — ပုံသေ <class name>။";
-        let rendered = with_snippet(message, "ပုံသေ\n");
-        assert!(rendered.ends_with("ပုံသေ အမည် လိုအပ်"), "{rendered}");
+        let message = "E025 လိုင်း 1 တွင် \"နည်း\" အတွက် အမည် လိုအပ်ပါသည်။ အသုံးပြုပုံ — နည်း <class name>။";
+        let rendered = with_snippet(message, "နည်း\n");
+        assert!(rendered.ends_with("နည်း အမည် လိုအပ်"), "{rendered}");
         let caret = rendered.lines().nth(3).expect("caret row");
-        let want = "line 1| ".chars().count() + crate::text::len("ပုံသေ") as usize;
+        let want = "line 1| ".chars().count() + crate::text::len("နည်း") as usize;
         assert_eq!(
             caret.chars().position(|c| c == '↑'),
             Some(want),
@@ -997,7 +997,7 @@ mod tests {
 
     #[test]
     fn the_removed_new_marker_is_pointed_at() {
-        let message = "E029 လိုင်း 1 တွင် အရာဝတ္ထု ဖန်တီးသည့် ပုံသေ ရေးပုံ မှားနေပါသည်။ \"အသစ်\" မလိုအပ်တော့ပါ။ အသုံးပြုပုံ — <class name> (<argument>, ...)";
+        let message = "E029 လိုင်း 1 တွင် အရာဝတ္ထု ဖန်တီးသည့် နည်း ရေးပုံ မှားနေပါသည်။ \"အသစ်\" မလိုအပ်တော့ပါ။ အသုံးပြုပုံ — <class name> (<argument>, ...)";
         let rendered = with_snippet(message, "Point အသစ် (1)။\n");
         assert!(rendered.ends_with("\"အသစ်\" မလိုအပ်တော့ပါ"), "{rendered}");
         let caret = rendered.lines().nth(3).expect("caret row");
@@ -1011,8 +1011,8 @@ mod tests {
 
     #[test]
     fn a_non_method_inside_a_class_points_at_the_statement() {
-        let message = "E027 လိုင်း 2 တွင် \"ပုံသေ\" အတွင်း \"အလုပ်\" များသာ ပါဝင်နိုင်ပါသည်။";
-        let rendered = with_snippet(message, "ပုံသေ Point။\nx ကို 1 တိုးပါ။\n");
+        let message = "E027 လိုင်း 2 တွင် \"နည်း\" အတွင်း \"အလုပ်\" များသာ ပါဝင်နိုင်ပါသည်။";
+        let rendered = with_snippet(message, "နည်း Point။\nx ကို 1 တိုးပါ။\n");
         assert!(rendered.ends_with("\"အလုပ်\" များသာ ပါဝင်နိုင်"), "{rendered}");
         let caret = rendered.lines().nth(3).expect("caret row");
         assert_eq!(

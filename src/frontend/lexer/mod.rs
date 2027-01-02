@@ -487,7 +487,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             "သို့",
         ];
         let mut suffix_tokens: Vec<String> = Vec::new();
+        // A builtin's Myanmar name is one word, even when its letters happen to
+        // end in a keyword (`အရေအတွက်` ends in `အတွက်`). Skip the peel for it so
+        // the alias reaches the parser whole.
+        let is_builtin_alias = crate::value::canonical_builtin(&core) != core;
         loop {
+            if is_builtin_alias {
+                break;
+            }
             let mut matched = false;
             for kw in KEYWORDS {
                 if core.len() > kw.len() && core.ends_with(kw) {

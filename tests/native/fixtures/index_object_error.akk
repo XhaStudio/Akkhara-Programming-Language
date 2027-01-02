@@ -2,7 +2,7 @@
 # null, text, collection or dynamic non-int) in an index read or write, slice,
 # insert or remove raises the value model's E048 with the call line, and a
 # clause for E048 catches it. An integral float and a dynamic int still work.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။

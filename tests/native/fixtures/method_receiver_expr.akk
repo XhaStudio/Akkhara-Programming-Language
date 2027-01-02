@@ -1,7 +1,7 @@
 # method_receiver_expr.akk -- method calls on receivers that are not plain
 # names: a list element, a call result and a field read. The mixed list picks
 # the class at run time.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။
@@ -12,7 +12,7 @@
         return self ၏ x + n;
     ပြီး။
 ပြီး။
-ပုံသေ Box(v) သည်
+နည်း Box(v) သည်
     အလုပ် Box သည်
         အတု v သည် v ဖြစ်၏။
     ပြီး။
@@ -29,7 +29,7 @@ fn make() {
     return Point(5);
 }
 print(make().twice());
-ပုံသေ Holder(point) သည်
+နည်း Holder(point) သည်
     အလုပ် Holder သည်
         အတု point သည် point ဖြစ်၏။
     ပြီး။

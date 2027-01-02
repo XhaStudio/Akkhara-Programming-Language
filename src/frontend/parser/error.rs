@@ -288,42 +288,42 @@ pub(crate) fn lib_call_syntax_err(line: usize) -> String {
 
 pub(crate) fn class_missing_name_err(line: usize) -> String {
     format!(
-        "E025 လိုင်း {} တွင် \"ပုံသေ\" အတွက် အမည် လိုအပ်ပါသည်။ အသုံးပြုပုံ — ပုံသေ <class name>။",
+        "E025 လိုင်း {} တွင် \"နည်း\" အတွက် အမည် လိုအပ်ပါသည်။ အသုံးပြုပုံ — နည်း <class name>။",
         line
     )
 }
 
 pub(crate) fn class_missing_period_err(line: usize) -> String {
     format!(
-        "E026 လိုင်း {} တွင် \"ပုံသေ <class name>\" ၏ အပြီးမှာ \"သည်\" သို့မဟုတ် '။' လိုအပ်ပါသည်။",
+        "E026 လိုင်း {} တွင် \"နည်း <class name>\" ၏ အပြီးမှာ \"သည်\" သို့မဟုတ် '။' လိုအပ်ပါသည်။",
         line
     )
 }
 
 pub(crate) fn class_body_not_method_err(line: usize) -> String {
     format!(
-        "E027 လိုင်း {} တွင် \"ပုံသေ\" အတွင်း \"အလုပ်\" များသာ ပါဝင်နိုင်ပါသည်။",
+        "E027 လိုင်း {} တွင် \"နည်း\" အတွင်း \"အလုပ်\" များသာ ပါဝင်နိုင်ပါသည်။",
         line
     )
 }
 
 pub(crate) fn class_bad_param_err(line: usize) -> String {
     format!(
-        "E095 လိုင်း {} တွင် \"ပုံသေ\" ၏ တည်ဆောက်သူ အချက် ရေးသားပုံ မှားနေပါသည်။ အသုံးပြုပုံ — ပုံသေ <class name>(<parameter>, ...) သည်",
+        "E095 လိုင်း {} တွင် \"နည်း\" ၏ တည်ဆောက်သူ အချက် ရေးသားပုံ မှားနေပါသည်။ အသုံးပြုပုံ — နည်း <class name>(<parameter>, ...) သည်",
         line
     )
 }
 
 pub(crate) fn class_missing_constructor_err(line: usize, name: &str) -> String {
     format!(
-        "E028 လိုင်း {} တွင် \"{}\" ပုံသေသည် တည်ဆောက်သူ အနေဖြင့် လုပ်ဆောင်ချက် အနည်းဆုံး တစ်ခု လိုအပ်ပါသည်။",
+        "E028 လိုင်း {} တွင် \"{}\" နည်းသည် တည်ဆောက်သူ အနေဖြင့် လုပ်ဆောင်ချက် အနည်းဆုံး တစ်ခု လိုအပ်ပါသည်။",
         line, name
     )
 }
 
 pub(crate) fn new_obj_missing_class_err(line: usize) -> String {
     format!(
-        "E029 လိုင်း {} တွင် အရာဝတ္ထု ဖန်တီးသည့် ပုံသေ ရေးပုံ မှားနေပါသည်။ \"အသစ်\" မလိုအပ်တော့ပါ။ အသုံးပြုပုံ — <class name> (<argument>, ...)",
+        "E029 လိုင်း {} တွင် အရာဝတ္ထု ဖန်တီးသည့် နည်း ရေးပုံ မှားနေပါသည်။ \"အသစ်\" မလိုအပ်တော့ပါ။ အသုံးပြုပုံ — <class name> (<argument>, ...)",
         line
     )
 }

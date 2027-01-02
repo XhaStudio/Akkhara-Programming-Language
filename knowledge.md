@@ -8,7 +8,8 @@ This repository is its Rust compiler (`akk`, version in `Cargo.toml`, currently
 on Linux, Mach-O on macOS x86-64) with its own MIR, encoder, object writers and
 linker. No assembler or linker tool is called. There is no separate runtime
 interpreter: `akk file.akk` compiles then runs the executable, and `akk build`
-writes it.
+writes it. The old test suite and fixtures compare against the removed
+interpreter's saved output.
 
 ## Where the code lives
 
@@ -21,13 +22,18 @@ writes it.
 | `src/ir/` | AST → HIR → MIR (`lower.rs`), MIR types (`mir.rs`), dump |
 | `src/opt/` | MIR optimizer: const fold, DCE, inline, strings (`--no-opt` skips them) |
 | `src/backend/` | `Backend` trait; `x86_64/` analyzer (`mod.rs`), selection (`sel.rs`), codegen (`gen.rs`), encoder; `object/` PE/ELF/Mach-O; `link/`; `aarch64/` skeleton; `app`, `routes`, `request_url` |
+| `src/project/` | `akk.toml` manifest, projects, `use` library resolution, bundle probe |
 | `src/runtime/` | machine-code routines emitted into images (printing, heap, dynamic values, collections, http, app, raise) |
 | `src/value/` | value model and canonical `E0xx` sentences |
+| `src/text/` | grapheme-cluster rules for string count/index/slice |
 | `src/stdlib/` | `request`, `ကျပန်း`, `အချိန်`, `json`, `file`, `server`, `App` |
-| `src/diagnostics/`, `src/shared/` | error code registry, rendering, shared error text and `E177` refusal wording |
-| `tests/` | `build.rs`, `native/` (`main.rs`, `fixtures/`), `parity/` (`expectations.txt`), plus `cli`/`cli_project`/`docs_collections`/`app`/`request`/`server` drivers |
-| `docs/` | `ARCHITECTURE.md`, `COLLECTIONS.md` (samples are tested), `adr/` |
-| `unsupported.md`, `Backend.md`, `CHANGELOG.md`, `Step.md`, `type_plan.md` | native backend gaps, design, history, plan steps |
+| `src/diagnostics/`, `src/shared/` | error code registry (`codes.rs`), rendering, shared error text and `E177` refusal wording |
+| `tests/native/` | `main.rs` (`CASES` + exact stdout), `fixtures/*.akk` |
+| `tests/parity/` | `expectations.txt` (`match` or `refuse <keywords>`), `golden/` |
+| `tests/build.rs` | build/project tests |
+| `tests/app/`, `tests/server/` | Windows App driver `tests/app/appcheck.py`; server probes (saved `.akop`); `tests/fixtures/` holds saved `.akop` transcripts only |
+| `docs/` | `ARCHITECTURE.md`, `COLLECTIONS.md` (samples are tested), `adr/`, `releases/` |
+| `unsupported.md`, `Backend.md`, `CHANGELOG.md`, `Step.md`, `type_plan.md`, `plan.md`, `error.md` | gaps, design, history, plans, error reference |
 
 Language reference: `README.md`. Keywords: `KEYWORDS_AND_FUNCTIONS.md`.
 
@@ -41,45 +47,46 @@ cargo build --bin akk       # ~10 s; debug binary at target/debug/akk.exe
 cargo build --release       # LTO, stripped, target/release/akk.exe
 ./target/debug/akk.exe path/to/prog.akk
 ./target/debug/akk.exe run path/to/prog.akk
-./target/debug/akk.exe build path/to/prog.akk
+./target/debug/akk.exe build path/to/prog.akk [--no-opt]
 ./target/debug/akk.exe ir path/to/prog.akk
 ./target/debug/akk.exe test [dir] [--filter <name>]
 ./target/debug/akk.exe lint path/to/prog.akk [--deny]
 ./target/debug/akk.exe fmt path/to/prog.akk [--check]
 ./target/debug/akk.exe check path/to/prog.akk
 ./target/debug/akk.exe lsp
+./target/debug/akk.exe report | install | update | uninstall
 ```
+
+Flags accepted anywhere: `--no-warn`, `--no-opt` (both build forms),
+`--stacktrace`. `--vm` is refused by name.
 
 Tests:
 
 | Command | Covers |
 |---|---|
 | `cargo test --bin akk` | unit tests (~304: analyzer, backend, runtime) |
-| `cargo test --test cli` | CLI behavior |
-| `cargo test --test build` | build/project tests |
-| `cargo test --test parity` | native-vs-golden fixture check (~95 s) |
-| `cargo test --test docs_collections` | every sample in `docs/COLLECTIONS.md` |
-| `cargo test --test native` | long native fixture suite (~18 min on Windows; 31 tests) |
-| `cargo test --test native <name>` | one native test |
 | `cargo test --bin akk backend::x86_64::tests` | fast analyzer unit tests |
-| `python tests/app/appcheck.py` | Windows App driver (needs a built `akk`; `AKK=path`) |
-| `python tests/request/requestcheck.py` | request/HTTP/TLS probes |
-| `python tests/server/servercheck.py`, `nativecheck.py` | server probes |
+| `cargo test --test build` | build/project tests |
+| `cargo test --test native <name>` | one native fixture group |
+| `cargo test --test native` | long native fixture suite (run in background to a log; do not run for a small change) |
+| `python tests/app/appcheck.py` | Windows App driver (see the script's header; `tests/app/` is untracked on this host) |
 
-- Run the full `--test native` suite in the background to a log and poll the log
-  (a foreground call times out); do not run it for a small change.
 - In the current working tree `tests/native/fixtures/catch_code.akk` is missing,
-  so `built_programs_match_the_interpreter` stops before its first case; verify
-  a new fixture directly with `akk`, `akk build`, and `akk build --no-opt`.
-- `C:` is small on this host; `CARGO_TARGET_DIR=D:/akk-target-win` can move the
-  target cache. After moving it, `touch tests/build.rs` if test binaries keep
-  an old `CARGO_BIN_EXE_akk` path.
+  so `built_programs_match_the_interpreter` stops before its first case. There
+  are 95 native `.akk` fixtures. Verify a new fixture directly with `akk`,
+  `akk build`, and `akk build --no-opt`, removing the `.exe` and `.akop` it
+  leaves (`.akop` is gitignored; `.exe` beside a fixture is untracked).
+- `tests/fixtures/` holds only `.akop` transcripts now; a parity entry must
+  point at a real fixture.
+- `CARGO_TARGET_DIR=D:/akk-target-win` can move the target cache if `C:` is
+  small. After moving it, `touch tests/build.rs` if test binaries keep an old
+  `CARGO_BIN_EXE_akk` path.
 - Linux checks run under WSL Kali via a login shell with
   `PATH=$HOME/.cargo/bin:$PATH` and a Linux `CARGO_TARGET_DIR`; Linux `App`
   tests need Xvfb (`DISPLAY=:99`).
 - CI (`.github/workflows/ci.yml`) runs `cargo test` on Ubuntu/macOS/Windows;
   `macos.yml` runs it on `macos-15-intel` for the Mach-O backend; `release.yml`
-  builds release archives.
+  builds release archives. `.cargo/config.toml` delays Windows DLL loads.
 
 ## Conventions and gotchas
 
@@ -93,19 +100,23 @@ Tests:
   `src/backend/x86_64/mod.rs`; wording lives in `src/shared/errors.rs`. Build
   refusals exit non-zero and write no executable.
 - **Runtime errors match the value model.** Native runtime errors use the
-  canonical `E0xx` sentence from `src/value/` with the source or call line, and
-  are catchable (a `try`/`catch` clause takes the code). A wrong-kind use on a
-  settled value is a run-time error, not a build refusal: ordering a bool or
-  object raises `E042`; a non-bool condition or `!` raises `E043`; arithmetic
-  on an object/null raises `E040`; non-collection index/store raises `E051`;
+  canonical `E0xx` sentence from `src/value/` (builtin detail text in
+  `src/shared/errors.rs`) with the source or call line, and are catchable (a
+  `try`/`catch` clause takes the code). A wrong-kind use on a settled value is
+  a run-time error, not a build refusal: ordering a bool or object raises
+  `E042`; a non-bool condition or `!` raises `E043`; arithmetic on an
+  object/null raises `E040`; non-collection index/store raises `E051`;
   iterating a non-iterable raises `E045`; `len()` of a non-collection raises
   `E110` (`null` keeps its no-line form); a bad index operand raises `E048`.
-  A call through a function value with too few or too many arguments raises
-  `E033` with the call line and both counts (arguments are not evaluated).
-  `file.write`/`file.append` spell any value with display rules (`to_str` in
-  `gen.rs`). A non-text `json.parse` argument raises `E129`; a non-text file
-  write path raises `E144`; a non-text route path raises `E130`; a non-text
-  `request` URL raises `E079`. Each checks a run-time value by its tag first.
+  `min`/`max` with a non-number raise `E110`; `abs`, `floor`, `ceil`, `round`
+  and `sqrt` of a settled non-number compile and raise `E110` at run time with
+  the call line and kind name. A call through a function value with too few or
+  too many arguments raises `E033` with the call line and both counts
+  (arguments are not evaluated). `file.write`/`file.append` spell any value
+  with display rules (`to_str` in `gen.rs`). A non-text `json.parse` argument
+  raises `E129`; a non-text file write path raises `E144`; a non-text route
+  path raises `E130`; a non-text `request` URL raises `E079`. Each checks a
+  run-time value by its tag first.
 - **Non-text dict keys.** Native dicts store text keys only. A non-text dict
   literal raises `E185` with the literal line. A dict index read with a
   non-text key raises `E053` with the key's `repr`; a dict index write with a
@@ -144,7 +155,8 @@ Tests:
   outside a class it raises `E060` (`E058` fieldless, `E059` empty name).
   Method calls on run-time receivers use a generated dispatcher
   (`ensure_dyn_method_dispatcher` in `lower.rs`): missing method `E031`, wrong
-  arity `E033`, non-object `E083`. Object equality compares printed forms
+  arity `E033`, non-object `E083`. A method declared without `self` can be
+  called through a dynamic receiver. Object equality compares printed forms
   (`rt_obj_eq`); ordering an object raises `E042`.
 - **Enums.** `enum Name { Variant, Variant(Type) }` or
   `အမျိုးအစားခွဲ Name သည် ... ပြီး။`; variants are `Name.Variant(args)`
@@ -157,15 +169,18 @@ Tests:
   line. Float text parsing uses an x87 path and `convert_table.rs`.
 - **Myanmar syntax.** Statements end at `။` or `;`, not at a line break.
   Blocks use `ပြီး။`; `အစမ်း`/`စမ်းရန်` starts a `try`, `... ကို ဖမ်းပါ။`
-  a catch clause. English `eng` spellings are also parsed.
+  a catch clause. English `eng` spellings are also parsed. Exact syntax error
+  wording lives in `src/frontend/parser/error.rs`; codes in
+  `src/diagnostics/codes.rs`; `error.md` is the error reference.
 - **Fixtures and tests.** Native `CASES` in `tests/native/main.rs` name a
   fixture under `tests/native/fixtures/<name>.akk` and its exact stdout. A case
   removed from `REFUSED` needs a positive fixture and a `CASES` entry. Parity
-  fixtures under `tests/fixtures/` are listed in `tests/parity/expectations.txt`
-  as `match` or `refuse`.
+  fixtures are listed in `tests/parity/expectations.txt` as `match` or
+  `refuse` with keywords.
 - **Fixture outputs.** Running `akk` on a fixture leaves untracked executables
-  under `tests/native/fixtures/build/` or beside the fixture; remove them after
-  manual runs. Do not delete tracked `.exe` fixtures.
+  under `tests/native/fixtures/build/` or beside the fixture, plus a `.akop`
+  transcript; remove them after manual runs. Do not delete tracked `.exe`
+  fixtures such as `tests/native/fixtures/build/methods.exe`.
 - **Build freshness.** `build_is_current` treats equal mtimes as stale
   (`out_time > newest`), so quick edits still rebuild.
 - **Exit codes.** Refusal: non-zero, no executable. Uncaught runtime error:
@@ -175,6 +190,8 @@ Tests:
   small X11 subset (`screen`, `title`, `label`, `button`, `set`, `close`,
   `run`); other App calls are `E177`. macOS x86-64 has a Mach-O writer but is
   not verified locally; macOS arm64 and other aarch64 targets have no backend
-  (`E165`). `--vm` is refused by name (the bytecode VM was removed).
+  (`E165`). Built files from older versions that carry source are refused with
+  `E159`/`E160`/`E179`. Test counts and fixture lists drift; trust `ls` and
+  the code over old notes.
 - **Warnings/style.** Many compiler warnings are pre-existing; do not treat
   them as new breakage. `cargo fmt` is not enforced by tests; match nearby code.

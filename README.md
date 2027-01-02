@@ -484,8 +484,9 @@ error.
   exists takes its item as an assignment, and a value is evaluated once. A
   count the build cannot know (a list built at run time) is checked when the
   program runs, and a mismatch is the interpreter's `E155` -- line and both
-  numbers -- with exit 1. Destructuring something that is not a list or a
-  tuple is the interpreter's `E154`, refused at build time.
+  numbers -- with exit 1. Destructuring a list/tuple that is not one is the
+  interpreter's `E154`; a dict/object pattern on a value that is neither a
+  dict nor an object raises the matching `E051`/`E083`.
   One function's parameter has one element shape; two call sites that pass
   different shapes are refused with `E177`. Ordering two
   collections is the interpreter's `E042`. Every text -- a literal or one that
@@ -546,7 +547,7 @@ class name runs that method with its declared parameters; it does not create
 an instance or supply `အတု` (`self`). Existing constructor calls are unchanged.
 
 ```akk
-ပုံသေ main သည်
+နည်း main သည်
     အလုပ် print(name) သည်
         name ကို ပြပါ။
     ပြီး။
@@ -557,7 +558,7 @@ main ၏ "Xhazlan" ကို print။
 For a method without parameters, omit the argument and `ကို`:
 
 ```akk
-ပုံသေ main သည်
+နည်း main သည်
     အလုပ် print သည်
         "Hello, world" ကို ပြပါ။
     ပြီး။
@@ -978,8 +979,10 @@ one, `E116` `break` outside a loop, `E117` library call used as a value but
 returned nothing, `E118` bad `use` import form.
 
 ### Known limitations
-- There is no automatic terminator: every statement needs its `;` or `။`,
-  even when a line break makes the end obvious.
+- A line break ends a statement when no bracket or block is open: `;` / `။`
+  is optional there. A statement that continues on the next line keeps its
+  line ending with an operator, comma, `=`, or a particle such as `သည်`,
+  `ကို` or `အတွက်`.
 - Default parameters are accepted on `fn`, lambda and `လုပ်ငန်း` headers only;
   a class constructor takes plain parameter names, and a native build fills a
   default at a named call (`greet("Su")`). A class constructor or method
@@ -992,10 +995,12 @@ returned nothing, `E118` bad `use` import form.
   through an object (`p.twice()`). The object fills the method's `self`
   parameter; the class is selected at build time when it is known, or at run
   time from the object's class when it is not.
-- Destructuring takes a list or tuple of plain names: no nested patterns and
-  no dict/object destructuring.
-- `switch` is a statement, not a value. Where a value is needed, use a ternary
-  or an `if` that returns.
+- Destructuring takes a list or tuple of names and nested lists/tuples
+  (`[a, [b, c]] = value`), and a dict/object pattern (`{a, b} = value` or
+  `{key: value} = value`), including nested patterns.
+- `switch` can also be used as a value: `switch (subject) { case x: <expr> ... 
+  default: <expr> }`, with one expression per arm. The statement form still
+  allows multi-statement arms.
 - eng builtins (`abs`, `upper`, `max`, ...) are not values, so they cannot be
   used as callbacks (`map(xs, abs)` is `E030`); library functions and lambdas
   can.

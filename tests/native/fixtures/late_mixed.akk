@@ -1,7 +1,7 @@
 # late_mixed.akk -- a list literal whose items only settle to different kinds
 # on a later analysis round (a class call beside an int) widens to a mixed
 # element shape instead of being refused.
-ပုံသေ Point(x, y) သည်
+နည်း Point(x, y) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
         အတု y သည် y ဖြစ်၏။

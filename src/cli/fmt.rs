@@ -79,7 +79,13 @@ fn needs_space(prev: &lexer::Tok, curr: &lexer::Tok) -> bool {
     use lexer::Tok;
     // No space before closing punctuation / terminators / commas.
     match curr {
-        Tok::RBracket | Tok::RParen | Tok::RBrace | Tok::Comma | Tok::Semicolon | Tok::End => {
+        Tok::RBracket
+        | Tok::RParen
+        | Tok::RBrace
+        | Tok::Comma
+        | Tok::Semicolon
+        | Tok::End
+        | Tok::LineEnd => {
             return false;
         }
         _ => {}
@@ -126,6 +132,7 @@ fn token_text(tok: &lexer::Token) -> String {
         lexer::Tok::Colon => ":".to_string(),
         lexer::Tok::Semicolon => ";".to_string(),
         lexer::Tok::End => "။".to_string(),
+        lexer::Tok::LineEnd => "\n".to_string(),
         lexer::Tok::LBracket => "[".to_string(),
         lexer::Tok::RBracket => "]".to_string(),
         lexer::Tok::LParen => "(".to_string(),

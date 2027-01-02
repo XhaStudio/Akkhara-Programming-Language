@@ -112,6 +112,7 @@ pub(crate) fn is_reserved_word(name: &str) -> bool {
         KW_BY,
         KW_CALL,
         KW_CALL_WITH,
+        KW_RETURN,
         KW_CLASS_DEF,
         KW_SELF,
         KW_NEW,
@@ -334,7 +335,54 @@ pub(crate) fn is_single_paren_group(tokens: &[Token]) -> bool {
 }
 
 pub(crate) fn has_end(tokens: &[Token]) -> bool {
-    matches!(tokens.last().map(|t| &t.tok), Some(Tok::End))
+    matches!(
+        tokens.last().map(|t| &t.tok),
+        Some(Tok::End) | Some(Tok::LineEnd)
+    )
+}
+
+/// True when a token cannot end a statement: the next line continues it.
+fn continues_line(tok: &Tok) -> bool {
+    match tok {
+        Tok::Op(_)
+        | Tok::Cmp(_)
+        | Tok::Assign
+        | Tok::Comma
+        | Tok::Dot
+        | Tok::Colon
+        | Tok::Question
+        | Tok::Arrow
+        | Tok::Pipe
+        | Tok::And
+        | Tok::Or
+        | Tok::Not
+        | Tok::LParen
+        | Tok::LBracket
+        | Tok::LBrace => true,
+        Tok::Ident(word) => matches!(
+            word.as_str(),
+            "သည်"
+                | "မှာ"
+                | "က"
+                | "ကို"
+                | "အတွက်"
+                | "သို့"
+                | "၏"
+                | "အဖြစ်"
+                | "နှင့်"
+                | "ဖြင့်"
+                | "အမည်ဖြင့်"
+                | "and"
+                | "or"
+                | "in"
+                | "as"
+                | "if"
+                | "for"
+                | "while"
+                | "else"
+        ),
+        _ => false,
+    }
 }
 
 /// Bookkeeping shared by `split_statements` and `find_first_at_block_level`,
@@ -427,6 +475,26 @@ pub(crate) fn split_statements(tokens: &[Token]) -> Vec<(Vec<Token>, usize)> {
                 start = end + 1;
                 continue;
             }
+        }
+        // A line break ends a statement when no bracket or block is open and
+        // the previous token does not ask for a continuation.
+        if i > start
+            && t.line > tokens[i - 1].line
+            && depth == 0
+            && bracket_depth == 0
+            && pending_header == 0
+            && switch_levels.is_empty()
+            && guard_levels.is_empty()
+            && !continues_line(&tokens[i - 1].tok)
+        {
+            let line = tokens[start].line;
+            let mut slice = tokens[start..i].to_vec();
+            slice.push(Token {
+                tok: Tok::LineEnd,
+                line: tokens[i - 1].line,
+            });
+            stmts.push((slice, line));
+            start = i;
         }
         let was_close = is_close(&t.tok);
         let neutral_terminators = bracket_depth > 0 || !switch_levels.is_empty();
@@ -526,7 +594,14 @@ pub(crate) fn split_statements(tokens: &[Token]) -> Vec<(Vec<Token>, usize)> {
     if start < tokens.len() {
         let slice = &tokens[start..];
         let line = slice[0].line;
-        stmts.push((slice.to_vec(), line));
+        let mut chunk = slice.to_vec();
+        if depth == 0 && bracket_depth == 0 && pending_header == 0 {
+            chunk.push(Token {
+                tok: Tok::LineEnd,
+                line: slice.last().map(|t| t.line).unwrap_or(line),
+            });
+        }
+        stmts.push((chunk, line));
     }
     stmts
 }
@@ -1298,13 +1373,11 @@ mod tests {
     #[test]
     fn short_member_calls_reject_missing_parts() {
         for source in [
-            "main ၏ print",
-            "main ၏ 1 ကို print",
+            "main ၏",
             "main ၏ ကို print။",
             "main ၏ 1,,2 ကို print။",
             "main ၏ 1 ကို။",
             "main ၏ 1 ကို print extra။",
-            "\"x\" ကို main ၏ print",
             "\"x\" ကို main ၏။",
             "\"x\" ကို main ၏ print extra။",
             "result အတွက် ကို main ၏ print။",
@@ -1671,7 +1744,7 @@ mod tests {
 
         // Class constructor parameters can be annotated too.
         let stmt = parse_one(
-            "ပုံသေ Point(x : float, y : int) သည်\n    အလုပ် Point သည်\n        အတု x က x။\n    ပြီး။\nပြီး။\n",
+            "နည်း Point(x : float, y : int) သည်\n    အလုပ် Point သည်\n        အတု x က x။\n    ပြီး။\nပြီး။\n",
         );
         match stmt {
             Stmt::ClassDef {

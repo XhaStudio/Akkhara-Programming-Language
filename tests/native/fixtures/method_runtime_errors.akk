@@ -1,7 +1,7 @@
 # method_runtime_errors.akk -- a method called on a run-time receiver whose
 # class has no such method raises E031, and one whose method takes another
 # argument count raises E033. Both are catchable.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။
@@ -15,7 +15,7 @@
         return self ၏ x + n;
     ပြီး။
 ပြီး။
-ပုံသေ Box(v) သည်
+နည်း Box(v) သည်
     အလုပ် Box သည်
         အတု v သည် v ဖြစ်၏။
     ပြီး။
@@ -23,7 +23,7 @@
         return self ၏ v * 10;
     ပြီး။
 ပြီး။
-ပုံသေ Other(v) သည်
+နည်း Other(v) သည်
     အလုပ် Other သည်
         အတု v သည် v ဖြစ်၏။
     ပြီး။

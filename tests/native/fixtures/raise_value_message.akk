@@ -1,6 +1,6 @@
 # raise_value_message.akk -- a raise's message may be any value: the value
 # model displays it (an int, a collection, an object), as `str` does.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။

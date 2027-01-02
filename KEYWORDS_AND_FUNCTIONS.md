@@ -23,7 +23,7 @@ English-only.
 | `၏`     | `of` (member / library access)     | `<lib> ၏ <fn>`, `obj ၏ field`             |
 | `ဖြင့်` | `with` (argument list)             | `<fn> ကို လုပ်ရန် <arg> ဖြင့်။`           |
 | `သို့`  | `to` (request send / `or`)         | `request ၏ <url> သို့ <data> ကို ပို့ပါ။` |
-| `အဖြစ်` | `as` (alias)                       | `<fn> အဖြစ် <alias>။`                     |
+| `အဖြစ်` | `as` (alias / copy)                | `<fn> အဖြစ် <alias>။`, `<var> အဖြစ် <var>။` |
 | `အတွက်` | `for` (loop / assign-to)           | `x အတွက် တစ်ခုစီ(...)`                    |
 
 ## 2. Input / output keywords
@@ -44,7 +44,8 @@ English-only.
 | `လုပ်ရန်`  | `to do` / call-with              | `<fn> ကို လုပ်ရန် <arg> ဖြင့်။`  |
 | `ကို` (arguments first) | `call` | `<arg1>, <arg2> ကို <fn>။` |
 | `ပြီး`     | `end` (closes a block)           | `... ပြီး။`                      |
-| `ပုံသေ`    | `class`                          | `ပုံသေ <name> သည် ... ပြီး။`     |
+| `ပေးပါ`    | `return`                         | `<value> ကို ပေးပါ။`            |
+| `နည်း`    | `class`                          | `နည်း <name> သည် ... ပြီး။`     |
 | `အတု`      | `self`                           | `အတု <field> သည် <value> ဖြစ်၏။` |
 | `အသစ်`     | `new` (removed marker, reported) | —                                |
 
@@ -211,32 +212,35 @@ Language keywords the lexer also peels off when fused to a word:
 | `ဘူးလ်(x)` / `ဘူလ်(x)`   | `bool(x)`   | boolean      |
 | `ကိန်း(x)`               | `digits(x)` | numeric text |
 
-## 9. Builtin functions (English names only — usable in any statement)
+## 9. Builtin functions (usable in any statement)
+
+Each row gives the English name and its Myanmar spelling, where one exists.
+Both spellings do the same thing.
 
 | Function                                                  | Arguments                | Result             |
 | --------------------------------------------------------- | ------------------------ | ------------------ |
-| `len(x)`                                                  | string or collection     | length             |
+| `len(x)` / `အရေအတွက်(x)`                                 | string or collection     | length             |
 | `abs(x)`                                                  | number                   | absolute value     |
-| `min(...)` / `max(...)`                                   | values or one collection | smallest / largest |
+| `min(...)` / `max(...)` / `အငယ်ဆုံး(...)` / `အကြီးဆုံး(...)` | values or one collection | smallest / largest |
 | `sqrt(x)`                                                 | number ≥ 0               | square root        |
 | `floor(x)` / `ceil(x)` / `round(x)`                       | number                   | integer            |
-| `upper(s)` / `lower(s)` / `trim(s)`                       | string                   | new string         |
-| `contains(hay, needle)`                                   | string/collection, value | boolean            |
-| `split(s, sep)`                                           | two strings              | list               |
-| `join(list, sep)`                                         | collection, string       | string             |
-| `replace(s, from, to)`                                    | three strings            | string             |
-| `find(s, needle)` / `index_of`                            | two strings              | index              |
+| `upper(s)` / `lower(s)` / `trim(s)` / `အကြီးစာလုံး(s)` / `အသေးစာလုံး(s)` / `ဘေးရှင်း(s)` | string                   | new string         |
+| `contains(hay, needle)` / `ပါဝင်(hay, needle)`            | string/collection, value | boolean            |
+| `split(s, sep)` / `ခွဲ(s, sep)`                           | two strings              | list               |
+| `join(list, sep)` / `ပေါင်းစပ်(list, sep)`                 | collection, string       | string             |
+| `replace(s, from, to)` / `အစားထိုး(s, from, to)`          | three strings            | string             |
+| `find(s, needle)` / `index_of` / `ရှာ(s, needle)`         | two strings              | index              |
 | `starts_with(s, part)` / `ends_with(s, part)`             | two strings              | boolean            |
 | `keys(d)` / `values(d)` / `entries(d)`                    | dict                     | list               |
 | `enumerate(xs)`                                           | collection               | list of pairs      |
 | `slice(xs, start, end)`                                   | collection, numbers      | new collection     |
-| `sum(xs)`                                                 | collection of numbers    | number             |
+| `sum(xs)` / `စုစုပေါင်း(xs)`                               | collection of numbers    | number             |
 | `map(xs, fn)` / `filter(xs, fn)` / `reduce(xs, fn, init)` | collection, callback     | collection / value |
-| `push(xs, v)` / `append(xs, v)`                           | list, value              | mutates list       |
-| `pop(xs)`                                                 | list                     | last item          |
-| `insert(xs, i, v)` / `remove(xs, i)`                      | list, index              | mutates list       |
-| `sort(xs)`                                                | list                     | mutates list       |
-| `reverse(xs)`                                             | collection or string     | reversed copy      |
+| `push(xs, v)` / `append(xs, v)` / `ထည့်(xs, v)`           | list, value              | mutates list       |
+| `pop(xs)` / `ထုတ်(xs)`                                    | list                     | last item          |
+| `insert(xs, i, v)` / `remove(xs, i)` / `ဖယ်(xs, i)`       | list, index              | mutates list       |
+| `sort(xs)` / `စဉ်(xs)`                                    | list                     | mutates list       |
+| `reverse(xs)` / `ပြောင်းပြန်(xs)`                          | collection or string     | reversed copy      |
 
 ## 10. Library functions
 

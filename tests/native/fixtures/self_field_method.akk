@@ -1,7 +1,7 @@
 # self_field_method.akk -- `{အတု <field>}` inside a class method reads the
 # receiver's field: directly, after a field write, through a class-name call
 # and through a run-time receiver dispatched to the matching class method.
-ပုံသေ Point(x, y) သည်
+နည်း Point(x, y) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
         အတု y သည် y ဖြစ်၏။
@@ -14,7 +14,7 @@
         "now {အတု x}" ကို ဖော်ပြပါ။
     ပြီး။
 ပြီး။
-ပုံသေ Named(s) သည်
+နည်း Named(s) သည်
     အလုပ် Named သည်
         အတု s သည် s ဖြစ်၏။
     ပြီး။

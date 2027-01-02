@@ -79,7 +79,7 @@ function value နှစ်ခု သိမ်းထားသော variable က
 - Syntax: `x : list<int> = [1, 2];`, `xs သည် list<int> [1, 2] ဖြစ်၏။`,
   `fn add(a : int, b : int) -> int { ... }`,
   `အလုပ် add(a : ကိန်းပြည့်) -> int သည် ... ပြီး။`,
-  `ပုံသေ Point(x : float, y : int) သည် ... ပြီး။`။
+  `နည်း Point(x : float, y : int) သည် ... ပြီး။`။
 - `int`/`float`/`str`/`bool` ၏ ယခင် run-time `E103` စည်းကမ်းကို မ ပြောင်းရ။
   အခြား annotation များကို ယခု မှတ်သားရုံသာ လုပ်ပြီး TS-2 ၌ စစ်မည်။
   `x : number = 1;` သည် ယခင် `E101` အတိုင်း ဆက်ငြင်းသည်။

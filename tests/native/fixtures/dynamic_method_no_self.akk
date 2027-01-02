@@ -2,7 +2,7 @@
 # through a dynamic receiver too: the dispatcher calls it by its class name
 # with the call's own arguments. A wrong argument count raises E033 with the
 # count the call passed, and a class without the method raises E031.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။
@@ -10,7 +10,7 @@
         return "hi " + n;
     ပြီး။
 ပြီး။
-ပုံသေ Other(x) သည်
+နည်း Other(x) သည်
     အလုပ် Other သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။

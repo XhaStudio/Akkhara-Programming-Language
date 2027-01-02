@@ -1,6 +1,6 @@
 # object_dot_field.akk -- the dot spelling of an object field read (`p.x`),
 # including a field read through another object field and a method parameter.
-ပုံသေ Point(x, y) သည်
+နည်း Point(x, y) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
         အတု y သည် y ဖြစ်၏။
@@ -9,7 +9,7 @@
 p = Point(3, 4);
 print(p.x);
 print(p.y);
-ပုံသေ Holder(point) သည်
+နည်း Holder(point) သည်
     အလုပ် Holder သည်
         အတု point သည် point ဖြစ်၏။
     ပြီး။

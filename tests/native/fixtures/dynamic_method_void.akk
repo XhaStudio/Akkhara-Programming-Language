@@ -1,6 +1,6 @@
 # dynamic_method_void.akk -- a method that mutates a field and returns no value,
 # called on an object whose class is only known at run time.
-ပုံသေ Counter(n) သည်
+နည်း Counter(n) သည်
     အလုပ် Counter သည်
         အတု n သည် n ဖြစ်၏။
     ပြီး။
@@ -8,7 +8,7 @@
         အတု n သည် self ၏ n + 1 ဖြစ်၏။
     ပြီး။
 ပြီး။
-ပုံသေ Twice(n) သည်
+နည်း Twice(n) သည်
     အလုပ် Twice သည်
         အတု n သည် n ဖြစ်၏။
     ပြီး။

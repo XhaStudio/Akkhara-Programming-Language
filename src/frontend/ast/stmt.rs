@@ -3,6 +3,34 @@
 use super::*;
 use crate::types::Type;
 
+/// One item on the left of a destructuring assignment: a name, a nested
+/// list/tuple of items (`[a, [b, c]]`), or a dict/object pattern
+/// (`{a, b}` or `{key: value}`).
+#[derive(Debug, Clone)]
+pub enum DestructureItem {
+    Name(String),
+    Seq(Vec<DestructureItem>),
+    Map(Vec<(String, DestructureItem)>),
+}
+
+impl DestructureItem {
+    pub fn collect_names<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            DestructureItem::Name(name) => out.push(name.as_str()),
+            DestructureItem::Seq(items) => {
+                for item in items {
+                    item.collect_names(out);
+                }
+            }
+            DestructureItem::Map(entries) => {
+                for (_, item) in entries {
+                    item.collect_names(out);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     VarDecl {
@@ -138,7 +166,7 @@ pub enum Stmt {
     ClassDef {
         name: String,
         /// Constructor parameters declared in the class header, e.g. the
-        /// `x, y` in `ပုံသေ Point(x, y) သည် ... ပြီး။`. `None` for the
+        /// `x, y` in `နည်း Point(x, y) သည် ... ပြီး။`. `None` for the
         /// older parenthesis-less header, where the constructor is the
         /// first method and its own parameters supply the constructor's.
         params: Option<Vec<String>>,
@@ -282,11 +310,11 @@ pub enum Stmt {
     Continue {
         line: usize,
     },
-    /// Destructuring assignment: `[a, b] = <value>;` (or `(a, b) = <value>;`).
-    /// The value must be a list or tuple with exactly one item per name, and
-    /// each name takes its item in order.
+    /// Destructuring assignment: `[a, b] = <value>;`, `(a, b) = <value>;`
+    /// or `{a, b} = <value>;` (dict/object). The value must match the shape
+    /// of the pattern, and each name takes its item in order.
     Destructure {
-        names: Vec<String>,
+        pattern: DestructureItem,
         value: Expr,
         line: usize,
     },

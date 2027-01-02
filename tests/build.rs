@@ -857,7 +857,7 @@ const SETS_AND_CLASSES: &str = "# SOURCE_ONLY_SENTINEL_7777\n\
      (s ထဲ 2) ဖြစ်ရင်\n    \"has2\" ကို ပြပါ။\nမဖြစ်ရင်\n    \"no2\" ကို ပြပါ။\nပြီး။\n\
      (s ထဲ 9) ဖြစ်ရင်\n    \"has9\" ကို ပြပါ။\nမဖြစ်ရင်\n    \"no9\" ကို ပြပါ။\nပြီး။\n\
      m သည် တစ်ခုစီ(s)\n    m ကို ပြပါ။\nပြီး။\n\
-     ပုံသေ Point(x, y) သည်\n\
+     နည်း Point(x, y) သည်\n\
          လုပ်ငန်း Point()သည်\n        အတု px သည် x ဖြစ်၏။\n        အတု py သည် y ဖြစ်၏။\n    ပြီး။\n\
      ပြီး။\n\
      p သည် Point(3, 4) ဖြစ်၏။\n\
@@ -911,7 +911,7 @@ fn class_errors_match_in_both_backends() {
     let project = demo(&dir);
     write_main(
         &project,
-        "ပုံသေ P(x) သည်
+        "နည်း P(x) သည်
              လုပ်ငန်း P()သည်
         အတု a သည် x ဖြစ်၏။
     ပြီး။
@@ -932,7 +932,7 @@ fn class_errors_match_in_both_backends() {
     // not about the constructor.
     write_main(
         &project,
-        "ပုံသေ P(x) သည်
+        "နည်း P(x) သည်
              လုပ်ငန်း P()သည်
         အတု a သည် x ဖြစ်၏။
     ပြီး။
@@ -949,7 +949,7 @@ fn class_errors_match_in_both_backends() {
     let _ = fs::remove_file(&exe);
     write_main(
         &project,
-        "ပုံသေ P(x) သည်
+        "နည်း P(x) သည်
              လုပ်ငန်း P()သည်
         အတု a သည် x ဖြစ်၏။
     ပြီး။
@@ -1051,7 +1051,7 @@ fn function_arity_is_refused_by_the_build() {
 fn method_arity_is_refused_by_the_build() {
     let dir = temp_dir("method-arity");
     let project = demo(&dir);
-    let class = "ပုံသေ Point(x) သည်\n             အလုပ် Point သည်\n        အတု x သည် x ဖြစ်၏။\n    ပြီး။\n             အလုပ် twice(self) သည်\n        return self ၏ x * 2;\n    ပြီး။\n         ပြီး။\n";
+    let class = "နည်း Point(x) သည်\n             အလုပ် Point သည်\n        အတု x သည် x ဖြစ်၏။\n    ပြီး။\n             အလုပ် twice(self) သည်\n        return self ၏ x * 2;\n    ပြီး။\n         ပြီး။\n";
     let make = format!("{}p သည် Point(3) ဖြစ်၏။\n", class);
 
     // Through the class name: the receiver fills the method's `self`, so a

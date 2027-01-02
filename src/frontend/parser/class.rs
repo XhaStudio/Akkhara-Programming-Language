@@ -1,7 +1,7 @@
 use super::*;
 
 /// Parse a class definition. `inner` is everything between the leading
-/// "ပုံသေ" (already stripped by the caller) and the trailing "ပြီး" (also
+/// "နည်း" (already stripped by the caller) and the trailing "ပြီး" (also
 /// already stripped). The header is the class name, an optional parenthesized
 /// constructor parameter list, and a terminator bit ("သည်" or '။'):
 ///   - "<class name> သည် <method definitions...>"              (no arguments)

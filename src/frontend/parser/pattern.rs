@@ -445,3 +445,102 @@ pub(crate) fn parse_my_pattern_header(
         }
     }
 }
+
+/// English switch used as a value:
+/// `switch (<subject>) { case <expr>: <expr>  default: <expr> }`.
+/// Each arm yields one expression, like a match expression, but the cases are
+/// compared by equality instead of by pattern.
+pub(crate) fn parse_eng_switch_expr(
+    tokens: &[Token],
+    pos: usize,
+    line: usize,
+) -> Result<(Expr, usize), String> {
+    if !matches!(tokens.get(pos + 1).map(|t| &t.tok), Some(Tok::LParen)) {
+        return Err(eng_switch_form_err(line));
+    }
+    let header_close = find_close(tokens, pos + 1, line).map_err(|_| eng_switch_form_err(line))?;
+    let subject = parse_expr(&tokens[pos + 2..header_close], line)
+        .map_err(|_| eng_switch_form_err(line))?;
+    let brace = header_close + 1;
+    if !matches!(tokens.get(brace).map(|t| &t.tok), Some(Tok::LBrace)) {
+        return Err(eng_switch_form_err(line));
+    }
+    let (body_tokens, after) = take_brace_block(tokens, brace, line)
+        .map_err(|_| eng_switch_form_err(line))?;
+    // Arms may be separated by newlines, semicolons or written on one line,
+    // so split them by their leading `case`/`default` keyword instead of by
+    // statement terminators.
+    let mut chunks: Vec<Vec<Token>> = Vec::new();
+    let mut current: Vec<Token> = Vec::new();
+    let mut depth = 0usize;
+    for t in body_tokens {
+        let starts_arm = depth == 0
+            && (ident_eq(&t.tok, ENG_CASE) || ident_eq(&t.tok, ENG_DEFAULT))
+            && !current.is_empty();
+        if starts_arm {
+            chunks.push(std::mem::take(&mut current));
+        }
+        match t.tok {
+            Tok::LBracket | Tok::LParen | Tok::LBrace => depth += 1,
+            Tok::RBracket | Tok::RParen | Tok::RBrace => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        current.push(t.clone());
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    let mut arms: Vec<ExprMatchArm> = Vec::new();
+    let mut seen_default = false;
+    for chunk in chunks {
+        let chunk_line = chunk[0].line;
+        let is_case = chunk.first().map(|t| ident_eq(&t.tok, ENG_CASE)) == Some(true);
+        let is_default = chunk.first().map(|t| ident_eq(&t.tok, ENG_DEFAULT)) == Some(true);
+        if !is_case && !is_default {
+            return Err(eng_switch_form_err(chunk_line));
+        }
+        if is_default && seen_default {
+            return Err(eng_switch_form_err(chunk_line));
+        }
+        seen_default |= is_default;
+        let rest = &chunk[1..];
+        let Some(colon) = top_level_colon(rest) else {
+            return Err(eng_switch_form_err(chunk_line));
+        };
+        let (pattern, value_tokens) = if is_case {
+            if colon == 0 {
+                return Err(eng_switch_form_err(chunk_line));
+            }
+            let case_expr = parse_expr(&rest[..colon], chunk_line)
+                .map_err(|_| eng_switch_form_err(chunk_line))?;
+            (Pattern::Literal(case_expr), &rest[colon + 1..])
+        } else {
+            if colon != 0 {
+                return Err(eng_switch_form_err(chunk_line));
+            }
+            (Pattern::Wildcard, &rest[colon + 1..])
+        };
+        if value_tokens.is_empty() {
+            return Err(eng_switch_form_err(chunk_line));
+        }
+        let value = parse_expr(value_tokens, chunk_line)
+            .map_err(|_| eng_switch_form_err(chunk_line))?;
+        arms.push(ExprMatchArm {
+            pattern,
+            guard: None,
+            value,
+            line: chunk_line,
+        });
+    }
+    if arms.is_empty() {
+        return Err(eng_switch_form_err(line));
+    }
+    Ok((
+        Expr::Match {
+            subject: Box::new(subject),
+            arms,
+            line,
+        },
+        after,
+    ))
+}

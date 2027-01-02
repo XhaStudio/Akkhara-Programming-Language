@@ -818,6 +818,9 @@ pub(crate) fn parse_primary_at(
     if tokens[pos].tok == Tok::Ident(ENG_MATCH.to_string()) {
         return parse_eng_match_expr(tokens, pos, line);
     }
+    if tokens[pos].tok == Tok::Ident(ENG_SWITCH.to_string()) {
+        return parse_eng_switch_expr(tokens, pos, line);
+    }
     match &tokens[pos].tok {
         Tok::Op('-') => {
             let op_line = tokens[pos].line;

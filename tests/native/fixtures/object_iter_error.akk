@@ -1,6 +1,6 @@
 # object_iter_error.akk -- iterating an object raises the value model's E045
 # with the loop line, and a clause for E045 catches it.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။

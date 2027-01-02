@@ -149,7 +149,12 @@ pub(crate) const KW_CALL: &str = "လုပ်ပါ";
 
 pub(crate) const KW_CALL_WITH: &str = "လုပ်ရန်";
 
-pub(crate) const KW_CLASS_DEF: &str = "ပုံသေ";
+/// `ပေးပါ` -- the verb of the Myanmar return sentence: `<value> ကို ပေးပါ။`
+/// (or `ပေးပါ။` alone) leaves the function with that value, the same as the
+/// English `return <value>;` / `return;`.
+pub(crate) const KW_RETURN: &str = "ပေးပါ";
+
+pub(crate) const KW_CLASS_DEF: &str = "နည်း";
 
 /// `အမျိုးအစားခွဲ` -- the Myanmar spelling of an enum / tagged union
 /// declaration: `အမျိုးအစားခွဲ Name သည် Variant, Variant(Type) ပြီး။`.

@@ -18,6 +18,7 @@ pub enum Tok {
     Colon,         // :  (eng library type annotation)
     Semicolon,     // ;  (eng library statement terminator)
     End,           // ။  (end of sentence)
+    LineEnd,       // implicit end of statement at a line break
     LBracket,      // [
     RBracket,      // ]
     LParen,        // (

@@ -753,16 +753,74 @@ pub(crate) fn parse_eng_bare_keyword_stmt(
     }))
 }
 
-/// `[a, b] = <value>` / `(a, b) = <value>` -- names on the left, one value on
-/// the right. Returns `Ok(None)` for a statement of any other shape (a call
-/// with its arguments first, a tuple literal, ...).
+/// Parse a destructuring pattern from its tokens: a name, a nested list or
+/// tuple, or a dict/object pattern (`{a, b}` or `{key: value}`).
+fn parse_destructure_pattern(tokens: &[Token], line: usize) -> Option<DestructureItem> {
+    if tokens.is_empty() {
+        return None;
+    }
+    match &tokens[0].tok {
+        Tok::Ident(name) if tokens.len() == 1 => Some(DestructureItem::Name(name.clone())),
+        Tok::LBracket | Tok::LParen => {
+            let close = find_close(tokens, 0, line).ok()?;
+            if close + 1 != tokens.len() {
+                return None;
+            }
+            let inner = &tokens[1..close];
+            if inner.is_empty() {
+                return None;
+            }
+            let mut items = Vec::new();
+            for part in split_top_level(inner, |t| matches!(t, Tok::Comma)) {
+                items.push(parse_destructure_pattern(part, line)?);
+            }
+            Some(DestructureItem::Seq(items))
+        }
+        Tok::LBrace => {
+            let close = find_close(tokens, 0, line).ok()?;
+            if close + 1 != tokens.len() {
+                return None;
+            }
+            let inner = &tokens[1..close];
+            if inner.is_empty() {
+                return None;
+            }
+            let mut entries = Vec::new();
+            for part in split_top_level(inner, |t| matches!(t, Tok::Comma)) {
+                match part {
+                    [t] if matches!(t.tok, Tok::Ident(_)) => {
+                        if let Tok::Ident(name) = &t.tok {
+                            entries.push((name.clone(), DestructureItem::Name(name.clone())));
+                        }
+                    }
+                    [key_tok, colon_tok, rest @ ..] if matches!(colon_tok.tok, Tok::Colon) && !rest.is_empty() => {
+                        let key = match &key_tok.tok {
+                            Tok::Ident(name) => name.clone(),
+                            Tok::Str(text) => text.clone(),
+                            _ => return None,
+                        };
+                        let value = parse_destructure_pattern(rest, line)?;
+                        entries.push((key, value));
+                    }
+                    _ => return None,
+                }
+            }
+            Some(DestructureItem::Map(entries))
+        }
+        _ => None,
+    }
+}
+
+/// `[a, b] = <value>` / `(a, b) = <value>` / `{a, b} = <value>` -- names or
+/// nested lists/tuples/dicts on the left, one value on the right. Returns
+/// `Ok(None)` for a statement of any other shape.
 pub(crate) fn try_parse_eng_destructure(
     body: &[Token],
     line: usize,
 ) -> Result<Option<Stmt>, String> {
     if !matches!(
         body.first().map(|t| &t.tok),
-        Some(Tok::LBracket) | Some(Tok::LParen)
+        Some(Tok::LBracket) | Some(Tok::LParen) | Some(Tok::LBrace)
     ) {
         return Ok(None);
     }
@@ -770,21 +828,10 @@ pub(crate) fn try_parse_eng_destructure(
     if !matches!(body.get(close + 1).map(|t| &t.tok), Some(Tok::Assign)) {
         return Ok(None);
     }
-    let mut names = Vec::new();
-    for part in split_top_level(&body[1..close], |t| matches!(t, Tok::Comma)) {
-        match part {
-            [p] => match &p.tok {
-                Tok::Ident(s) => names.push(s.clone()),
-                _ => return Err(destructure_bad_form_err(line)),
-            },
-            _ => return Err(destructure_bad_form_err(line)),
-        }
-    }
-    if names.is_empty() {
-        return Err(destructure_bad_form_err(line));
-    }
+    let pattern = parse_destructure_pattern(&body[..=close], line)
+        .ok_or_else(|| destructure_bad_form_err(line))?;
     let value = parse_expr(&body[close + 2..], line).map_err(|_| destructure_bad_form_err(line))?;
-    Ok(Some(Stmt::Destructure { names, value, line }))
+    Ok(Some(Stmt::Destructure { pattern, value, line }))
 }
 
 /// `<name>(<args>)` written as a standalone statement -- the parenthesized,
@@ -904,7 +951,9 @@ pub(crate) fn looks_like_eng_stmt(body: &[Token]) -> bool {
                 || s == ENG_PRINT
                 || s == ENG_INPUT
                 || s == ENG_BREAK
+                || s == ENG_CONTINUE
                 || s == ENG_RETURN
+                || s == ENG_THROW
                 || s == ENG_PIN
             {
                 return true;
@@ -931,8 +980,10 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
         tokens.to_vec()
     };
 
-    let terminated = matches!(body.last().map(|t| &t.tok), Some(Tok::Semicolon));
-    let decl_body: &[Token] = if terminated {
+    let semicolon_end = matches!(body.last().map(|t| &t.tok), Some(Tok::Semicolon));
+    let line_end = matches!(tokens.last().map(|t| &t.tok), Some(Tok::LineEnd));
+    let terminated = semicolon_end || line_end;
+    let decl_body: &[Token] = if semicolon_end {
         &body[..body.len() - 1]
     } else {
         &body[..]
@@ -1031,7 +1082,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
     //     <name> :<type> = <value>;
     //     pin <name> :<type> = <value>;
     // Detected by a ';' terminator, which no Myanmar sentence form uses.
-    if terminated {
+    if semicolon_end || (line_end && looks_like_eng_stmt(decl_body)) {
         return parse_eng_decl(decl_body, line);
     }
 
@@ -1066,6 +1117,24 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             return Err(generic_syntax_err(line));
         }
         return Ok(Stmt::Continue { line });
+    }
+
+    // --- return, spelled with the Myanmar keyword: `<value> ကို ပေးပါ။`
+    //     answers that value; `ပေးပါ။` alone answers no value. The same
+    //     statement as the English `return <value>;` / `return;`. ---
+    if end_present && !body.is_empty() && ident_eq(&body.last().unwrap().tok, KW_RETURN) {
+        let fn_idx = body.len() - 1;
+        if fn_idx == 0 {
+            return Ok(Stmt::EngReturn {
+                value: None,
+                line,
+            });
+        }
+        let value = parse_particle_call(&body, fn_idx, KW_RETURN, line)?;
+        return Ok(Stmt::EngReturn {
+            value: Some(value),
+            line,
+        });
     }
 
     if !body.is_empty() && ident_eq(&body.last().unwrap().tok, KW_BREAK) {
@@ -1978,7 +2047,36 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             Some(i) if i > 0 => i,
             _ => return Err(format!("E001 လိုင်း {} တွင် တန်ဖိုးသတ်မှတ်ရာမှာ 'သည်' လိုအပ်ပါသည်။", line)),
         };
-        let target = parse_expr(&body[..assign_idx], line)?;
+        let target_tokens = &body[..assign_idx];
+        // Myanmar dict/object destructuring: `{a, b} သည် value ဖြစ်၏။` or
+        // `{key: value} သည် value ဖြစ်၏။` (also nested inside a list/tuple).
+        if matches!(
+            target_tokens.first().map(|t| &t.tok),
+            Some(Tok::LBracket) | Some(Tok::LParen) | Some(Tok::LBrace)
+        ) {
+            if let Some(pattern) = parse_destructure_pattern(target_tokens, line) {
+                let raw_value_tokens = &body[assign_idx + 1..is_idx];
+                if raw_value_tokens.is_empty() {
+                    return Err(format!(
+                        "E001 လိုင်းနံပါတ် {} တွင် 'destructure' သည် တန်ဖိုးသတ်မှတ်ထားခြင်းမရှိပါ။",
+                        line
+                    ));
+                }
+                if !end_present {
+                    return Err(missing_period_err(line));
+                }
+                if is_idx + 1 != body.len() {
+                    return Err(generic_syntax_err(line));
+                }
+                let value = parse_expr(raw_value_tokens, line)?;
+                return Ok(Stmt::Destructure {
+                    pattern,
+                    value,
+                    line,
+                });
+            }
+        }
+        let target = parse_expr(target_tokens, line)?;
         let label = match &target {
             Expr::Ident(name) => name.to_string(),
             Expr::Index(..) => "index".to_string(),
@@ -2024,6 +2122,7 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
             }
         }
         let value = parse_expr(value_tokens, line)?;
+        // Myanmar destructuring is handled above for list/tuple/dict patterns.
         return Ok(match target {
             Expr::Ident(name) => Stmt::VarDecl {
                 name,
@@ -2031,21 +2130,6 @@ pub(crate) fn parse_stmt(tokens: &[Token], line: usize) -> Result<Stmt, String> 
                 value,
                 line,
             },
-            // Myanmar destructuring: `[a, b] သည် [1, 2] ဖြစ်၏။` -- one name
-            // per item, in order, the same statement as `[a, b] = [1, 2];`.
-            Expr::ListLit(items) | Expr::TupleLit(items) => {
-                if items.is_empty() {
-                    return Err(myanmar_destructure_bad_form_err(line));
-                }
-                let mut names = Vec::with_capacity(items.len());
-                for item in items {
-                    match item {
-                        Expr::Ident(name) => names.push(name.to_string()),
-                        _ => return Err(myanmar_destructure_bad_form_err(line)),
-                    }
-                }
-                Stmt::Destructure { names, value, line }
-            }
             other => Stmt::IndexAssign {
                 target: other,
                 value,

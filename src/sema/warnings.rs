@@ -247,7 +247,9 @@ impl Collector {
                 self.write(name, *line);
                 self.expr(value);
             }
-            Stmt::Destructure { names, value, line } => {
+            Stmt::Destructure { pattern, value, line } => {
+                let mut names = Vec::new();
+                pattern.collect_names(&mut names);
                 for name in names {
                     self.write(name, *line);
                 }
@@ -430,6 +432,8 @@ impl Collector {
                 // not say which, so both readings are recorded and a name is
                 // treated as used either way.
                 self.called.insert(original.clone());
+                // `<var> အဖြစ် <var>` reads the original variable.
+                self.read(original);
                 for alias in aliases {
                     self.called.insert(alias.clone());
                     self.lib_alias.insert(alias.clone(), original.clone());

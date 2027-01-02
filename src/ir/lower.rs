@@ -12,7 +12,9 @@
 use super::builder::Builder;
 use super::hir::*;
 use super::mir::*;
-use crate::frontend::ast::{CondAtom, CondChain, Expr, ForSource, LogicalOp, Pattern, Stmt, WaitUnit};
+use crate::frontend::ast::{
+    CondAtom, CondChain, DestructureItem, Expr, ForSource, LogicalOp, Pattern, Stmt, WaitUnit,
+};
 use crate::scope::resolver::Resolver;
 use crate::scope::symbol::{SymbolKind, VarId};
 use crate::types::Type;
@@ -409,8 +411,10 @@ impl<'a> ClassScan<'a> {
                         self.stmts(body);
                     }
                 }
-                Stmt::Destructure { names, value, .. } => {
+                Stmt::Destructure { pattern, value, .. } => {
                     self.expr(value);
+                    let mut names = Vec::new();
+                    pattern.collect_names(&mut names);
                     for name in names {
                         self.set_local(name, None);
                     }
@@ -467,6 +471,16 @@ impl<'a> ClassScan<'a> {
                     self.expr(url);
                     self.expr(data);
                 }
+                Stmt::FuncAlias {
+                    original, aliases, ..
+                } => {
+                    let class = self.locals.get(original).cloned();
+                    if let Some(class) = class {
+                        for alias in aliases {
+                            self.set_local(alias, Some(class.clone()));
+                        }
+                    }
+                }
                 Stmt::SelfFieldSet { value, .. } | Stmt::EngBreak { value: Some(value), .. } => {
                     self.expr(value)
                 }
@@ -483,7 +497,6 @@ impl<'a> ClassScan<'a> {
                 Stmt::ClassDef { .. }
                 | Stmt::EnumDef { .. }
                 | Stmt::FuncCall { .. }
-                | Stmt::FuncAlias { .. }
                 | Stmt::UseLibrary { .. }
                 | Stmt::Continue { .. }
                 | Stmt::EngBreak { value: None, .. } => {}
@@ -662,6 +675,8 @@ struct Lower {
     /// The classes a call answers and a parameter receives (see
     /// [`class_flow`]), so a receiver from either is nameable.
     class_flow: ClassFlow,
+    /// Counter for hidden bindings that nested destructuring uses.
+    hidden_counter: usize,
 }
 
 /// The hidden binding a class constructor keeps its object in.
@@ -688,6 +703,7 @@ impl Lower {
             var_class: std::collections::HashMap::new(),
             var_fn: std::collections::HashMap::new(),
             class_flow: ClassFlow::default(),
+            hidden_counter: 0,
         }
     }
 
@@ -1154,6 +1170,19 @@ impl Lower {
                                 line: *line,
                             });
                         }
+                    } else if let Some(source) = self.resolver.resolve(original) {
+                        // `<var> အဖြစ် <var>။`: copy the value of an existing
+                        // variable into a new name, the same as a declaration.
+                        for alias in aliases {
+                            let var = self.declare(alias, SymbolKind::Var, *line, None);
+                            out.push(HirStmt::Store {
+                                var,
+                                ty: None,
+                                op: None,
+                                value: HirExpr::Var(source),
+                                line: *line,
+                            });
+                        }
                     } else {
                         out.push(opaque(
                             &format!("the aliases {} of \"{}\"", aliases.join(", "), original),
@@ -1360,19 +1389,9 @@ impl Lower {
             // One name per item, in order. Each name is declared here, so a
             // name that did not exist yet is a new binding and one that did
             // takes its item, exactly as the interpreter's `store` does.
-            Stmt::Destructure { names, value, line } => {
-                let mut vars = Vec::with_capacity(names.len());
-                for name in names {
-                    // A name that already exists keeps its binding, which is
-                    // the interpreter's assignment; only a new name is a
-                    // declaration.
-                    vars.push(self.resolver.declare_or_resolve(name, *line));
-                }
-                out.push(HirStmt::Destructure {
-                    names: vars,
-                    value: self.expr(value),
-                    line: *line,
-                });
+            Stmt::Destructure { pattern, value, line } => {
+                let value = self.expr(value);
+                self.lower_destructure(pattern, value, *line, out);
             }
                             Stmt::Switch {
                     subject,
@@ -1478,6 +1497,130 @@ impl Lower {
                 });
             }
         }
+    }
+
+    /// Lower a destructuring pattern into one `Destructure` per level. A
+    /// nested list/tuple is read into a hidden binding first, then split by
+    /// the next instruction, so each level keeps the same run-time count and
+    /// kind checks as a flat destructuring.
+    fn lower_destructure(
+        &mut self,
+        pattern: &DestructureItem,
+        value: HirExpr,
+        line: usize,
+        out: &mut Vec<HirStmt>,
+    ) {
+        match pattern {
+            DestructureItem::Name(name) => {
+                // A name that already exists keeps its binding, which is the
+                // same as an assignment; a new one is declared here.
+                let var = self.resolver.declare_or_resolve(name, line);
+                out.push(HirStmt::Store {
+                    var,
+                    value,
+                    op: None,
+                    ty: None,
+                    line,
+                });
+            }
+            DestructureItem::Seq(items) => {
+                let mut vars = Vec::with_capacity(items.len());
+                let mut nested: Vec<(VarId, DestructureItem)> = Vec::new();
+                for item in items {
+                    match item {
+                        DestructureItem::Name(name) => {
+                            vars.push(self.resolver.declare_or_resolve(name, line));
+                        }
+                        DestructureItem::Seq(inner) => {
+                            self.hidden_counter += 1;
+                            let hidden = format!("\u{1}destructure{}", self.hidden_counter);
+                            let var = self.declare(&hidden, SymbolKind::Var, line, None);
+                            vars.push(var);
+                            nested.push((var, DestructureItem::Seq(inner.clone())));
+                        }
+                        DestructureItem::Map(entries) => {
+                            self.hidden_counter += 1;
+                            let hidden = format!("\u{1}destructure{}", self.hidden_counter);
+                            let var = self.declare(&hidden, SymbolKind::Var, line, None);
+                            vars.push(var);
+                            nested.push((var, DestructureItem::Map(entries.clone())));
+                        }
+                    }
+                }
+                out.push(HirStmt::Destructure {
+                    names: vars,
+                    value,
+                    line,
+                });
+                for (var, inner) in nested {
+                    self.lower_destructure(&inner, HirExpr::Var(var), line, out);
+                }
+            }
+            DestructureItem::Map(entries) => {
+                // Evaluate the value once, so a complex expression on the right
+                // is not re-run for every entry.
+                let base = if let HirExpr::Var(v) = &value {
+                    *v
+                } else {
+                    self.hidden_counter += 1;
+                    let hidden = format!("\u{1}destructure{}", self.hidden_counter);
+                    let var = self.declare(&hidden, SymbolKind::Var, line, None);
+                    out.push(HirStmt::Store {
+                        var,
+                        value,
+                        op: None,
+                        ty: None,
+                        line,
+                    });
+                    var
+                };
+                for (key, child) in entries {
+                    let member = self.member_get_expr(HirExpr::Var(base), key, line);
+                    match child {
+                        DestructureItem::Name(name) => {
+                            let var = self.resolver.declare_or_resolve(name, line);
+                            out.push(HirStmt::Store {
+                                var,
+                                value: member,
+                                op: None,
+                                ty: None,
+                                line,
+                            });
+                        }
+                        DestructureItem::Seq(_) | DestructureItem::Map(_) => {
+                            self.hidden_counter += 1;
+                            let hidden = format!("\u{1}destructure{}", self.hidden_counter);
+                            let var = self.declare(&hidden, SymbolKind::Var, line, None);
+                            out.push(HirStmt::Store {
+                                var,
+                                value: member,
+                                op: None,
+                                ty: None,
+                                line,
+                            });
+                            self.lower_destructure(child, HirExpr::Var(var), line, out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn member_get_expr(&self, base: HirExpr, key: &str, line: usize) -> HirExpr {
+        // A dict is read by key, an object by field; pick at run time so one
+        // spelling works for both.
+        let dict_ty = Type::Dict(Box::new(Type::Dynamic), Box::new(Type::Dynamic));
+        HirExpr::Ternary(
+            Box::new(HirExpr::IsType {
+                value: Box::new(base.clone()),
+                ty: dict_ty,
+            }),
+            Box::new(HirExpr::Index(
+                Box::new(base.clone()),
+                vec![HirExpr::Str(key.to_string())],
+            )),
+            Box::new(HirExpr::Field(Box::new(base), key.to_string(), line)),
+        )
     }
 
     /// Lower one statement into a single node, for the places that need one
@@ -2335,7 +2478,7 @@ impl Lower {
         self.functions.len() - 1
     }
 
-    /// `ပုံသေ Name(params) သည် ... ပြီး။`: a class becomes one function named
+    /// `နည်း Name(params) သည် ... ပြီး။`: a class becomes one function named
     /// after it, which builds the object, runs the constructor body with that
     /// object as `self`, and answers it -- what `construct_object` does in the
     /// interpreter. The first method remains the constructor, and a header

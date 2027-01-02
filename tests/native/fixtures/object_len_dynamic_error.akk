@@ -1,7 +1,7 @@
 # object_len_dynamic_error.akk -- len() of a run-time value that holds an
 # object raises the value model's E110 with the call line, and a clause for
 # E110 catches it.
-ပုံသေ Point(x) သည်
+နည်း Point(x) သည်
     အလုပ် Point သည်
         အတု x သည် x ဖြစ်၏။
     ပြီး။

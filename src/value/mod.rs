@@ -2491,9 +2491,38 @@ pub(crate) fn value_contains(
     }
 }
 
+/// The English builtin that a Myanmar spelling names, or the name itself when
+/// it is not a Myanmar builtin alias. Every place that recognises a builtin
+/// (the native backend, the type checker, the value model) passes the name
+/// through this map, so one spelling cannot work in one place and fail in
+/// another.
+pub(crate) fn canonical_builtin(name: &str) -> &str {
+    match name {
+        "အရေအတွက်" => "len",
+        "ထည့်" => "push",
+        "ထုတ်" => "pop",
+        "ဖယ်" => "remove",
+        "စဉ်" => "sort",
+        "ပြောင်းပြန်" => "reverse",
+        "စုစုပေါင်း" => "sum",
+        "အငယ်ဆုံး" => "min",
+        "အကြီးဆုံး" => "max",
+        "ခွဲ" => "split",
+        "ပေါင်းစပ်" => "join",
+        "အစားထိုး" => "replace",
+        "ရှာ" => "find",
+        "ပါဝင်" => "contains",
+        "ဘေးရှင်း" => "trim",
+        "အကြီးစာလုံး" => "upper",
+        "အသေးစာလုံး" => "lower",
+        other => other,
+    }
+}
+
 /// The eng library's built-in helpers. They're core syntax, so they work
 /// without importing anything.
 pub(crate) fn is_eng_builtin(name: &str) -> bool {
+    let name = canonical_builtin(name);
     matches!(
         name,
         "len"
@@ -2537,6 +2566,7 @@ pub(crate) fn is_eng_builtin(name: &str) -> bool {
 /// The builtins that change the list their first argument names, rather than
 /// returning a new one. See `call_mutating_builtin`.
 pub(crate) fn is_mutating_builtin(name: &str) -> bool {
+    let name = canonical_builtin(name);
     matches!(
         name,
         "push" | "append" | "pop" | "insert" | "remove" | "sort"
@@ -2874,7 +2904,7 @@ pub(crate) fn interpolate_missing_var_err(name: &str, line: usize) -> String {
 /// constructor or method is running.
 pub(crate) fn self_field_outside_class_err(whole: &str, line: usize) -> String {
     format!(
-        "E060 လိုင်း {} တွင် \"{{{}}}\" ကို ပုံသေ လုပ်ဆောင်ချက် အတွင်းမှာသာ သုံးနိုင်ပါသည်။",
+        "E060 လိုင်း {} တွင် \"{{{}}}\" ကို နည်း လုပ်ဆောင်ချက် အတွင်းမှာသာ သုံးနိုင်ပါသည်။",
         line, whole
     )
 }
