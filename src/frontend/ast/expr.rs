@@ -95,4 +95,14 @@ pub enum Expr {
         arms: Vec<ExprMatchArm>,
         line: usize,
     },
+    Loop {
+        body: Vec<Stmt>,
+        line: usize,
+    },
+    ForLoop {
+        var_name: String,
+        source: Box<ForSource>,
+        body: Vec<Stmt>,
+        line: usize,
+    },
 }

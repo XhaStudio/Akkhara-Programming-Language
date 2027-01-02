@@ -163,6 +163,7 @@ pub(crate) enum HirStmt {
         op: char,
         body: Vec<HirStmt>,
         line: usize,
+        value_var: Option<VarId>,
     },
     /// A loop over a collection (or a number, which auto-ranges from 0).
     ForEach {
@@ -170,6 +171,7 @@ pub(crate) enum HirStmt {
         iter: HirExpr,
         body: Vec<HirStmt>,
         line: usize,
+        value_var: Option<VarId>,
     },
     Return {
         value: Option<HirExpr>,
@@ -401,6 +403,18 @@ pub(crate) enum HirExpr {
     Match {
         subject: Box<HirExpr>,
         arms: Vec<HirMatchExprArm>,
+    },
+    /// A for loop used as a value: its value is what a `break <value>` carries.
+    ForLoop {
+        stmt: Box<HirStmt>,
+        value: VarId,
+        line: usize,
+    },
+    /// Loop used as a value: its value is what a `break <value>` stores.
+    Loop {
+        var: VarId,
+        body: Vec<HirStmt>,
+        line: usize,
     },
     /// A run-time panic used as an expression: it raises `message` with
     /// `identity` at run time, so a catch clause takes it, and never produces

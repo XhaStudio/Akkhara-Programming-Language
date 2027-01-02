@@ -286,6 +286,7 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
             op,
             body: loop_body,
             line,
+            value_var,
         } => {
             let _ = writeln!(
                 out,
@@ -308,6 +309,7 @@ fn statement(out: &mut String, stmt: &HirStmt, depth: usize) {
             iter,
             body: loop_body,
             line,
+            value_var,
         } => {
             let _ = writeln!(
                 out,
@@ -511,6 +513,8 @@ fn expr(value: &HirExpr) -> String {
         HirExpr::ToStr(value) => format!("str({})", expr(value)),
         HirExpr::LibFnRef { lib, func } => format!("{}.{}", lib, func),
         HirExpr::HttpGet { lib, url } => format!("{} get {}", lib, expr(url)),
+        HirExpr::Loop { var, .. } => format!("loop value -> {}", var),
+        HirExpr::ForLoop { value, .. } => format!("for loop value -> {}", value),
         HirExpr::Match { subject, arms } => {
             let arms: Vec<String> = arms
                 .iter()

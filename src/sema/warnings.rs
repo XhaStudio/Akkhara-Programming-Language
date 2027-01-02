@@ -707,6 +707,16 @@ impl Collector {
                 self.block_with_tail(body, true);
                 self.frames.pop();
             }
+            Expr::Loop { body, .. } => {
+                self.frames.push(HashSet::new());
+                self.block(body);
+                self.frames.pop();
+            }
+            Expr::ForLoop { body, .. } => {
+                self.frames.push(HashSet::new());
+                self.block(body);
+                self.frames.pop();
+            }
             Expr::NewObj(name, args, _) => {
                 // `name(args)` in expression position: a call to a user
                 // function or a class constructor, so it counts as a use of
@@ -861,6 +871,8 @@ fn has_effect(e: &Expr) -> bool {
                     arm.guard.as_ref().is_some_and(has_effect) || has_effect(&arm.value)
                 })
         }
+        Expr::Loop { .. } => true,
+        Expr::ForLoop { .. } => true,
         _ => false,
     }
 }

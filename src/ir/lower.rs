@@ -222,6 +222,8 @@ impl<'a> ClassScan<'a> {
                 }
             }
             Expr::Lambda { params, body, .. } => self.function_body("<lambda>", params, body),
+            Expr::Loop { body, .. } => self.stmts(body),
+            Expr::ForLoop { body, .. } => self.stmts(body),
             Expr::LibCall(_, _, args, _) => {
                 for arg in args {
                     self.expr(arg);
@@ -1030,6 +1032,7 @@ impl Lower {
                             op: *op,
                             body: self.stmts(body),
                             line: *line,
+                            value_var: None,
                         });
                     }
                     ForSource::RangeSigned { start, end, step } => {
@@ -1059,13 +1062,16 @@ impl Lower {
                             op,
                             body: self.stmts(body),
                             line: *line,
+                            value_var: None,
                         });
+
                     }
                     ForSource::Auto(iter) => out.push(HirStmt::ForEach {
                         var,
                         iter: self.expr(iter),
                         body: self.stmts(body),
                         line: *line,
+                        value_var: None,
                     }),
                 }
             }
@@ -1778,6 +1784,79 @@ impl Lower {
                 None,
                 *line,
             )),
+            Expr::Loop { body, line } => {
+                self.hidden_counter += 1;
+                let hidden = format!("\u{1}loop{}", self.hidden_counter);
+                let var = self.declare(&hidden, SymbolKind::Var, *line, None);
+                HirExpr::Loop {
+                    var,
+                    body: self.stmts(body),
+                    line: *line,
+                }
+            }
+            Expr::ForLoop {
+                var_name,
+                source,
+                body,
+                line,
+            } => {
+                self.hidden_counter += 1;
+                let hidden = format!("\u{1}forloop{}", self.hidden_counter);
+                let value_var = self.declare(&hidden, SymbolKind::Var, *line, None);
+                let loop_var = self.declare(var_name, SymbolKind::LoopVar, *line, None);
+                let hir_stmt = match source.as_ref() {
+                    ForSource::Range {
+                        start,
+                        end,
+                        step,
+                        op,
+                    } => HirStmt::ForRange {
+                        var: loop_var,
+                        start: match start {
+                            Some(v) => self.expr(v),
+                            None => HirExpr::Int(0),
+                        },
+                        end: self.expr(end),
+                        step: self.expr(step),
+                        op: *op,
+                        body: self.stmts(body),
+                        line: *line,
+                        value_var: Some(value_var),
+                    },
+                    ForSource::RangeSigned { start, end, step } => {
+                        let start = self.expr(start);
+                        let end = self.expr(end);
+                        let step = self.expr(step);
+                        let op = match &step {
+                            HirExpr::Int(v) if *v < 0 => '-',
+                            HirExpr::Int(_) => '+',
+                            _ => '+',
+                        };
+                        HirStmt::ForRange {
+                            var: loop_var,
+                            start,
+                            end,
+                            step,
+                            op,
+                            body: self.stmts(body),
+                            line: *line,
+                            value_var: Some(value_var),
+                        }
+                    }
+                    ForSource::Auto(iter) => HirStmt::ForEach {
+                        var: loop_var,
+                        iter: self.expr(iter),
+                        body: self.stmts(body),
+                        line: *line,
+                        value_var: Some(value_var),
+                    },
+                };
+                HirExpr::ForLoop {
+                    stmt: Box::new(hir_stmt),
+                    value: value_var,
+                    line: *line,
+                }
+            }
             Expr::LibCall(lib, func, args, line) => {
                 if self.is_enum_constructor(lib, func) {
                     HirExpr::EnumCtor {
@@ -3595,6 +3674,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             op,
             body,
             line,
+            value_var,
         } => {
             let start = operand(builder, ctx, start, *line)?;
             let target = raise_target(builder, ctx);
@@ -3634,7 +3714,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             });
             builder.switch(body_block);
             ctx.loops.push((exit, next, ctx.finallys.len()));
-            ctx.breaks.push((exit, ctx.finallys.len(), None));
+            ctx.breaks.push((exit, ctx.finallys.len(), *value_var));
             stmts(builder, ctx, body)?;
             ctx.breaks.pop();
             ctx.loops.pop();
@@ -3656,6 +3736,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
             iter,
             body,
             line,
+            value_var,
         } => {
             let source = operand(builder, ctx, iter, *line)?;
             let items = builder.temp();
@@ -3718,7 +3799,7 @@ fn statement(builder: &mut Builder, ctx: &mut Ctx, stmt: &HirStmt) -> Result<(),
                 target,
             });
             ctx.loops.push((exit, next, ctx.finallys.len()));
-            ctx.breaks.push((exit, ctx.finallys.len(), None));
+            ctx.breaks.push((exit, ctx.finallys.len(), *value_var));
             stmts(builder, ctx, body)?;
             ctx.breaks.pop();
             ctx.loops.pop();
@@ -3957,12 +4038,32 @@ fn operand(
     expr: &HirExpr,
     line: usize,
 ) -> Result<Operand, String> {
+    if let HirExpr::ForLoop { stmt, value, .. } = expr {
+        statement(builder, ctx, stmt)?;
+        return Ok(Operand::Var(*value));
+    }
+    if let HirExpr::Loop { var, body, .. } = expr {
+        let body_block = builder.block();
+        let end = builder.block();
+        builder.terminate(Terminator::Goto(body_block));
+        builder.switch(body_block);
+        ctx.loops.push((end, body_block, ctx.finallys.len()));
+        ctx.breaks.push((end, ctx.finallys.len(), Some(*var)));
+        stmts(builder, ctx, body)?;
+        ctx.breaks.pop();
+        ctx.loops.pop();
+        builder.terminate(Terminator::Goto(body_block));
+        builder.switch(end);
+        return Ok(Operand::Var(*var));
+    }
     Ok(match expr {
         HirExpr::Int(value) => Operand::Const(Const::Int(*value)),
         HirExpr::Float(value) => Operand::Const(Const::Float(*value)),
         HirExpr::Str(text) => Operand::Const(Const::Str(text.clone())),
         HirExpr::Bool(value) => Operand::Const(Const::Bool(*value)),
         HirExpr::Null => Operand::Const(Const::Null),
+        HirExpr::Loop { .. } => unreachable!("handled above"),
+        HirExpr::ForLoop { .. } => unreachable!("handled above"),
         HirExpr::Var(var) => Operand::Var(*var),
         HirExpr::Name(name) => Operand::Name(name.clone()),
         HirExpr::BadNum(text) => {

@@ -1638,6 +1638,21 @@ impl Checker {
                 self.pop_scope();
                 Type::Func(param_types_resolved, Box::new(Type::Dynamic))
             }
+            Expr::Loop { body, .. } => {
+                self.push_scope();
+                self.check_block(body);
+                self.pop_scope();
+                Type::Dynamic
+            }
+            Expr::ForLoop { var_name, source, body, .. } => {
+                self.push_scope();
+                // declare loop var as Dynamic
+                self.declare(var_name, Type::Dynamic);
+                let _ = source;
+                self.check_block(body);
+                self.pop_scope();
+                Type::Dynamic
+            }
             Expr::Ternary(cond, then_expr, else_expr, _) => {
                 self.infer_expr(cond);
                 let t = self.infer_expr(then_expr);
@@ -2310,6 +2325,12 @@ fn rewrite_expr(expr: &mut Expr, rewrites: &mut CallRewrites) {
             for default in defaults.iter_mut().flatten() {
                 rewrite_expr(default, rewrites);
             }
+            rewrite_stmts(body, rewrites);
+        }
+        Expr::Loop { body, .. } => {
+            rewrite_stmts(body, rewrites);
+        }
+        Expr::ForLoop { body, .. } => {
             rewrite_stmts(body, rewrites);
         }
         Expr::LibCall(_, _, args, _) => {

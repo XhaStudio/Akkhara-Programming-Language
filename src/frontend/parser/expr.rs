@@ -821,6 +821,45 @@ pub(crate) fn parse_primary_at(
     if tokens[pos].tok == Tok::Ident(ENG_SWITCH.to_string()) {
         return parse_eng_switch_expr(tokens, pos, line);
     }
+    if tokens[pos].tok == Tok::Ident(ENG_LOOP.to_string()) {
+        if pos + 1 >= tokens.len() || !matches!(tokens[pos + 1].tok, Tok::LBrace) {
+            return Err(generic_syntax_err(line));
+        }
+        let (body_tokens, after) = take_brace_block(tokens, pos + 1, line)?;
+        let body = parse_block(body_tokens)?;
+        return Ok((Expr::Loop { body, line }, after));
+    }
+    // Myanmar parenthesized for loop used as a value:
+    // `var အတွက် တစ်ခုစီ(<args>) { ... }` or `var သည် တစ်ခုစီ(<args>) { ... }`.
+    if pos + 3 < tokens.len()
+        && matches!(&tokens[pos].tok, Tok::Ident(_))
+        && (ident_eq(&tokens[pos + 1].tok, KW_FOR) || ident_eq(&tokens[pos + 1].tok, KW_ASSIGN))
+        && ident_eq(&tokens[pos + 2].tok, KW_LOOP_EACH)
+        && matches!(tokens[pos + 3].tok, Tok::LParen)
+    {
+        let var_name = match &tokens[pos].tok {
+            Tok::Ident(s) => s.clone(),
+            _ => unreachable!(),
+        };
+        let close_paren = find_close(tokens, pos + 3, line)?;
+        let arg_tokens = &tokens[pos + 4..close_paren];
+        let source = Box::new(parse_for_source_args(arg_tokens, line)?);
+        let brace_idx = close_paren + 1;
+        if brace_idx >= tokens.len() || !matches!(tokens[brace_idx].tok, Tok::LBrace) {
+            return Err(generic_syntax_err(line));
+        }
+        let (body_tokens, after) = take_brace_block(tokens, brace_idx, line)?;
+        let body = parse_block(body_tokens)?;
+        return Ok((
+            Expr::ForLoop {
+                var_name,
+                source,
+                body,
+                line,
+            },
+            after,
+        ));
+    }
     match &tokens[pos].tok {
         Tok::Op('-') => {
             let op_line = tokens[pos].line;
